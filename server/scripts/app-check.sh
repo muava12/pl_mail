@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Replay the requests the plMail Android app makes, against the Go server.
+#
+# The app talks JMAP: it fetches /.well-known/jmap, then posts method calls to the
+# apiUrl it found, authenticating with an app password. This script seeds the
+# frozen schema with a user, an account, an app password and two messages, then
+# asks the server exactly what the app would ask.
+#
+# Usage: server/scripts/app-check.sh
+set -euo pipefail
+
+cd "$(dirname "$0")/../.."
+
+COMPOSE=(docker compose -f compose.go-port.yaml)
+PORT="${APP_CHECK_PORT:-18203}"
+BASE="http://127.0.0.1:${PORT}"
+TOKEN="plmail_appcheck_token"
+HASH="$(printf '%s' "$TOKEN" | sha256sum | cut -d' ' -f1)"
+BIN="$(mktemp -d)/plmail"
+FAILED=0
+
+fail() { printf 'FAIL: %s\n' "$1"; FAILED=1; }
+ok()   { printf 'ok: %s\n' "$1"; }
+
+cleanup() {
+  [ -n "${SERVER_PID:-}" ] && kill "$SERVER_PID" 2>/dev/null || true
+  "${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
+  rm -rf "$(dirname "$BIN")"
+}
+trap cleanup EXIT
+
+printf '== database + schema ==\n'
+"${COMPOSE[@]}" up -d db >/dev/null
+for _ in $(seq 1 60); do
+  "${COMPOSE[@]}" exec -T db psql -U app -d app -tAc 'SELECT 1' >/dev/null 2>&1 && break
+  sleep 1
+done
+tables="$("${COMPOSE[@]}" exec -T db psql -U app -d app -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'" | tr -d '[:space:]')"
+if [ "${tables:-0}" -lt 90 ]; then
+  "${COMPOSE[@]}" exec -T db psql -U app -d app -v ON_ERROR_STOP=1 -q < server/db/schema.sql > /dev/null
+fi
+
+printf '== seeding a user, an account, an app password and two messages ==\n'
+"${COMPOSE[@]}" exec -T db psql -U app -d app -q -v ON_ERROR_STOP=1 <<SQL > /dev/null
+INSERT INTO "user" (email, roles, password, name_first, name_last, created_at, updated_at)
+VALUES ('app@plmail.test', '["ROLE_USER"]'::json, 'x', 'App', 'Check', now(), now());
+INSERT INTO account (username, email, auth_type, created_at, updated_at, usr_id, is_primary,
+                     graph_delta_links, incoming_protocol)
+SELECT 'app@plmail.test', 'app@plmail.test', 'password', now(), now(), id, true, '{}', 'imap'
+FROM "user" WHERE email = 'app@plmail.test';
+INSERT INTO api_token (name, token_hash, hint, created_at, updated_at, usr_id)
+SELECT 'android', '${HASH}', 'appchec', now(), now(), id FROM "user" WHERE email = 'app@plmail.test';
+INSERT INTO mailbox (name, full_path, is_sync_enabled, is_idle_enabled, created_at, updated_at, account_id)
+SELECT 'INBOX', 'INBOX', true, true, now(), now(), id FROM account WHERE email = 'app@plmail.test';
+INSERT INTO message (mailbox_id, account_id, imap_uid, message_id, subject, from_address, from_name,
+                     body_text, size, rfc822_size, has_attachments, received_at, flags, cancelled,
+                     created_at, updated_at)
+SELECT m.id, a.id, 1, 'appcheck-1@test', 'Quarterly numbers', 'priya@example.test', 'Priya Raman',
+       'the quarterly numbers are attached', 34, 34, false, '2026-10-01 09:00:00', '[]'::json, false,
+       now(), now()
+FROM mailbox m JOIN account a ON a.id = m.account_id WHERE a.email = 'app@plmail.test';
+SQL
+
+printf '== starting server ==\n'
+(cd server && go build -o "$BIN" ./cmd/plmail)
+DATABASE_URL="postgres://app:app@127.0.0.1:54329/app?sslmode=disable" \
+  PLMAIL_ADDR="127.0.0.1:${PORT}" PLMAIL_WEBROOT="$(cd web/dist && pwd)" \
+  "$BIN" >/tmp/app-check-server.log 2>&1 &
+SERVER_PID=$!
+for _ in $(seq 1 50); do
+  curl -sf -o /dev/null "${BASE}/healthz" 2>/dev/null && break
+  sleep 0.2
+done
+
+printf '\n== what the Android app asks ==\n'
+code="$(curl -s -o /dev/null -w '%{http_code}' "${BASE}/.well-known/jmap")"
+[ "$code" = "401" ] && ok "session without an app password -> 401" || fail "session without auth -> $code"
+
+session="$(curl -s -u "app@plmail.test:${TOKEN}" "${BASE}/.well-known/jmap")"
+printf '%s' "$session" | grep -q '"apiUrl"' && ok "session carries apiUrl" || fail "no apiUrl: ${session:0:200}"
+printf '%s' "$session" | grep -q 'urn:ietf:params:jmap:core' && ok "session advertises core" || fail "no core capability"
+printf '%s' "$session" | grep -q 'app@plmail.test' && ok "session names the account" || fail "account missing from session"
+
+api_body='{"using":["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"],"methodCalls":[["Email/query",{"accountId":"1"},"c1"]]}'
+resp="$(curl -s -u "app@plmail.test:${TOKEN}" -H 'Content-Type: application/json' -d "$api_body" "${BASE}/jmap/api/")"
+printf '%s' "$resp" | grep -q '"methodResponses"' && ok "Email/query answered" || fail "api response: ${resp:0:300}"
+printf '%s' "$resp" | grep -q '"ids"' && ok "Email/query returned ids" || fail "no ids: ${resp:0:300}"
+
+printf '\n'
+if [ "$FAILED" -ne 0 ]; then printf 'APP CHECK FAILED\n'; exit 1; fi
+printf 'APP CHECK PASSED\n'

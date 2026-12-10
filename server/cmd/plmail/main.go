@@ -13,9 +13,14 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
+	jmap "git.sr.ht/~rockorager/go-jmap"
+	jmapserver "github.com/yno9/go-jmapserver"
+
+	mailjmap "github.com/muava12/pl_mail/server/internal/jmap/mail"
 	"github.com/muava12/pl_mail/server/internal/store"
 	"github.com/muava12/pl_mail/server/internal/sync"
 	"github.com/muava12/pl_mail/server/internal/webui"
@@ -44,8 +49,13 @@ func main() {
 		log.Fatalf("web ui: %v", err)
 	}
 
+	mux, err := buildMux(*addr, ui)
+	if err != nil {
+		log.Fatalf("jmap: %v", err)
+	}
+
 	log.Printf("plmail listening on %s (web root %s)", *addr, *webroot)
-	if err := http.ListenAndServe(*addr, newMux(ui)); err != nil {
+	if err := http.ListenAndServe(*addr, mux); err != nil {
 		log.Fatalf("listen: %v", err)
 	}
 }
@@ -96,6 +106,62 @@ func importMailbox(args []string) {
 	}
 	log.Printf("import done: mailbox %d floor=%d lastSeen=%d remaining=%d fetched=%d",
 		*mailboxID, ledger.ImportFloorUID, ledger.LastSeenUID, ledger.ImportRemaining, src.DistinctFetched())
+}
+
+// buildMux wires the JMAP surface a client needs before it can show a mailbox:
+// session discovery, app-password auth and the two Email methods the read slice
+// answers. The React shell and /healthz live on the same mux, so one port serves
+// both the client API and the web app.
+func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+
+	accounts, err := st.AccountsList(ctx)
+	if err != nil {
+		st.Close()
+		return nil, err
+	}
+	list := make([]jmapserver.Account, 0, len(accounts))
+	for _, a := range accounts {
+		list = append(list, jmapserver.Account{ID: jmap.ID(strconv.Itoa(int(a.ID))), Name: a.Email})
+	}
+
+	handler := &mailjmap.Handler{Store: st, AccountList: list}
+
+	cfg := jmapserver.Config{
+		ListenAddr: addr,
+		// The Android app and every JMAP client send an app password as a Basic
+		// credential or a Bearer token. Either way the framework hands the pair
+		// here; only the SHA-256 digest decides.
+		AuthFunc: func(username, password string) (jmap.ID, bool) {
+			_, ok, aerr := st.AuthAppPassword(ctx, username, password)
+			// The handler interface carries no user (go-jmapserver@v0.1.4), so a
+			// verified token answers as the first account. Scoping per user is
+			// the auth slice; single-user is the documented state today.
+			if aerr != nil || !ok || len(accounts) == 0 {
+				return "", false
+			}
+			return jmap.ID(strconv.Itoa(int(accounts[0].ID))), true
+		},
+	}
+
+	mux := jmapserver.NewMux(cfg, handler, nil)
+	mux.HandleFunc("GET /healthz", handleHealthz)
+	mux.Handle("GET /assets/", http.StripPrefix("/assets/", ui.Assets()))
+	// Not "GET /": the JMAP library registers method-less "/jmap/api/", and Go's
+	// mux refuses a route that is more specific in method yet more general in
+	// path. A method-less catch-all defers the method check to the handler.
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.NotFound(w, r)
+			return
+		}
+		ui.Shell(w, r)
+	})
+	return mux, nil
 }
 
 func newMux(ui *webui.Handler) *http.ServeMux {
