@@ -23,9 +23,15 @@ One row per landed unit. Every row names the check that proved it. Times are WIT
 
 | A3a cid | `sanitize.ResolveCID`: resolves the message's own `cid:` references to `/mail/attachment/<id>`, leaves unknown ones untouched, byte-identical when the lookup is empty (worker slice, merged) | `go test ./internal/sanitize/` (10 cid cases) + integration: inline image with `Content-ID` becomes the attachment route inside `body_html_safe` | `5d04d455` |
 | C1 query envelope | `internal/jmap/query`: `ParseQueryArgs` + `Normalize`, rejecting `anchor` and negative `position`, default sort, limit cap, error precedence in reference order (worker slice, merged) | `go test ./internal/jmap/query/` (5 tables, 39 subtests) | `33e1308` |
+| B1 quote collapser | `render.Collapse` / `WithoutQuote`: conservative detection after sanitising (attribution + a real blockquote, "Original Message", forwarded dividers, Outlook header blocks), outermost-earliest seam, never collapses without new text above it, idempotent | `go test ./internal/render/` (10 collapse cases) | pending |
 | B2 preview | `mailparse.Preview` + `preview_key`, written at ingest into `message.preview` (worker slice, merged) | `go test ./internal/mailparse/` + integration: uid 1 stores `preview = "body of message 1"` and `preview_key = 2`, read back from Postgres | `adfd0633` |
 | Render blocking | `internal/render`: https upgrade, placeholder + parked URL for untrusted images, srcset parked whole, `url()` to `none`, fail-closed parse | `go test ./internal/render/` (8 cases) | `f3270c25` |
 | Agent-skill config | `docs/agents/{issue-tracker,domain}.md` and the Agent skills block in `CLAUDE.md`; triage section omitted (skill absent) | files exist, `gh repo view` resolves the tracker | `d0b2b6bd` |
+
+## Known deviation in the quote collapser
+
+- The toggle's accessible name is hardcoded in English. The reference asks a translator, so a German
+  reader sees "Zitierten Text anzeigen" there and English here until the i18n slice lands.
 
 ## Known deviations in the merged worker slice (B2 preview)
 
