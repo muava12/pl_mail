@@ -122,7 +122,7 @@ func (im *Importer) Run(ctx context.Context, mailboxID int32) error {
 				parsed = mailparse.Parsed{Size: len(fetched.Raw)}
 			}
 			if parsed.HTML != "" {
-				safe, serr := sanitize.Body(parsed.HTML, sanitize.Options{})
+				safe, serr := sanitize.BodyWithInline(parsed.HTML, sanitize.Options{})
 				if serr != nil {
 					return fmt.Errorf("sanitise uid %d: %w", uid, serr)
 				}

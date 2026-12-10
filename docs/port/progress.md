@@ -18,6 +18,7 @@ One row per landed unit. Every row names the check that proved it. Times are WIT
 | P02 parts and locations | `mailparse.Part` (type, filename, content id, disposition, size) and `message_location` rows; parts and location are written in the same transaction as the message | integration test: 8 messages (7 plain + 1 multipart) give 8 message rows, **1 `message_part` row** (`booking.pdf`, disposition attachment), 8 `message_location` rows, and `"booking confirmed"` returns exactly 1 | pending |
 | P02 threading | `store.ThreadMessage`: thread by References/In-Reply-To first, then normalised subject; a thread joined by message id is marked `references`; aggregates recomputed, never incremented | integration test: parent + reply give one thread of 2, unread 2, method `references`; an unrelated subject gives its own thread; replaying threading leaves counters unchanged | pending |
 | A1 sanitiser | `internal/sanitize`: allowlist generated from Symfony 8.1 `W3CReference.php` (169 safe attributes, verified against the inventory), unknown elements unwrapped, `img`/`a` override lists, forced `target`/`rel`, relative-URL and escaping-style filters; wired into import as `body_html_safe` | `go test ./internal/sanitize/` (16 cases) + integration: the multipart message's HTML loses `<script>`, `class=` and `alert(1)` while keeping its text, and `db-check` passes | pending |
+| A2 CSS inliner | `internal/sanitize/inline.go`: comments dropped, `<form>`→`<div>` before matching, `@media(foo)` respelled, rules matched with `cascadia` specificity, `!important` stylesheet beats non-important inline, deterministic output order; import now calls `BodyWithInline` | `go test ./internal/sanitize/` (26 cases) + `db-check` passes | pending |
 | P01 IMAP transport | `internal/imap`: real `emersion/go-imap/v2` client behind `sync.Source`, SELECT-then-SEARCH, UIDVALIDITY read and change detection | `go test -tags integration ./internal/imap/`: 7 messages from an in-process `imapmemserver` imported into the frozen schema; second run fetches **0**; a changed UIDVALIDITY refetches the folder | pending |
 
 ## Constraints found while porting
@@ -26,6 +27,14 @@ One row per landed unit. Every row names the check that proved it. Times are WIT
   host must be able to download that toolchain.
 - The sanitiser's compose marker list (11 `data-*` attributes) is `[inferred]` from the inventory,
   not re-read from `MailBodySanitizer.php:62-103`. Treat the draft variant as unproven until it is.
+
+## What the inliner does not do yet
+
+- At-rules (`@media`, `@font-face`, `@keyframes`) are not inlined. The reference removes the
+  `<style>` block afterwards too, so responsive rules are lost on both sides, but nobody has compared
+  the two outputs on a real responsive mail yet.
+- `!important` inside the cascade is handled by precedence, not by re-emitting the flag into every
+  surviving declaration.
 
 ## What the checks actually say
 
