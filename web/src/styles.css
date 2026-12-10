@@ -22,6 +22,18 @@
   --accent-ink: #ffffff;
   --radius: 12px;
   --radius-sm: 8px;
+  --radius-xs: 6px;
+  /* Apple's two designer-facing numbers, as durations: most UI is critically
+     damped (no bounce); the easing below is the web stand-in for that settle. */
+  --motion-fast: 120ms;
+  --motion-base: 180ms;
+  --motion-slow: 260ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  /* Depth belongs to shadows, structure to borders (better-ui). */
+  --shadow-card: 0 1px 2px rgba(36, 34, 29, 0.04);
+  --shadow-raise: 0 1px 1px rgba(36, 34, 29, 0.04), 0 4px 10px rgba(36, 34, 29, 0.06);
+  --ring: 0 0 0 3px rgba(134, 118, 78, 0.35);
   --row-y: 0.5rem;
   --shadow-card: 0 1px 2px rgba(36, 34, 29, 0.04);
 }
@@ -108,6 +120,11 @@ button {
   height: 64px;
   padding: 0 16px 0 12px;
   flex: none;
+  /* A translucent functional layer, not an opaque strip: the same cream, but
+     content that scrolls under it stays visible through the blur. */
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(20px) saturate(180%);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
 }
 
 .icon-btn {
@@ -120,14 +137,17 @@ button {
   color: var(--ink-muted);
 }
 
-.icon-btn:hover {
-  background: var(--surface-2);
-  color: var(--ink);
+@media (hover: hover) {
+  .icon-btn:hover {
+    background: var(--surface-2);
+    color: var(--ink);
+  }
 }
 
 .icon-btn.small {
   width: 26px;
   height: 26px;
+  border-radius: var(--radius-xs);
 }
 
 .brand {
@@ -225,9 +245,11 @@ button {
   font-size: 13px;
 }
 
-.chip:hover {
-  color: var(--ink);
-  border-color: var(--border-strong);
+@media (hover: hover) {
+  .chip:hover {
+    color: var(--ink);
+    border-color: var(--border-strong);
+  }
 }
 
 .chip-active {
@@ -326,8 +348,10 @@ button {
   font-size: 13.5px;
 }
 
-.folder:hover {
-  background: var(--surface-2);
+@media (hover: hover) {
+  .folder:hover {
+    background: var(--surface-2);
+  }
 }
 
 .folder.active {
@@ -406,6 +430,8 @@ button {
   align-items: flex-start;
   justify-content: center;
   min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 
 .empty {
@@ -492,8 +518,10 @@ button {
   font-size: 13.5px;
 }
 
-.link-btn:hover {
-  text-decoration: underline;
+@media (hover: hover) {
+  .link-btn:hover {
+    text-decoration: underline;
+  }
 }
 
 /* ---------- mobile ---------- */
@@ -610,6 +638,7 @@ button {
 
 .thread-body {
   overflow: auto;
+  overscroll-behavior: contain;
   padding: 6px 14px 18px;
 }
 
@@ -699,5 +728,118 @@ button {
   .quote-toggle,
   .message-quote {
     margin-left: 0;
+  }
+}
+
+/* ---------- polish: response, materials, preferences ---------- */
+
+/* Feedback belongs to the press, not the release. Every control reacts on
+   pointer-down with a small scale, which is what makes a tap feel direct. */
+button,
+.chip,
+.folder,
+.compose,
+.avatar,
+.icon-btn {
+  transition:
+    transform var(--motion-fast) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-base) var(--ease-standard);
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:active,
+.chip:active,
+.folder:active,
+.icon-btn:active {
+  transform: scale(0.97);
+}
+
+.compose:active {
+  transform: scale(0.985);
+}
+
+.avatar:active {
+  transform: scale(0.94);
+}
+
+/* A card that a pointer hovers lifts by shadow only: no layout shift, and the
+   border stays because it is structure, not depth. */
+@media (hover: hover) {
+  .list:hover,
+  .calendar:hover,
+  .thread:hover {
+    box-shadow: var(--shadow-raise);
+  }
+}
+
+:where(button, a, input, .folder):focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+  border-radius: var(--radius-xs);
+}
+
+/* Tighter tracking as type grows; body stays near zero. */
+.thread-subject,
+.empty,
+.calendar-nothing {
+  letter-spacing: -0.005em;
+}
+
+.brand-word {
+  letter-spacing: -0.01em;
+}
+
+.thread-subject,
+.thread-count,
+.message-time,
+.chip-clock,
+.calendar-date {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Reduced motion keeps the feedback and drops the travel. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 1ms !important;
+    animation-duration: 1ms !important;
+  }
+
+  button:active,
+  .chip:active,
+  .folder:active,
+  .icon-btn:active,
+  .compose:active,
+  .avatar:active {
+    transform: none;
+  }
+}
+
+/* Reduced transparency: the material becomes a solid surface. */
+@media (prefers-reduced-transparency: reduce) {
+  .topbar {
+    background: var(--bg);
+    backdrop-filter: none;
+  }
+}
+
+/* More contrast: near-solid surfaces with a defined edge. */
+@media (prefers-contrast: more) {
+  .topbar {
+    background: var(--bg);
+    backdrop-filter: none;
+    border-bottom-color: var(--ink);
+  }
+
+  .list,
+  .calendar,
+  .thread,
+  .chip,
+  .search {
+    border-color: var(--ink);
   }
 }
