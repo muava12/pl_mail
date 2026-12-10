@@ -134,6 +134,11 @@ func (s *Store) SaveMessage(ctx context.Context, mailboxID, accountID int32, uid
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("commit message uid %d: %w", uid, err)
 	}
+	// Counters live on the mailbox row, so Mailbox/get does not aggregate the
+	// table on every request. Recomputed after the message is visible.
+	if err := s.RefreshMailboxCounts(ctx, mailboxID); err != nil {
+		return 0, err
+	}
 	return id, nil
 }
 

@@ -104,6 +104,12 @@ printf '%s' "$box" | grep -q '"emailIds"' && ok "Thread/get answered with email 
 printf '%s' "$box" | grep -q '"created"' && ok "Email/changes answered the empty state" || fail "no change set: ${box:0:300}"
 printf '%s' "$box" | grep -q 'unknownMethod' && fail "a method the app needs is unimplemented"
 
+# Marking a message read must move the stored counter, which is what the app shows.
+set_body='{"using":["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"],"methodCalls":[["Email/set",{"accountId":"1","update":{"1":{"keywords":{"$seen":true}}}},"s1"],["Mailbox/get",{"accountId":"1"},"m2"]]}'
+setres="$(curl -s -u "app@plmail.test:${TOKEN}" -H 'Content-Type: application/json' -d "$set_body" "${BASE}/jmap/api/")"
+printf '%s' "$setres" | grep -q '"updated":{"1"' && ok "Email/set marked the message read" || fail "set response: ${setres:0:300}"
+printf '%s' "$setres" | grep -q '"unreadEmails":0' && ok "unread counter dropped to 0" || fail "counter did not move: ${setres:0:400}"
+
 printf '\n'
 if [ "$FAILED" -ne 0 ]; then printf 'APP CHECK FAILED\n'; exit 1; fi
 printf 'APP CHECK PASSED\n'

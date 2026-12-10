@@ -97,7 +97,7 @@ func (h *Handler) Handle(method string, args json.RawMessage) (any, error) {
 	// (JmapProcessor.php:47-53). The framework always writes a description
 	// key, so it is empty here.
 	switch method {
-	case "Email/query", "Email/get", "Mailbox/get", "Thread/get", "Email/changes":
+	case "Email/query", "Email/get", "Mailbox/get", "Thread/get", "Email/changes", "Email/set":
 	default:
 		return nil, &MethodError{Type: CodeUnknownMethod}
 	}
@@ -116,11 +116,77 @@ func (h *Handler) Handle(method string, args json.RawMessage) (any, error) {
 		return h.emailGet(ctx, account, number, args)
 	case "Mailbox/get":
 		return h.mailboxGet(ctx, number)
+	case "Email/set":
+		return h.emailSet(ctx, number, args)
 	case "Thread/get":
 		return h.threadGet(ctx, number, args)
 	default:
 		return h.emailChanges(ctx, number, args)
 	}
+}
+
+// emailSet answers the part of Email/set a client needs to keep a list live:
+// keywords, that is $seen and $flagged. Moving a message between mailboxes is
+// rejected with invalidProperties rather than silently ignored.
+func (h *Handler) emailSet(ctx context.Context, accountID int32, args json.RawMessage) (any, error) {
+	var req struct {
+		Update map[string]struct {
+			Keywords   map[string]bool `json:"keywords"`
+			MailboxIDs map[string]bool `json:"mailboxIds"`
+		} `json:"update"`
+	}
+	if err := json.Unmarshal(args, &req); err != nil {
+		return nil, &MethodError{Type: CodeInvalidArguments, Description: "update must be an object."}
+	}
+
+	updated := map[string]any{}
+	notUpdated := map[string]any{}
+
+	for rawID, patch := range req.Update {
+		id, err := strconv.Atoi(rawID)
+		if err != nil {
+			notUpdated[rawID] = map[string]any{"type": "notFound"}
+			continue
+		}
+		if patch.MailboxIDs != nil {
+			// Moving needs message_location bookkeeping and provider propagation;
+			// a later slice owns it. Say so instead of dropping the field.
+			notUpdated[rawID] = map[string]any{
+				"type":        "invalidProperties",
+				"description": "mailboxIds is not supported yet.",
+			}
+			continue
+		}
+		for keyword, on := range patch.Keywords {
+			switch keyword {
+			case "$seen":
+				if _, err := h.Store.SetSeen(ctx, accountID, int32(id), on); err != nil {
+					notUpdated[rawID] = map[string]any{"type": CodeServerFail, "description": err.Error()}
+					continue
+				}
+			case "$flagged":
+				if err := h.Store.SetStarred(ctx, accountID, int32(id), on); err != nil {
+					notUpdated[rawID] = map[string]any{"type": CodeServerFail, "description": err.Error()}
+					continue
+				}
+			default:
+				notUpdated[rawID] = map[string]any{
+					"type":        "invalidProperties",
+					"description": "only $seen and $flagged are supported.",
+				}
+				continue
+			}
+		}
+		if _, failed := notUpdated[rawID]; !failed {
+			updated[rawID] = map[string]any{}
+		}
+	}
+
+	return map[string]any{
+		"accountId":  strconv.Itoa(int(accountID)),
+		"updated":    updated,
+		"notUpdated": notUpdated,
+	}, nil
 }
 
 // mailboxGet answers Mailbox/get: the account's mailboxes with their stored
