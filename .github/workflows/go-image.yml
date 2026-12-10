@@ -1,0 +1,85 @@
+name: Go image
+
+# Publishes ghcr.io/muava12/pl_mail-go, the image of the Go server plus the React
+# bundle (server/Dockerfile). Nothing here deploys it.
+#
+# Two triggers, on purpose:
+#
+#  - A `v*` tag publishes a release: `latest`, the version, the major.minor line
+#    and `sha-<commit>`. `latest` moves here and nowhere else, so the tag
+#    deploy/compose.yaml pulls by default never points at work in progress —
+#    the same rule docker.yml applies to the PHP image.
+#  - `workflow_dispatch` builds any branch by hand under `edge` and `sha-<commit>`,
+#    which is how an image gets tested without tagging a release.
+#
+# No pull_request trigger: this workflow only exists to push, and a build that
+# pushes nothing is a duplicate of `server/scripts/check.sh` in CI's other jobs.
+on:
+    push:
+        tags: ['v*']
+    workflow_dispatch:
+
+env:
+    REGISTRY: ghcr.io
+    IMAGE_NAME: muava12/pl_mail-go
+
+concurrency:
+    # A retagged release must not race the run it replaces; a dispatch is not
+    # cancelled, because the image it pushes may already be deployed.
+    group: go-image-${{ github.ref }}
+    cancel-in-progress: false
+
+jobs:
+    build:
+        runs-on: ubuntu-latest
+        permissions:
+            contents: read
+            packages: write
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+
+            - name: Set up Buildx
+              uses: docker/setup-buildx-action@v4
+
+            - name: Log in to GitHub Container Registry
+              uses: docker/login-action@v4
+              with:
+                  registry: ${{ env.REGISTRY }}
+                  username: ${{ github.actor }}
+                  # The workflow's own token. It needs no extra secret: the
+                  # `packages: write` permission above is what lets it push.
+                  password: ${{ secrets.GITHUB_TOKEN }}
+
+            - name: Extract metadata
+              id: meta
+              uses: docker/metadata-action@v6
+              with:
+                  images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+                  tags: |
+                      type=sha,prefix=sha-
+                      type=semver,pattern={{version}}
+                      type=semver,pattern={{major}}.{{minor}}
+                      type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+                      type=raw,value=edge,enable=${{ github.event_name == 'workflow_dispatch' }}
+
+            - name: Build and push
+              uses: docker/build-push-action@v7
+              with:
+                  # Root context, because the Dockerfile copies both web/ and
+                  # server/ (see its header).
+                  context: .
+                  file: server/Dockerfile
+                  # The one architecture the deploy host runs. Add a matrix on
+                  # native arm64 runners, as docker.yml does, if that changes.
+                  platforms: linux/amd64
+                  tags: ${{ steps.meta.outputs.tags }}
+                  labels: ${{ steps.meta.outputs.labels }}
+                  cache-from: type=gha,scope=plmail-go
+                  cache-to: type=gha,mode=max,scope=plmail-go
+
+            - name: Inspect image
+              run: |
+                  docker buildx imagetools inspect \
+                    ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.meta.outputs.version }}
