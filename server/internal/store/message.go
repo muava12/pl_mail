@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/muava12/pl_mail/server/internal/mailparse"
 )
@@ -211,4 +212,39 @@ func nullIfEmpty(v string) any {
 		return nil
 	}
 	return v
+}
+
+// PartIDs maps a message's content ids to their part ids. The reference resolves
+// cid: references only after the parts exist, because the attachment route needs
+// a part id (MailBodySanitizer.php:281-316).
+func (s *Store) PartIDs(ctx context.Context, messageID int32) (map[string]int64, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, content_id FROM message_part
+		WHERE message_id = $1 AND content_id IS NOT NULL AND content_id <> ''`, messageID)
+	if err != nil {
+		return nil, fmt.Errorf("read part ids: %w", err)
+	}
+	defer rows.Close()
+
+	out := map[string]int64{}
+	for rows.Next() {
+		var id int64
+		var contentID string
+		if err := rows.Scan(&id, &contentID); err != nil {
+			return nil, err
+		}
+		out[strings.ToLower(strings.Trim(contentID, "<>"))] = id
+	}
+	return out, rows.Err()
+}
+
+// SetBodyHTMLSafe stores the sanitised body once the parts are known.
+func (s *Store) SetBodyHTMLSafe(ctx context.Context, messageID int32, safe string) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE message SET body_html_safe = $2, updated_at = now() WHERE id = $1`,
+		messageID, nullIfEmpty(safe))
+	if err != nil {
+		return fmt.Errorf("set body_html_safe: %w", err)
+	}
+	return nil
 }

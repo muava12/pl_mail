@@ -67,7 +67,11 @@ func startMemServerWithExtra(t *testing.T, n int) string {
 		"Content-Type: multipart/mixed; boundary=BOUND\r\n\r\n" +
 		"--BOUND\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nRoom 214, two nights.\r\n" +
 		"--BOUND\r\nContent-Type: text/html; charset=utf-8\r\n\r\n" +
-		"<p class=\"hotel\">Room <script>alert(1)</script>214</p>\r\n" +
+		"<p class=\"hotel\">Room <script>alert(1)</script>214 <img src=\"cid:logo@hotel.example\"></p>\r\n" +
+		"--BOUND\r\nContent-Type: image/png; name=logo.png\r\n" +
+		"Content-ID: <logo@hotel.example>\r\n" +
+		"Content-Disposition: inline; filename=logo.png\r\n\r\n" +
+		"\x89PNG fake\r\n" +
 		"--BOUND\r\nContent-Type: application/pdf; name=booking.pdf\r\n" +
 		"Content-Disposition: attachment; filename=booking.pdf\r\n\r\n%PDF-1.4 fake\r\n" +
 		"--BOUND--\r\n"
@@ -219,8 +223,8 @@ func TestImportFromRealIMAPServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("count parts: %v", err)
 	}
-	if parts != 1 {
-		t.Fatalf("message_part rows = %d, want 1 (booking.pdf)", parts)
+	if parts != 2 {
+		t.Fatalf("message_part rows = %d, want 2 (logo.png + booking.pdf)", parts)
 	}
 	locations, err := s.CountLocations(ctx, mailbox)
 	if err != nil {
@@ -235,6 +239,12 @@ func TestImportFromRealIMAPServer(t *testing.T) {
 	}
 	if !strings.Contains(safe, "Room") {
 		t.Fatalf("sanitised HTML lost its text: %q", safe)
+	}
+	if strings.Contains(safe, "cid:logo@hotel.example") {
+		t.Fatalf("cid reference was not resolved to the attachment route: %q", safe)
+	}
+	if !strings.Contains(safe, "/mail/attachment/") {
+		t.Fatalf("resolved cid is missing its attachment route: %q", safe)
 	}
 	for _, forbidden := range []string{"<script", "class=", "alert(1)"} {
 		if strings.Contains(safe, forbidden) {

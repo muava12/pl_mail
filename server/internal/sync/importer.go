@@ -121,17 +121,23 @@ func (im *Importer) Run(ctx context.Context, mailboxID int32) error {
 				// would make the mailbox disagree with the server forever.
 				parsed = mailparse.Parsed{Size: len(fetched.Raw)}
 			}
-			if parsed.HTML != "" {
-				safe, serr := sanitize.BodyWithInline(parsed.HTML, sanitize.Options{})
-				if serr != nil {
-					return fmt.Errorf("sanitise uid %d: %w", uid, serr)
-				}
-				parsed.BodyHTMLSafe = safe
-			}
 			messageID, err := im.Store.SaveMessage(ctx, mailboxID, ledger.AccountID, uid, parsed)
 			if err != nil {
 				return err
 			}
+			// Sanitising is a second step for the same reason the reference does it
+			// after flush: a cid: reference needs the part id, which only exists
+			// once the parts are stored.
+			if parsed.HTML != "" {
+				safe, serr := im.safeBody(ctx, messageID, parsed.HTML)
+				if serr != nil {
+					return fmt.Errorf("sanitise uid %d: %w", uid, serr)
+				}
+				if err := im.Store.SetBodyHTMLSafe(ctx, messageID, safe); err != nil {
+					return err
+				}
+			}
+
 			// Threading is a second step because it reads other messages: a reply
 			// can only join a thread once its parent is stored.
 			if err := im.Store.ThreadMessage(ctx, messageID); err != nil {
@@ -155,6 +161,20 @@ func (im *Importer) Run(ctx context.Context, mailboxID int32) error {
 		}
 	}
 	return im.Store.FinishImport(ctx, mailboxID)
+}
+
+// safeBody resolves the message's own cid: references, inlines its styles and
+// sanitises it, in the reference's order (MailBodySanitizer.php:124-138).
+func (im *Importer) safeBody(ctx context.Context, messageID int32, html string) (string, error) {
+	ids, err := im.Store.PartIDs(ctx, messageID)
+	if err != nil {
+		return "", err
+	}
+	resolved := sanitize.ResolveCID(html, func(contentID string) (int64, bool) {
+		id, ok := ids[contentID]
+		return id, ok
+	})
+	return sanitize.BodyWithInline(resolved, sanitize.Options{})
 }
 
 // DryRun pages through the mailbox without storing anything, to size the work.
