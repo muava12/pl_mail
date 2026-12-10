@@ -17,7 +17,15 @@ One row per landed unit. Every row names the check that proved it. Times are WIT
 | P02 message store | `internal/mailparse` (headers, text and HTML bodies, attachments flag, broken-MIME fallback) + `store.SaveMessage` upsert on `(mailbox_id, imap_uid)`; `search_vector` left to the reference trigger | integration test: 7 messages imported from `imapmemserver` produce 7 rows and 7 filled `search_vector`s, and `websearch_to_tsquery('english','message 3')` returns exactly 1 | pending |
 | P02 parts and locations | `mailparse.Part` (type, filename, content id, disposition, size) and `message_location` rows; parts and location are written in the same transaction as the message | integration test: 8 messages (7 plain + 1 multipart) give 8 message rows, **1 `message_part` row** (`booking.pdf`, disposition attachment), 8 `message_location` rows, and `"booking confirmed"` returns exactly 1 | pending |
 | P02 threading | `store.ThreadMessage`: thread by References/In-Reply-To first, then normalised subject; a thread joined by message id is marked `references`; aggregates recomputed, never incremented | integration test: parent + reply give one thread of 2, unread 2, method `references`; an unrelated subject gives its own thread; replaying threading leaves counters unchanged | pending |
+| A1 sanitiser | `internal/sanitize`: allowlist generated from Symfony 8.1 `W3CReference.php` (169 safe attributes, verified against the inventory), unknown elements unwrapped, `img`/`a` override lists, forced `target`/`rel`, relative-URL and escaping-style filters; wired into import as `body_html_safe` | `go test ./internal/sanitize/` (16 cases) + integration: the multipart message's HTML loses `<script>`, `class=` and `alert(1)` while keeping its text, and `db-check` passes | pending |
 | P01 IMAP transport | `internal/imap`: real `emersion/go-imap/v2` client behind `sync.Source`, SELECT-then-SEARCH, UIDVALIDITY read and change detection | `go test -tags integration ./internal/imap/`: 7 messages from an in-process `imapmemserver` imported into the frozen schema; second run fetches **0**; a changed UIDVALIDITY refetches the folder | pending |
+
+## Constraints found while porting
+
+- `golang.org/x/net` v0.65 requires **Go 1.26**, so `server/go.mod` now says `go 1.26.0` and a build
+  host must be able to download that toolchain.
+- The sanitiser's compose marker list (11 `data-*` attributes) is `[inferred]` from the inventory,
+  not re-read from `MailBodySanitizer.php:62-103`. Treat the draft variant as unproven until it is.
 
 ## What the checks actually say
 

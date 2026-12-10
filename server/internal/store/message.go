@@ -55,9 +55,9 @@ func (s *Store) SaveMessage(ctx context.Context, mailboxID, accountID int32, uid
 		INSERT INTO message (
 			mailbox_id, account_id, imap_uid, message_id, subject, from_address, from_name,
 			to_addresses, cc_addresses, in_reply_to, thread_references, body_text, body_html,
-			headers, size, rfc822_size, has_attachments, received_at, sent_at, flags,
-			cancelled, created_at, updated_at, synced_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$15,$16,$17,$17,
+			body_html_safe, headers, size, rfc822_size, has_attachments, received_at, sent_at,
+			flags, cancelled, created_at, updated_at, synced_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$16,$17,$18,$18,
 		        '[]'::json,false, now(), now(), now())
 		ON CONFLICT (mailbox_id, imap_uid) DO UPDATE SET
 			subject = EXCLUDED.subject,
@@ -68,6 +68,7 @@ func (s *Store) SaveMessage(ctx context.Context, mailboxID, accountID int32, uid
 			cc_addresses = EXCLUDED.cc_addresses,
 			body_text = EXCLUDED.body_text,
 			body_html = EXCLUDED.body_html,
+			body_html_safe = EXCLUDED.body_html_safe,
 			headers = EXCLUDED.headers,
 			size = EXCLUDED.size,
 			rfc822_size = EXCLUDED.rfc822_size,
@@ -79,8 +80,8 @@ func (s *Store) SaveMessage(ctx context.Context, mailboxID, accountID int32, uid
 		RETURNING id`,
 		mailboxID, accountID, uid, nullIfEmpty(p.MessageID), nullIfEmpty(p.Subject),
 		nullIfEmpty(p.FromAddress), nullIfEmpty(p.FromName), to, cc, inReply, refs,
-		nullIfEmpty(p.Text), nullIfEmpty(p.HTML), headers, p.Size, p.HasAttachments,
-		received).Scan(&id)
+		nullIfEmpty(p.Text), nullIfEmpty(p.HTML), nullIfEmpty(p.BodyHTMLSafe), headers,
+		p.Size, p.HasAttachments, received).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("save message uid %d: %w", uid, err)
 	}
@@ -115,6 +116,19 @@ func (s *Store) SaveMessage(ctx context.Context, mailboxID, accountID int32, uid
 		return 0, fmt.Errorf("commit message uid %d: %w", uid, err)
 	}
 	return id, nil
+}
+
+// BodyHTMLSafe returns the sanitised HTML stored for one message, empty when the
+// sanitiser produced nothing.
+func (s *Store) BodyHTMLSafe(ctx context.Context, mailboxID int32, uid uint32) (string, error) {
+	var safe string
+	err := s.pool.QueryRow(ctx, `
+		SELECT COALESCE(body_html_safe, '') FROM message
+		WHERE mailbox_id = $1 AND imap_uid = $2`, mailboxID, uid).Scan(&safe)
+	if err != nil {
+		return "", fmt.Errorf("read body_html_safe uid %d: %w", uid, err)
+	}
+	return safe, nil
 }
 
 // CountParts reports the part rows stored for one mailbox, so a check can assert

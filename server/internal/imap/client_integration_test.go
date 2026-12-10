@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,6 +66,8 @@ func startMemServerWithExtra(t *testing.T, n int) string {
 		"MIME-Version: 1.0\r\n" +
 		"Content-Type: multipart/mixed; boundary=BOUND\r\n\r\n" +
 		"--BOUND\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nRoom 214, two nights.\r\n" +
+		"--BOUND\r\nContent-Type: text/html; charset=utf-8\r\n\r\n" +
+		"<p class=\"hotel\">Room <script>alert(1)</script>214</p>\r\n" +
 		"--BOUND\r\nContent-Type: application/pdf; name=booking.pdf\r\n" +
 		"Content-Disposition: attachment; filename=booking.pdf\r\n\r\n%PDF-1.4 fake\r\n" +
 		"--BOUND--\r\n"
@@ -226,6 +229,19 @@ func TestImportFromRealIMAPServer(t *testing.T) {
 	if locations != 8 {
 		t.Fatalf("message_location rows = %d, want 8", locations)
 	}
+	safe, err := s.BodyHTMLSafe(ctx, mailbox, 8)
+	if err != nil {
+		t.Fatalf("body_html_safe: %v", err)
+	}
+	if !strings.Contains(safe, "Room") {
+		t.Fatalf("sanitised HTML lost its text: %q", safe)
+	}
+	for _, forbidden := range []string{"<script", "class=", "alert(1)"} {
+		if strings.Contains(safe, forbidden) {
+			t.Fatalf("%s survived sanitising: %q", forbidden, safe)
+		}
+	}
+
 	booking, err := s.SearchText(ctx, mailbox, "booking confirmed")
 	if err != nil {
 		t.Fatalf("search: %v", err)

@@ -27,17 +27,19 @@ type Part struct {
 
 // Parsed is one message as the store needs it.
 type Parsed struct {
-	MessageID      string
-	Subject        string
-	FromAddress    string
-	FromName       string
-	To             []string
-	Cc             []string
-	InReplyTo      []string
-	References     []string
-	Date           time.Time
-	Text           string
-	HTML           string
+	MessageID   string
+	Subject     string
+	FromAddress string
+	FromName    string
+	To          []string
+	Cc          []string
+	InReplyTo   []string
+	References  []string
+	Date        time.Time
+	Text        string
+	HTML        string
+	// BodyHTMLSafe is HTML after sanitising; empty means nothing safe to show.
+	BodyHTMLSafe   string
 	Headers        map[string]string
 	Size           int
 	HasAttachments bool

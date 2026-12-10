@@ -13,6 +13,7 @@ import (
 	"fmt"
 
 	"github.com/muava12/pl_mail/server/internal/mailparse"
+	"github.com/muava12/pl_mail/server/internal/sanitize"
 	"github.com/muava12/pl_mail/server/internal/store"
 )
 
@@ -119,6 +120,13 @@ func (im *Importer) Run(ctx context.Context, mailboxID int32) error {
 				// A message the parser cannot read still gets a row: dropping it
 				// would make the mailbox disagree with the server forever.
 				parsed = mailparse.Parsed{Size: len(fetched.Raw)}
+			}
+			if parsed.HTML != "" {
+				safe, serr := sanitize.Body(parsed.HTML, sanitize.Options{})
+				if serr != nil {
+					return fmt.Errorf("sanitise uid %d: %w", uid, serr)
+				}
+				parsed.BodyHTMLSafe = safe
 			}
 			messageID, err := im.Store.SaveMessage(ctx, mailboxID, ledger.AccountID, uid, parsed)
 			if err != nil {
