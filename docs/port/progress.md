@@ -1,0 +1,36 @@
+# Port progress log
+
+One row per landed unit. Every row names the check that proved it. Times are WITA.
+
+## 2026-12-10, unattended run
+
+| Unit | What landed | Check that proved it | Commit |
+| --- | --- | --- | --- |
+| P00 scaffold | Go module `github.com/muava12/pl_mail/server`, `/healthz`, JMAP session discovery, app-password shaped auth | `server/scripts/check.sh` → CHECK PASSED (gofmt, vet, tests, build, 5 live assertions) | `00e0b977`, `0c59c0b8` |
+| P00 JMAP bakeoff | `go-jmapserver` v0.1.4 chosen; `naust-jmap` ships zero Go files; `yarilo/v2` needs Go 1.27 + Redis | `server/spike/yno9/check.sh` → BAKEOFF CHECK PASSED; evidence in `docs/port/bakeoff.md` | `636fab7f`, `5e30f374` |
+| P00 frozen schema | `server/db/schema.sql` from the 248 migrations: 94 tables, 260 indexes, 3 extensions, 370 functions | `server/scripts/make-schema.sh` regenerates and verifies → SCHEMA OK | `a1eefb50` |
+| P00 React shell | Vite + React + TS, Go-rendered shell with `data-theme`/`lang` painted server-side | live Chromium: `/threads` renders, dark theme applies, mobile stacks | `24aaeb3f` |
+| P00 UI parity harness | Playwright diff across both origins, `ignoreHTTPSErrors`, screenshots + `pixelmatch` | `web/e2e/parity.mjs` writes `docs/port/shots/report.json` | `388d76a7` |
+| P06 first pass | Seeded the reference stack, rebuilt the React inbox chrome against it (top bar, sidebar, list card, calendar pane, mobile chips) | `web/e2e/parity.mjs`: desktop **1.1 %** mismatch, mobile **2.2 %** | `70b2bf93` |
+| P01 store | `internal/store`: pgx pool, mailbox ledger over the frozen columns, advisory-lock claim | `server/scripts/db-check.sh` → DB CHECK PASSED (integration tests + `dbping`) | pending |
+| P01 importer | `internal/sync`: page-at-a-time resumable import, floor only moves after a whole page is stored | `server/scripts/resume-check.sh` → kill -9 at floor 15/20, resume reaches floor 0, last seen 20 | pending |
+
+## What the checks actually say
+
+- `check.sh` covers the HTTP surface and the web build, not mail behaviour.
+- `db-check.sh` needs Docker; it starts a disposable Postgres and drops it.
+- `resume-check.sh` kills a real process with SIGKILL mid-page. It proves the
+  ledger, not the IMAP transport: the importer runs against an in-memory Source.
+  The IMAP client (`emersion/go-imap/v2`) is still to be wired behind that
+  interface, and until it is, no real mailbox has been imported.
+- The parity numbers come from two screenshots of two different builds. A 1.1 %
+  mismatch on the inbox chrome is not UI parity: the mail rows, thread view,
+  compose, settings and 8 other areas of the PHP UI do not exist yet in React.
+
+## Next units, in order
+
+1. Wire `internal/imap` behind `sync.Source` and import a real mailbox twice.
+2. `Email/query` + `Email/get` over the frozen tables, diffed against the
+   reference server on one database (the differential harness the plan promises).
+3. React mail rows and thread view, diffed against PHP with a seeded demo mailbox
+   (`app:test:seed-demo` needs the dev image; the prod image refuses).

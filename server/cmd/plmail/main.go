@@ -6,6 +6,7 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"flag"
@@ -13,11 +14,27 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
+	"github.com/muava12/pl_mail/server/internal/store"
+	"github.com/muava12/pl_mail/server/internal/sync"
 	"github.com/muava12/pl_mail/server/internal/webui"
 )
 
 func main() {
+	// `plmail dbping` answers one question: does the frozen schema answer this
+	// binary? It is the readiness check the check scripts and the operator use.
+	if len(os.Args) > 1 && os.Args[1] == "dbping" {
+		dbping()
+		return
+	}
+	// `plmail import` drives the resumable importer against a mailbox. `--fake`
+	// uses an in-memory source, which is what the kill -9 proof drives.
+	if len(os.Args) > 1 && os.Args[1] == "import" {
+		importMailbox(os.Args[2:])
+		return
+	}
+
 	addr := flag.String("addr", envOr("PLMAIL_ADDR", ":8099"), "listen address")
 	webroot := flag.String("webroot", envOr("PLMAIL_WEBROOT", "web/dist"), "directory holding the built React bundle")
 	flag.Parse()
@@ -31,6 +48,54 @@ func main() {
 	if err := http.ListenAndServe(*addr, newMux(ui)); err != nil {
 		log.Fatalf("listen: %v", err)
 	}
+}
+
+func dbping() {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	s, err := store.Open(ctx, "")
+	if err != nil {
+		log.Fatalf("dbping: %v", err)
+	}
+	defer s.Close()
+
+	facts, err := s.SchemaFacts(ctx)
+	if err != nil {
+		log.Fatalf("dbping: %v", err)
+	}
+	log.Printf("dbping ok: %d tables, extensions %s", facts.Tables, strings.Join(facts.Extensions, ","))
+}
+
+func importMailbox(args []string) {
+	fs := flag.NewFlagSet("import", flag.ExitOnError)
+	mailboxID := fs.Int("mailbox", 0, "mailbox id to import")
+	fakeMsgs := fs.Int("fake-msgs", 20, "messages in the in-memory source")
+	pageSize := fs.Int("page", 5, "messages per page")
+	delay := fs.Duration("sleep", 0, "delay per stored message, for the kill -9 proof")
+	_ = fs.Parse(args)
+
+	ctx := context.Background()
+	s, err := store.Open(ctx, "")
+	if err != nil {
+		log.Fatalf("import: %v", err)
+	}
+	defer s.Close()
+
+	src := sync.NewFakeSource(*fakeMsgs)
+	src.Delay = *delay
+	// A death mid-page is proven by killing the process, so the source does not
+	// need to fail on its own here.
+	im := &sync.Importer{Store: s, Source: src, PageSize: *pageSize}
+	if err := im.Run(ctx, int32(*mailboxID)); err != nil {
+		log.Fatalf("import mailbox %d: %v", *mailboxID, err)
+	}
+	ledger, err := s.Ledger(ctx, int32(*mailboxID))
+	if err != nil {
+		log.Fatalf("import ledger: %v", err)
+	}
+	log.Printf("import done: mailbox %d floor=%d lastSeen=%d remaining=%d fetched=%d",
+		*mailboxID, ledger.ImportFloorUID, ledger.LastSeenUID, ledger.ImportRemaining, src.DistinctFetched())
 }
 
 func newMux(ui *webui.Handler) *http.ServeMux {

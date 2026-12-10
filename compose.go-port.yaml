@@ -40,7 +40,7 @@ services:
     command: ["app:db:migrate", "--no-interaction"]
     environment:
       APP_ENV: prod
-      APP_SECRET: ${APP_SECRET:?APP_SECRET is required}
-      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?APP_ENCRYPTION_KEY is required}
+      APP_SECRET: ${APP_SECRET:-}
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:-}
       DATABASE_URL: postgresql://app:app@db:5432/app?serverVersion=18&charset=utf8
     restart: "no"
