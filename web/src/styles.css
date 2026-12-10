@@ -574,3 +574,130 @@ button {
     margin-top: 24px;
   }
 }
+
+/* ---------- thread view ---------- */
+
+.thread {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.thread-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.thread-subject {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.thread-count {
+  color: var(--ink-faint);
+  font-size: 12px;
+}
+
+.thread-body {
+  overflow: auto;
+  padding: 6px 14px 18px;
+}
+
+.message {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.message:last-child {
+  border-bottom: 0;
+}
+
+.message-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.message .avatar {
+  background: var(--accent);
+}
+
+.message-who {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.message-from {
+  font-weight: 600;
+  font-size: 13.5px;
+}
+
+.message-meta {
+  color: var(--ink-faint);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.message-time {
+  margin-left: auto;
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.message-body {
+  margin: 10px 0 0 42px;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.message-body p {
+  margin: 0 0 0.7em;
+}
+
+.quote-toggle {
+  display: inline-block;
+  margin: 10px 0 0 42px;
+  padding: 0.05em 0.6em;
+  font: inherit;
+  font-size: 0.85em;
+  letter-spacing: 0.08em;
+  color: #6b7280;
+  background: transparent;
+  border: 1px solid #d1d5db;
+  border-radius: 9999px;
+  cursor: pointer;
+}
+
+.message-quote {
+  margin: 8px 0 0 42px;
+  padding-left: 10px;
+  border-left: 2px solid var(--border);
+  color: var(--ink-muted);
+  font-size: 13.5px;
+}
+
+@media (max-width: 760px) {
+  .thread {
+    border-radius: var(--radius);
+  }
+
+  .message-body,
+  .quote-toggle,
+  .message-quote {
+    margin-left: 0;
+  }
+}

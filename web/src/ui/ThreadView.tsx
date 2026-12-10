@@ -1,0 +1,100 @@
+import { useState } from 'react'
+import { Icons } from './icons'
+
+// One message in a thread, in the shape the reference renders inside its framed
+// document (templates/mail/_frame_document.html.twig, _thread_message.html.twig):
+// sender line, recipient line, body, and a trailing quoted history behind a
+// toggle. The toggle here is client state; the server-side collapser wraps the
+// same region with data-plmail-quote, so the two agree on where the quote starts.
+
+export type ThreadMessage = {
+  id: string
+  from: string
+  fromAddress: string
+  to: string
+  receivedAt: string
+  bodyHtml: string
+  quoteHtml?: string
+  color: string
+  initials: string
+}
+
+type Props = { subject: string; messages: ThreadMessage[] }
+
+function Message({ message }: { message: ThreadMessage }) {
+  const [quoteOpen, setQuoteOpen] = useState(false)
+
+  return (
+    <article className="message">
+      <div className="message-head">
+        <span className="avatar" style={{ background: message.color }} aria-hidden="true">
+          {message.initials}
+        </span>
+        <div className="message-who">
+          <span className="message-from">{message.from}</span>
+          <span className="message-meta">
+            {message.fromAddress} → {message.to}
+          </span>
+        </div>
+        <time className="message-time">{message.receivedAt}</time>
+        <button className="icon-btn small" aria-label="Reply">
+          <Icons.Send size={14} />
+        </button>
+        <button className="icon-btn small" aria-label="More">
+          <Icons.Ellipsis size={14} />
+        </button>
+      </div>
+
+      <div className="message-body" dangerouslySetInnerHTML={{ __html: message.bodyHtml }} />
+
+      {message.quoteHtml ? (
+        <>
+          <button
+            type="button"
+            className="quote-toggle"
+            aria-expanded={quoteOpen}
+            onClick={() => setQuoteOpen((open) => !open)}
+          >
+            {quoteOpen ? 'hide quoted text' : '···'}
+          </button>
+          {quoteOpen ? (
+            <div className="message-quote" dangerouslySetInnerHTML={{ __html: message.quoteHtml }} />
+          ) : null}
+        </>
+      ) : null}
+    </article>
+  )
+}
+
+export function ThreadView({ subject, messages }: Props) {
+  return (
+    <section className="thread" aria-label="Thread">
+      <header className="thread-head">
+        <button className="icon-btn small" aria-label="Back">
+          <Icons.ChevronLeft size={16} />
+        </button>
+        <h1 className="thread-subject">{subject}</h1>
+        <span className="thread-count">{messages.length} messages</span>
+        <div className="spacer" />
+        <button className="icon-btn small" aria-label="Archive">
+          <Icons.Inbox size={15} />
+        </button>
+        <button className="icon-btn small" aria-label="Delete">
+          <Icons.Drafts size={15} />
+        </button>
+        <button className="icon-btn small" aria-label="Label">
+          <Icons.Cards size={15} />
+        </button>
+        <button className="icon-btn small" aria-label="More">
+          <Icons.Ellipsis size={15} />
+        </button>
+      </header>
+
+      <div className="thread-body">
+        {messages.map((message) => (
+          <Message key={message.id} message={message} />
+        ))}
+      </div>
+    </section>
+  )
+}

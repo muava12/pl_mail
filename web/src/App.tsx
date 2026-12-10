@@ -3,6 +3,8 @@ import { CalendarPane } from './ui/CalendarPane'
 import { Icons } from './ui/icons'
 import { MailList } from './ui/MailList'
 import { Sidebar } from './ui/Sidebar'
+import { ThreadView } from './ui/ThreadView'
+import { threadFixture } from './ui/thread-fixtures'
 
 function TopBar() {
   return (
@@ -72,6 +74,10 @@ export function App() {
         <Routes>
           <Route path="/" element={<MailList />} />
           <Route path="/threads" element={<MailList empty="No threads yet." />} />
+          <Route
+            path="/threads/:id"
+            element={<ThreadView subject={threadFixture.subject} messages={threadFixture.messages} />}
+          />
           <Route path="/settings" element={<MailList empty="Settings arrive in P14." />} />
           <Route path="*" element={<MailList empty="Nothing at this address." />} />
         </Routes>
