@@ -45,6 +45,19 @@ func (s *Store) SaveMessage(ctx context.Context, mailboxID, accountID int32, uid
 		received = p.Date
 	}
 
+	// preview and preview_key are nullable in the frozen schema (server/db/
+	// schema.sql:2314-2315), and a message with no body has neither. Writing the
+	// zero key instead of NULL would claim a preview was made under rules that
+	// produced nothing.
+	var preview any
+	if p.Preview != "" {
+		preview = p.Preview
+	}
+	var previewKey any
+	if p.PreviewKey != 0 {
+		previewKey = p.PreviewKey
+	}
+
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("begin: %w", err)
@@ -56,10 +69,10 @@ func (s *Store) SaveMessage(ctx context.Context, mailboxID, accountID int32, uid
 		INSERT INTO message (
 			mailbox_id, account_id, imap_uid, message_id, subject, from_address, from_name,
 			to_addresses, cc_addresses, in_reply_to, thread_references, body_text, body_html,
-			body_html_safe, headers, size, rfc822_size, has_attachments, received_at, sent_at,
-			flags, cancelled, created_at, updated_at, synced_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$16,$17,$18,$18,
-		        '[]'::json,false, now(), now(), now())
+			body_html_safe, preview, preview_key, headers, size, rfc822_size, has_attachments,
+			received_at, sent_at, flags, cancelled, created_at, updated_at, synced_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$18,$19,$20,
+		        $20,'[]'::json,false, now(), now(), now())
 		ON CONFLICT (mailbox_id, imap_uid) DO UPDATE SET
 			subject = EXCLUDED.subject,
 			message_id = EXCLUDED.message_id,
@@ -70,6 +83,11 @@ func (s *Store) SaveMessage(ctx context.Context, mailboxID, accountID int32, uid
 			body_text = EXCLUDED.body_text,
 			body_html = EXCLUDED.body_html,
 			body_html_safe = EXCLUDED.body_html_safe,
+			-- A replay recomputes the preview from the same body under the same
+			-- rules, so the newest one wins; the reference only skips the work when
+			-- the stored key still matches (ThreadRows.php:371-376).
+			preview = EXCLUDED.preview,
+			preview_key = EXCLUDED.preview_key,
 			headers = EXCLUDED.headers,
 			size = EXCLUDED.size,
 			rfc822_size = EXCLUDED.rfc822_size,
@@ -81,8 +99,8 @@ func (s *Store) SaveMessage(ctx context.Context, mailboxID, accountID int32, uid
 		RETURNING id`,
 		mailboxID, accountID, uid, nullIfEmpty(p.MessageID), nullIfEmpty(p.Subject),
 		nullIfEmpty(p.FromAddress), nullIfEmpty(p.FromName), to, cc, inReply, refs,
-		nullIfEmpty(p.Text), nullIfEmpty(p.HTML), nullIfEmpty(p.BodyHTMLSafe), headers,
-		p.Size, p.HasAttachments, received).Scan(&id)
+		nullIfEmpty(p.Text), nullIfEmpty(p.HTML), nullIfEmpty(p.BodyHTMLSafe),
+		preview, previewKey, headers, p.Size, p.HasAttachments, received).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("save message uid %d: %w", uid, err)
 	}

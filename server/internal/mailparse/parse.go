@@ -39,7 +39,17 @@ type Parsed struct {
 	Text        string
 	HTML        string
 	// BodyHTMLSafe is HTML after sanitising; empty means nothing safe to show.
-	BodyHTMLSafe   string
+	BodyHTMLSafe string
+	// Preview is the line the list shows under a subject, at most PreviewLength
+	// characters. Made here, at ingest, so the list never has to fetch a body to
+	// draw a row. The reference makes it on the first listing instead
+	// (src/Service/Mail/ThreadRows.php:369-389); the column and the key that
+	// guards it are the same either way.
+	Preview string
+	// PreviewKey is the version of the preview rules that made Preview, so a
+	// stored line made under older rules is recognised and made again. See
+	// PreviewRulesKey.
+	PreviewKey     int16
 	Headers        map[string]string
 	Size           int
 	HasAttachments bool
@@ -70,6 +80,7 @@ func Parse(raw []byte) (Parsed, error) {
 			fillFromNetMail(&p, hm.Header)
 			body, _ := io.ReadAll(io.LimitReader(hm.Body, 1<<20))
 			p.Text = string(body)
+			fillPreview(&p)
 			return p, nil
 		}
 		return p, err
@@ -117,7 +128,28 @@ func Parse(raw []byte) (Parsed, error) {
 			p.Parts = append(p.Parts, partRow)
 		}
 	}
+	fillPreview(&p)
 	return p, nil
+}
+
+// fillPreview makes the preview from the body the reader would see.
+//
+// The text part wins when there is one, and only an empty text part falls back
+// to the HTML, because a sender's text/plain is what most recipients never see:
+// bulk mail puts "Email is only available as html" there, and other senders put
+// raw markup (src/Service/Mail/MessageSnippet.php:15-26). The reference prefers
+// the sanitised HTML over the text; at parse time the sanitiser has not run, so
+// this port uses the text when it exists and the raw HTML otherwise.
+func fillPreview(p *Parsed) {
+	body := p.Text
+	if strings.TrimSpace(body) == "" {
+		body = TextFromHTML(p.HTML)
+	}
+	if strings.TrimSpace(body) == "" {
+		return
+	}
+	p.Preview = Preview(body, PreviewLength)
+	p.PreviewKey = PreviewRulesKey
 }
 
 // fillFromNetMail reads what net/mail gives, for mail whose MIME is too broken for
