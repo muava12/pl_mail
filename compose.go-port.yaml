@@ -1,0 +1,46 @@
+# Go port infrastructure.
+#
+# `db` is the Postgres the Go server will talk to. `migrate` exists only to
+# apply the frozen DDL: it runs the published plMail image once, using its own
+# `app:db:migrate` command (248 Doctrine migrations, held under a Postgres
+# advisory lock). The Go server never needs PHP, but generating `schema.sql`
+# does, once.
+#
+# No volume on `db`: this stack is disposable by design. Run
+# `server/scripts/make-schema.sh` to regenerate `server/db/schema.sql`.
+name: plmail-go-port
+
+services:
+  db:
+    # Built from the repository's own docker/postgres, not a stock image: the
+    # reference stack can run with pgvector, and without it message_embedding
+    # falls back to real[] with a plpgsql distance loop. Parity needs the
+    # vector variant.
+    image: plmail/postgres-pgvector:${POSTGRES_VERSION:-18}-${PGVECTOR_VERSION:-v0.8.6}
+    build:
+      context: ./docker/postgres
+      args:
+        POSTGRES_VERSION: ${POSTGRES_VERSION:-18}
+        PGVECTOR_VERSION: ${PGVECTOR_VERSION:-v0.8.6}
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: app
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d app"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    ports:
+      - "${PLMAIL_PG_PORT:-54329}:5432"
+
+  migrate:
+    image: ghcr.io/karatektus/pl_mail:latest
+    entrypoint: ["php", "bin/console"]
+    command: ["app:db:migrate", "--no-interaction"]
+    environment:
+      APP_ENV: prod
+      APP_SECRET: ${APP_SECRET:?APP_SECRET is required}
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?APP_ENCRYPTION_KEY is required}
+      DATABASE_URL: postgresql://app:app@db:5432/app?serverVersion=18&charset=utf8
+    restart: "no"
