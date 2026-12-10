@@ -21,6 +21,11 @@ One row per landed unit. Every row names the check that proved it. Times are WIT
 | A2 CSS inliner | `internal/sanitize/inline.go`: comments dropped, `<form>`→`<div>` before matching, `@media(foo)` respelled, rules matched with `cascadia` specificity, `!important` stylesheet beats non-important inline, deterministic output order; import now calls `BodyWithInline` | `go test ./internal/sanitize/` (26 cases) + `db-check` passes | pending |
 | P01 IMAP transport | `internal/imap`: real `emersion/go-imap/v2` client behind `sync.Source`, SELECT-then-SEARCH, UIDVALIDITY read and change detection | `go test -tags integration ./internal/imap/`: 7 messages from an in-process `imapmemserver` imported into the frozen schema; second run fetches **0**; a changed UIDVALIDITY refetches the folder | pending |
 
+| A3a cid | `sanitize.ResolveCID`: resolves the message's own `cid:` references to `/mail/attachment/<id>`, leaves unknown ones untouched, byte-identical when the lookup is empty (worker slice, merged) | `go test ./internal/sanitize/` (10 cid cases) + integration: inline image with `Content-ID` becomes the attachment route inside `body_html_safe` | `5d04d455` |
+| C1 query envelope | `internal/jmap/query`: `ParseQueryArgs` + `Normalize`, rejecting `anchor` and negative `position`, default sort, limit cap, error precedence in reference order (worker slice, merged) | `go test ./internal/jmap/query/` (5 tables, 39 subtests) | `33e1308` |
+| Render blocking | `internal/render`: https upgrade, placeholder + parked URL for untrusted images, srcset parked whole, `url()` to `none`, fail-closed parse | `go test ./internal/render/` (8 cases) | `f3270c25` |
+| Agent-skill config | `docs/agents/{issue-tracker,domain}.md` and the Agent skills block in `CLAUDE.md`; triage section omitted (skill absent) | files exist, `gh repo view` resolves the tracker | `d0b2b6bd` |
+
 ## Constraints found while porting
 
 - `golang.org/x/net` v0.65 requires **Go 1.26**, so `server/go.mod` now says `go 1.26.0` and a build
