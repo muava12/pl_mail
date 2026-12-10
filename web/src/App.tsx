@@ -1,5 +1,6 @@
 import { NavLink, Route, Routes } from 'react-router-dom'
 import { CalendarPane } from './ui/CalendarPane'
+import { INBOX_ROWS } from './ui/fixtures'
 import { Icons } from './ui/icons'
 import { MailList } from './ui/MailList'
 import { Sidebar } from './ui/Sidebar'
@@ -72,7 +73,7 @@ export function App() {
       <div className="body">
         <Sidebar />
         <Routes>
-          <Route path="/" element={<MailList />} />
+          <Route path="/" element={<MailList rows={INBOX_ROWS} />} />
           <Route path="/threads" element={<MailList empty="No threads yet." />} />
           <Route
             path="/threads/:id"
