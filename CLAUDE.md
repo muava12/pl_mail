@@ -41,3 +41,14 @@ stack's port: see CONTRIBUTING.md → Tests for `E2E_BASE_URL` and `E2E_COMPOSE`
 
 Neither "merge when green" nor auto-merge waits for anything a branch does not require: check that
 the checks you mean to wait for have finished before you merge.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live as GitHub issues in `muava12/pl_mail`, via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Domain docs
+
+Multi-context: `GLOSSARY-MAP.md` at the root points at one glossary per context, with decisions in
+`docs/adr/`. See `docs/agents/domain.md`.
