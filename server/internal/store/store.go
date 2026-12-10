@@ -170,6 +170,21 @@ func (s *Store) FinishImport(ctx context.Context, mailboxID int32) error {
 	return nil
 }
 
+// ResetSync forgets where the mailbox was: every UID it holds is stale. It keeps
+// the row, its labels and its counters for everything else.
+func (s *Store) ResetSync(ctx context.Context, mailboxID int32) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE mailbox
+		SET uid_validity = NULL, last_seen_uid = NULL, import_floor_uid = NULL,
+		    import_total = NULL, import_remaining = NULL, import_page_attempts = 0,
+		    swept_at = NULL, updated_at = now()
+		WHERE id = $1`, mailboxID)
+	if err != nil {
+		return fmt.Errorf("reset sync: %w", err)
+	}
+	return nil
+}
+
 // Claim is a held advisory lock. Release it, or lose the connection and Postgres
 // drops it for you, which is why a crashed worker does not block the mailbox.
 type Claim struct {

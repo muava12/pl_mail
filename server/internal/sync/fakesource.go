@@ -10,6 +10,9 @@ import (
 // `plmail import --fake` path that the kill -9 proof drives.
 type FakeSource struct {
 	Messages int
+	// Validity is what UIDValidity answers; tests change it to simulate a folder
+	// rebuild on the server.
+	Validity uint32
 
 	// Delay is slept per Fetch, so a kill -9 proof can catch the run mid-page.
 	Delay time.Duration
@@ -22,7 +25,7 @@ type FakeSource struct {
 
 // NewFakeSource seeds a mailbox with n messages, UIDs 1..n.
 func NewFakeSource(n int) *FakeSource {
-	return &FakeSource{Messages: n, fetched: map[uint32]int{}}
+	return &FakeSource{Messages: n, Validity: 1, fetched: map[uint32]int{}}
 }
 
 // FailAfter makes the source return ErrPageFailed once the given number of
@@ -37,6 +40,8 @@ func (f *FakeSource) FailAfter(n int) {
 func (f *FakeSource) HighestUID(context.Context) (uint32, error) { return uint32(f.Messages), nil }
 
 func (f *FakeSource) Count(context.Context) (int, error) { return f.Messages, nil }
+
+func (f *FakeSource) UIDValidity(context.Context) (uint32, error) { return f.Validity, nil }
 
 func (f *FakeSource) UIDs(_ context.Context, low, high uint32, limit int) ([]uint32, error) {
 	out := make([]uint32, 0, limit)

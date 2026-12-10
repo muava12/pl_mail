@@ -1,0 +1,172 @@
+// Package imap is the IMAP transport behind sync.Source.
+//
+// It talks to a real server through emersion/go-imap v2 and answers only what the
+// importer needs: the mailbox top, its UIDVALIDITY, a page of UIDs, and one
+// message. Storing the message body into the frozen schema is P02's job; Fetch
+// here proves the bytes arrive and hands them on.
+package imap
+
+import (
+	"context"
+	"fmt"
+
+	goimap "github.com/emersion/go-imap/v2"
+	"github.com/emersion/go-imap/v2/imapclient"
+)
+
+// Client is one authenticated IMAP connection to one mailbox.
+type Client struct {
+	c       *imapclient.Client
+	mailbox string
+}
+
+// Dial connects, logs in and remembers the mailbox. The caller closes it.
+func Dial(addr, username, password, mailbox string) (*Client, error) {
+	c, err := imapclient.DialInsecure(addr, nil)
+	if err != nil {
+		return nil, fmt.Errorf("dial %s: %w", addr, err)
+	}
+	if err := c.Login(username, password).Wait(); err != nil {
+		_ = c.Close()
+		return nil, fmt.Errorf("login %s: %w", username, err)
+	}
+	if mailbox == "" {
+		mailbox = "INBOX"
+	}
+	// SEARCH and FETCH are only valid in the selected state; STATUS is what gives
+	// the top UID and UIDVALIDITY without selecting, and that stays available.
+	if _, err := c.Select(mailbox, nil).Wait(); err != nil {
+		_ = c.Close()
+		return nil, fmt.Errorf("select %s: %w", mailbox, err)
+	}
+	return &Client{c: c, mailbox: mailbox}, nil
+}
+
+// Close logs out and drops the connection.
+func (c *Client) Close() error {
+	if c == nil || c.c == nil {
+		return nil
+	}
+	_ = c.c.Logout().Wait()
+	return c.c.Close()
+}
+
+func (c *Client) status(opts *goimap.StatusOptions) (*goimap.StatusData, error) {
+	data, err := c.c.Status(c.mailbox, opts).Wait()
+	if err != nil {
+		return nil, fmt.Errorf("status %s: %w", c.mailbox, err)
+	}
+	return data, nil
+}
+
+// HighestUID is the top UID in the mailbox, or zero when it is empty.
+func (c *Client) HighestUID(context.Context) (uint32, error) {
+	data, err := c.status(&goimap.StatusOptions{UIDNext: true})
+	if err != nil {
+		return 0, err
+	}
+	if data.UIDNext == 0 {
+		return 0, nil
+	}
+	return uint32(data.UIDNext) - 1, nil
+}
+
+// Count is the number of messages, used for the ledger's total.
+func (c *Client) Count(context.Context) (int, error) {
+	data, err := c.status(&goimap.StatusOptions{NumMessages: true})
+	if err != nil {
+		return 0, err
+	}
+	if data.NumMessages == nil {
+		return 0, nil
+	}
+	return int(*data.NumMessages), nil
+}
+
+// UIDValidity identifies one generation of the mailbox. When it changes, every
+// stored UID is meaningless and the import restarts.
+func (c *Client) UIDValidity(context.Context) (uint32, error) {
+	data, err := c.status(&goimap.StatusOptions{UIDValidity: true})
+	if err != nil {
+		return 0, err
+	}
+	return uint32(data.UIDValidity), nil
+}
+
+// UIDs returns up to limit UIDs in [low, high], highest first.
+func (c *Client) UIDs(_ context.Context, low, high uint32, limit int) ([]uint32, error) {
+	var set goimap.UIDSet
+	set.AddRange(goimap.UID(low), goimap.UID(high))
+
+	data, err := c.c.UIDSearch(&goimap.SearchCriteria{UID: []goimap.UIDSet{set}}, nil).Wait()
+	if err != nil {
+		return nil, fmt.Errorf("uid search %d:%d: %w", low, high, err)
+	}
+
+	uids, err := expand(data.All)
+	if err != nil {
+		return nil, err
+	}
+	if limit > 0 && len(uids) > limit {
+		uids = uids[len(uids)-limit:] // search answers ascending; keep the top
+	}
+	out := make([]uint32, 0, len(uids))
+	for i := len(uids) - 1; i >= 0; i-- {
+		out = append(out, uint32(uids[i]))
+	}
+	return out, nil
+}
+
+func expand(set goimap.NumSet) ([]goimap.UID, error) {
+	switch s := set.(type) {
+	case goimap.UIDSet:
+		var out []goimap.UID
+		for _, r := range s {
+			for uid := r.Start; uid <= r.Stop; uid++ {
+				out = append(out, uid)
+			}
+		}
+		return out, nil
+	case goimap.SeqSet:
+		return nil, fmt.Errorf("server answered with sequence numbers, not UIDs")
+	default:
+		return nil, fmt.Errorf("unsupported num set %T", set)
+	}
+}
+
+// Fetch pulls one message body. It is idempotent: the reference schema keys a
+// message by (mailbox_id, imap_uid), so a refetched page stores the same row.
+func (c *Client) Fetch(_ context.Context, uid uint32) error {
+	var set goimap.UIDSet
+	set.AddNum(goimap.UID(uid))
+
+	cmd := c.c.Fetch(set, &goimap.FetchOptions{
+		UID:         true,
+		BodySection: []*goimap.FetchItemBodySection{{}},
+	})
+
+	seen := false
+	for {
+		msg := cmd.Next()
+		if msg == nil {
+			break
+		}
+		buf, err := msg.Collect()
+		if err != nil {
+			_ = cmd.Close()
+			return fmt.Errorf("collect uid %d: %w", uid, err)
+		}
+		if len(buf.BodySection) == 0 {
+			_ = cmd.Close()
+			return fmt.Errorf("uid %d returned no body", uid)
+		}
+		seen = true
+	}
+	if err := cmd.Close(); err != nil {
+		return fmt.Errorf("fetch uid %d: %w", uid, err)
+	}
+	if !seen {
+		return fmt.Errorf("uid %d not found in %s", uid, c.mailbox)
+	}
+	return nil
+}

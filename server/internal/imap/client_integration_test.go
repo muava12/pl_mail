@@ -1,0 +1,218 @@
+//go:build integration
+
+package imap
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"net"
+	"os"
+	"testing"
+	"time"
+
+	goimap "github.com/emersion/go-imap/v2"
+	"github.com/emersion/go-imap/v2/imapserver"
+	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
+
+	"github.com/muava12/pl_mail/server/internal/store"
+	"github.com/muava12/pl_mail/server/internal/sync"
+)
+
+func testDSN() string {
+	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
+		return dsn
+	}
+	return "postgres://app:app@127.0.0.1:54329/app?sslmode=disable"
+}
+
+// literal is an IMAP literal that reads once, in order. A fresh bytes.Reader on
+// every Read call would replay the same bytes forever and hang the server.
+type literal struct {
+	r    *bytes.Reader
+	size int64
+}
+
+func newLiteral(b []byte) literal { return literal{r: bytes.NewReader(b), size: int64(len(b))} }
+
+func (l literal) Read(p []byte) (int, error) { return l.r.Read(p) }
+func (l literal) Size() int64                { return l.size }
+
+// startMemServer runs a real IMAP server in-process with n messages, and returns
+// its address plus a stop function.
+func startMemServer(t *testing.T, n int) string {
+	t.Helper()
+
+	user := imapmemserver.NewUser("imap@plmail.test", "secret")
+	if err := user.Create("INBOX", nil); err != nil {
+		t.Fatalf("create INBOX: %v", err)
+	}
+	for i := 0; i < n; i++ {
+		body := fmt.Sprintf("Subject: message %d\r\n\r\nbody of message %d\r\n", i+1, i+1)
+		// A nil AppendOptions panics inside the in-memory server, which
+		// dereferences it. The real APPEND path always builds one.
+		if _, err := user.Append("INBOX", newLiteral([]byte(body)), &goimap.AppendOptions{}); err != nil {
+			t.Fatalf("append %d: %v", i, err)
+		}
+	}
+
+	srv := imapserver.New(&imapserver.Options{
+		// The client dials plain TCP in this test; the real deployment uses TLS
+		// or STARTTLS, and the server refuses LOGIN without it otherwise.
+		InsecureAuth: true,
+		NewSession: func(*imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
+			return imapmemserver.NewUserSession(user), nil, nil
+		},
+	})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	return ln.Addr().String()
+}
+
+func fixtureMailbox(t *testing.T, s *store.Store) int32 {
+	t.Helper()
+	ctx := context.Background()
+	email := fmt.Sprintf("imap-test-%d@plmail.test", time.Now().UnixNano())
+
+	var userID, accountID, mailboxID int32
+	if err := s.DB().QueryRow(ctx, `
+		INSERT INTO "user" (email, roles, password, name_first, name_last, created_at, updated_at)
+		VALUES ($1, '["ROLE_USER"]'::json, 'x', 'Imap', 'Test', now(), now()) RETURNING id`,
+		email).Scan(&userID); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = s.DB().Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID)
+	})
+	if err := s.DB().QueryRow(ctx, `
+		INSERT INTO account (username, auth_type, created_at, updated_at, usr_id, is_primary,
+		                     graph_delta_links, incoming_protocol)
+		VALUES ($1, 'password', now(), now(), $2, true, '{}', 'imap') RETURNING id`,
+		email, userID).Scan(&accountID); err != nil {
+		t.Fatalf("insert account: %v", err)
+	}
+	if err := s.DB().QueryRow(ctx, `
+		INSERT INTO mailbox (name, full_path, is_sync_enabled, is_idle_enabled,
+		                     created_at, updated_at, account_id)
+		VALUES ('INBOX', 'INBOX', true, true, now(), now(), $1) RETURNING id`,
+		accountID).Scan(&mailboxID); err != nil {
+		t.Fatalf("insert mailbox: %v", err)
+	}
+	return mailboxID
+}
+
+// counting wraps a Source and counts Fetch calls, to prove a second run has
+// nothing left to do.
+type counting struct {
+	sync.Source
+	fetches int
+}
+
+func (c *counting) Fetch(ctx context.Context, uid uint32) error {
+	c.fetches++
+	return c.Source.Fetch(ctx, uid)
+}
+
+// The transport test: a real IMAP server, the real client, the real importer,
+// the frozen schema. Import 7 messages, then run again and expect no work.
+func TestImportFromRealIMAPServer(t *testing.T) {
+	addr := startMemServer(t, 7)
+
+	ctx := context.Background()
+	s, err := store.Open(ctx, testDSN())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer s.Close()
+
+	client, err := Dial(addr, "imap@plmail.test", "secret", "INBOX")
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer client.Close()
+
+	top, err := client.HighestUID(ctx)
+	if err != nil {
+		t.Fatalf("highest uid: %v", err)
+	}
+	if top != 7 {
+		t.Fatalf("highest uid = %d, want 7", top)
+	}
+	validity, err := client.UIDValidity(ctx)
+	if err != nil || validity == 0 {
+		t.Fatalf("uid validity = %d, err %v", validity, err)
+	}
+
+	mailbox := fixtureMailbox(t, s)
+	im := &sync.Importer{Store: s, Source: client, PageSize: 3}
+	if err := im.Run(ctx, mailbox); err != nil {
+		t.Fatalf("first import: %v", err)
+	}
+
+	ledger, err := s.Ledger(ctx, mailbox)
+	if err != nil {
+		t.Fatalf("ledger: %v", err)
+	}
+	if ledger.ImportFloorUID != 0 || ledger.ImportRemaining != 0 {
+		t.Fatalf("after import: %+v", ledger)
+	}
+	if ledger.LastSeenUID != 7 {
+		t.Fatalf("last seen uid = %d, want 7", ledger.LastSeenUID)
+	}
+	if ledger.UIDValidity != int64(validity) {
+		t.Fatalf("stored uidvalidity = %d, want %d", ledger.UIDValidity, validity)
+	}
+
+	// Second run: the ledger says the import is done, so nothing is fetched.
+	cw := &counting{Source: client}
+	im2 := &sync.Importer{Store: s, Source: cw, PageSize: 3}
+	if err := im2.Run(ctx, mailbox); err != nil {
+		t.Fatalf("second import: %v", err)
+	}
+	if cw.fetches != 0 {
+		t.Fatalf("second run fetched %d messages, want 0", cw.fetches)
+	}
+}
+
+// A changed UIDVALIDITY makes every stored UID stale, so the import restarts.
+func TestUIDValidityChangeRestartsImport(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(ctx, testDSN())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer s.Close()
+
+	mailbox := fixtureMailbox(t, s)
+
+	src := sync.NewFakeSource(5)
+	src.Validity = 100
+	im := &sync.Importer{Store: s, Source: src, PageSize: 2}
+	if err := im.Run(ctx, mailbox); err != nil {
+		t.Fatalf("first import: %v", err)
+	}
+	first, _ := s.Ledger(ctx, mailbox)
+	if first.UIDValidity != 100 {
+		t.Fatalf("stored validity = %d, want 100", first.UIDValidity)
+	}
+
+	// The server rebuilt the folder. Same message count, new generation.
+	src2 := sync.NewFakeSource(5)
+	src2.Validity = 200
+	im2 := &sync.Importer{Store: s, Source: src2, PageSize: 2}
+	if err := im2.Run(ctx, mailbox); err != nil {
+		t.Fatalf("import after validity change: %v", err)
+	}
+	second, _ := s.Ledger(ctx, mailbox)
+	if second.UIDValidity != 200 {
+		t.Fatalf("stored validity = %d, want 200", second.UIDValidity)
+	}
+	if src2.DistinctFetched() != 5 {
+		t.Fatalf("refetched %d messages after the rebuild, want 5", src2.DistinctFetched())
+	}
+}

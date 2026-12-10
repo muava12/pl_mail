@@ -12,24 +12,27 @@ One row per landed unit. Every row names the check that proved it. Times are WIT
 | P00 React shell | Vite + React + TS, Go-rendered shell with `data-theme`/`lang` painted server-side | live Chromium: `/threads` renders, dark theme applies, mobile stacks | `24aaeb3f` |
 | P00 UI parity harness | Playwright diff across both origins, `ignoreHTTPSErrors`, screenshots + `pixelmatch` | `web/e2e/parity.mjs` writes `docs/port/shots/report.json` | `388d76a7` |
 | P06 first pass | Seeded the reference stack, rebuilt the React inbox chrome against it (top bar, sidebar, list card, calendar pane, mobile chips) | `web/e2e/parity.mjs`: desktop **1.1 %** mismatch, mobile **2.2 %** | `70b2bf93` |
-| P01 store | `internal/store`: pgx pool, mailbox ledger over the frozen columns, advisory-lock claim | `server/scripts/db-check.sh` → DB CHECK PASSED (integration tests + `dbping`) | pending |
-| P01 importer | `internal/sync`: page-at-a-time resumable import, floor only moves after a whole page is stored | `server/scripts/resume-check.sh` → kill -9 at floor 15/20, resume reaches floor 0, last seen 20 | pending |
+| P01 store | `internal/store`: pgx pool, mailbox ledger over the frozen columns, advisory-lock claim, UIDVALIDITY reset | `server/scripts/db-check.sh` → DB CHECK PASSED (integration tests + `dbping`) | `649dcf66` |
+| P01 importer | `internal/sync`: page-at-a-time resumable import, floor only moves after a whole page is stored | `server/scripts/resume-check.sh` → kill -9 at floor 15/20, resume reaches floor 0, last seen 20 | `649dcf66` |
+| P01 IMAP transport | `internal/imap`: real `emersion/go-imap/v2` client behind `sync.Source`, SELECT-then-SEARCH, UIDVALIDITY read and change detection | `go test -tags integration ./internal/imap/`: 7 messages from an in-process `imapmemserver` imported into the frozen schema; second run fetches **0**; a changed UIDVALIDITY refetches the folder | pending |
 
 ## What the checks actually say
 
 - `check.sh` covers the HTTP surface and the web build, not mail behaviour.
 - `db-check.sh` needs Docker; it starts a disposable Postgres and drops it.
 - `resume-check.sh` kills a real process with SIGKILL mid-page. It proves the
-  ledger, not the IMAP transport: the importer runs against an in-memory Source.
-  The IMAP client (`emersion/go-imap/v2`) is still to be wired behind that
-  interface, and until it is, no real mailbox has been imported.
+  ledger with an in-memory Source.
+- The IMAP transport is now covered too, against `imapmemserver` in-process: a
+  real client, a real server, the real importer, the frozen schema. What is not
+  yet covered is a mailbox on a real remote provider, TLS, IDLE, and storing the
+  message bodies (P02). `Fetch` proves the bytes arrive; it drops them.
 - The parity numbers come from two screenshots of two different builds. A 1.1 %
   mismatch on the inbox chrome is not UI parity: the mail rows, thread view,
   compose, settings and 8 other areas of the PHP UI do not exist yet in React.
 
 ## Next units, in order
 
-1. Wire `internal/imap` behind `sync.Source` and import a real mailbox twice.
+1. Store what `Fetch` retrieves: message rows, MIME parts, search vector (P02).
 2. `Email/query` + `Email/get` over the frozen tables, diffed against the
    reference server on one database (the differential harness the plan promises).
 3. React mail rows and thread view, diffed against PHP with a seeded demo mailbox

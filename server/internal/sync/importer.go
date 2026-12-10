@@ -22,6 +22,9 @@ type Source interface {
 	HighestUID(ctx context.Context) (uint32, error)
 	// Count is the number of messages, used only for the ledger's total.
 	Count(ctx context.Context) (int, error)
+	// UIDValidity identifies one generation of the mailbox. A change means every
+	// stored UID is stale and the import starts again from the top.
+	UIDValidity(ctx context.Context) (uint32, error)
 	// UIDs returns up to limit UIDs in [low, high], highest first.
 	UIDs(ctx context.Context, low, high uint32, limit int) ([]uint32, error)
 	// Fetch stores one message. It must be idempotent.
@@ -55,9 +58,19 @@ func (im *Importer) Run(ctx context.Context, mailboxID int32) error {
 		return err
 	}
 
+	validity, err := im.Source.UIDValidity(ctx)
+	if err != nil {
+		return fmt.Errorf("uid validity: %w", err)
+	}
+
+	// A changed UIDVALIDITY invalidates every stored UID. The reference rebuilds
+	// the folder in that case, and so do we: keep the ledger's counters honest by
+	// starting the paged import over.
+	stale := ledger.UIDValidity != 0 && validity != 0 && int64(validity) != ledger.UIDValidity
+
 	// First run: record where the import starts, before fetching anything. A
 	// crash right here still leaves a correct floor.
-	if ledger.ImportFloorUID == 0 {
+	if ledger.ImportFloorUID == 0 && (ledger.LastSeenUID == 0 || stale) {
 		top, err := im.Source.HighestUID(ctx)
 		if err != nil {
 			return fmt.Errorf("highest uid: %w", err)
@@ -66,7 +79,12 @@ func (im *Importer) Run(ctx context.Context, mailboxID int32) error {
 		if err != nil {
 			return fmt.Errorf("count: %w", err)
 		}
-		if err := im.Store.BeginImport(ctx, mailboxID, ledger.UIDValidity, int32(top), int32(count)); err != nil {
+		if stale {
+			if err := im.Store.ResetSync(ctx, mailboxID); err != nil {
+				return err
+			}
+		}
+		if err := im.Store.BeginImport(ctx, mailboxID, int64(validity), int32(top), int32(count)); err != nil {
 			return err
 		}
 		if ledger, err = im.Store.Ledger(ctx, mailboxID); err != nil {
