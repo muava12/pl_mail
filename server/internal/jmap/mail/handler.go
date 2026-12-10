@@ -17,6 +17,7 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
+	"strings"
 
 	jmap "git.sr.ht/~rockorager/go-jmap"
 	jmapserver "github.com/yno9/go-jmapserver"
@@ -95,7 +96,9 @@ func (h *Handler) Handle(method string, args json.RawMessage) (any, error) {
 	// it needs no account: a bare {"type":"unknownMethod"} and no description
 	// (JmapProcessor.php:47-53). The framework always writes a description
 	// key, so it is empty here.
-	if method != "Email/query" && method != "Email/get" {
+	switch method {
+	case "Email/query", "Email/get", "Mailbox/get", "Thread/get", "Email/changes":
+	default:
 		return nil, &MethodError{Type: CodeUnknownMethod}
 	}
 
@@ -109,9 +112,113 @@ func (h *Handler) Handle(method string, args json.RawMessage) (any, error) {
 	switch method {
 	case "Email/query":
 		return h.emailQuery(ctx, account, number, args)
-	default:
+	case "Email/get":
 		return h.emailGet(ctx, account, number, args)
+	case "Mailbox/get":
+		return h.mailboxGet(ctx, number)
+	case "Thread/get":
+		return h.threadGet(ctx, number, args)
+	default:
+		return h.emailChanges(ctx, number, args)
 	}
+}
+
+// mailboxGet answers Mailbox/get: the account's mailboxes with their stored
+// counters (MailboxGetMethod.php returns the row counters, not a recount).
+func (h *Handler) mailboxGet(ctx context.Context, accountID int32) (any, error) {
+	boxes, err := h.Store.Mailboxes(ctx, accountID)
+	if err != nil {
+		return nil, &MethodError{Type: CodeServerFail, Description: err.Error(), cause: err}
+	}
+	list := make([]map[string]any, 0, len(boxes))
+	for _, b := range boxes {
+		row := map[string]any{
+			"id":           strconv.Itoa(int(b.ID)),
+			"name":         b.Name,
+			"totalEmails":  b.Total,
+			"unreadEmails": b.Unread,
+			"sortOrder":    int(b.ID),
+		}
+		if b.Role != "" {
+			row["role"] = strings.TrimPrefix(b.Role, "\\")
+		}
+		if b.ParentID != 0 {
+			row["parentId"] = strconv.Itoa(int(b.ParentID))
+		}
+		list = append(list, row)
+	}
+	return map[string]any{"accountId": strconv.Itoa(int(accountID)), "list": list, "notFound": []string{}}, nil
+}
+
+// threadGet answers Thread/get. The reference's thread objects are the thread id
+// plus its email ids; everything else a client shows comes from Email/get.
+func (h *Handler) threadGet(ctx context.Context, accountID int32, args json.RawMessage) (any, error) {
+	var req struct {
+		IDs []string `json:"ids"`
+	}
+	if err := json.Unmarshal(args, &req); err != nil || len(req.IDs) == 0 {
+		return nil, &MethodError{Type: CodeInvalidArguments, Description: "ids is required."}
+	}
+
+	list := make([]map[string]any, 0, len(req.IDs))
+	notFound := make([]string, 0)
+	for _, raw := range req.IDs {
+		threadID, err := strconv.Atoi(raw)
+		if err != nil {
+			notFound = append(notFound, raw)
+			continue
+		}
+		emailIDs, err := h.Store.EmailIDsByThread(ctx, accountID, int32(threadID))
+		if err != nil || len(emailIDs) == 0 {
+			notFound = append(notFound, raw)
+			continue
+		}
+		list = append(list, map[string]any{"id": raw, "emailIds": emailIDs})
+	}
+	return map[string]any{"accountId": strconv.Itoa(int(accountID)), "list": list, "notFound": notFound}, nil
+}
+
+// emailChanges answers Email/changes. The port has no change log of its own yet:
+// the reference's jmap_change_log is written by its ingest, not ours. So the
+// honest answers are "nothing changed" and, for the empty state, "everything is
+// new"; any other old state asks the client to refetch instead of inventing a
+// delta it cannot compute (RFC 8620 §5.2 cannotCalculateChanges).
+func (h *Handler) emailChanges(ctx context.Context, accountID int32, args json.RawMessage) (any, error) {
+	var req struct {
+		SinceState string `json:"sinceState"`
+	}
+	_ = json.Unmarshal(args, &req)
+
+	current, err := h.Store.EmailState(ctx, accountID)
+	if err != nil {
+		return nil, &MethodError{Type: CodeServerFail, Description: err.Error(), cause: err}
+	}
+	currentString := current
+
+	base := map[string]any{
+		"accountId":      strconv.Itoa(int(accountID)),
+		"oldState":       req.SinceState,
+		"newState":       currentString,
+		"hasMoreChanges": false,
+	}
+
+	if req.SinceState == currentString {
+		base["created"] = []string{}
+		base["updated"] = []string{}
+		base["destroyed"] = []string{}
+		return base, nil
+	}
+	if req.SinceState == "" {
+		ids, err := h.Store.AllMessageIDs(ctx, accountID)
+		if err != nil {
+			return nil, &MethodError{Type: CodeServerFail, Description: err.Error(), cause: err}
+		}
+		base["created"] = ids
+		base["updated"] = []string{}
+		base["destroyed"] = []string{}
+		return base, nil
+	}
+	return nil, &MethodError{Type: "cannotCalculateChanges", Description: "This server cannot calculate changes from that state."}
 }
 
 // resolveAccount reads "accountId" the way AccountResolver::resolve() does

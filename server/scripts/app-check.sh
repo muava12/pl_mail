@@ -59,6 +59,16 @@ SELECT m.id, a.id, 1, 'appcheck-1@test', 'Quarterly numbers', 'priya@example.tes
        'the quarterly numbers are attached', 34, 34, false, '2026-10-01 09:00:00', '[]'::json, false,
        now(), now()
 FROM mailbox m JOIN account a ON a.id = m.account_id WHERE a.email = 'app@plmail.test';
+
+-- The importer maintains threading; this seed inserts rows directly, so it has to
+-- create the thread the message belongs to, and the mailbox counters, itself.
+INSERT INTO message_thread (id, subject, normalized_subject, threading_method,
+                            message_count, unread_count, attachment_count, account_id)
+SELECT 1, 'Quarterly numbers', 'quarterly numbers', 'references', 1, 1, 0, a.id
+FROM account a WHERE a.email = 'app@plmail.test';
+UPDATE message SET thread_id = 1 WHERE message_id = 'appcheck-1@test';
+UPDATE mailbox SET total_messages = 1, unread_messages = 1
+WHERE account_id = (SELECT id FROM account WHERE email = 'app@plmail.test');
 SQL
 
 printf '== starting server ==\n'
@@ -85,6 +95,14 @@ api_body='{"using":["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"],"me
 resp="$(curl -s -u "app@plmail.test:${TOKEN}" -H 'Content-Type: application/json' -d "$api_body" "${BASE}/jmap/api/")"
 printf '%s' "$resp" | grep -q '"methodResponses"' && ok "Email/query answered" || fail "api response: ${resp:0:300}"
 printf '%s' "$resp" | grep -q '"ids"' && ok "Email/query returned ids" || fail "no ids: ${resp:0:300}"
+
+# The three methods the app calls before it can draw a list.
+box_body='{"using":["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"],"methodCalls":[["Mailbox/get",{"accountId":"1"},"m1"],["Thread/get",{"accountId":"1","ids":["1"]},"t1"],["Email/changes",{"accountId":"1","sinceState":""},"e1"]]}'
+box="$(curl -s -u "app@plmail.test:${TOKEN}" -H 'Content-Type: application/json' -d "$box_body" "${BASE}/jmap/api/")"
+printf '%s' "$box" | grep -q '"totalEmails"' && ok "Mailbox/get answered with counters" || fail "no mailbox counters: ${box:0:300}"
+printf '%s' "$box" | grep -q '"emailIds"' && ok "Thread/get answered with email ids" || fail "no email ids: ${box:0:300}"
+printf '%s' "$box" | grep -q '"created"' && ok "Email/changes answered the empty state" || fail "no change set: ${box:0:300}"
+printf '%s' "$box" | grep -q 'unknownMethod' && fail "a method the app needs is unimplemented"
 
 printf '\n'
 if [ "$FAILED" -ne 0 ]; then printf 'APP CHECK FAILED\n'; exit 1; fi
