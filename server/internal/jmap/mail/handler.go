@@ -1,0 +1,182 @@
+// Package mail answers the JMAP Email methods the GO-1 slice covers: Email/query
+// and Email/get (RFC 8621 §4) over the frozen schema.
+//
+// It imitates the two reference methods rather than inventing a shape:
+//
+//   - src/Jmap/Method/Mail/EmailQueryMethod.php:36-106 (argument checks and
+//     their exact error text, response keys)
+//   - src/Jmap/Method/Mail/EmailGetMethod.php:101-191 (ids are required, the
+//     500-object ceiling, the notFound list)
+//
+// Argument validation for Email/query's envelope lives in internal/jmap/query,
+// which is the C1 slice. This package resolves the account, runs the read and
+// turns rows into JMAP objects.
+package mail
+
+import (
+	"context"
+	"encoding/json"
+	"strconv"
+
+	jmap "git.sr.ht/~rockorager/go-jmap"
+	jmapserver "github.com/yno9/go-jmapserver"
+
+	"github.com/muava12/pl_mail/server/internal/store"
+)
+
+// CapabilityURI is the only capability this slice advertises. The reference's
+// mail capability is changed by nothing this slice answers, and the session
+// object itself belongs to the protocol slice (docs/port/plan.md P03).
+const CapabilityURI jmap.URI = "urn:ietf:params:jmap:mail"
+
+// Method-level error types. Values are the JMAP "type" strings clients switch
+// on, and the ones the reference raises for the same faults.
+const (
+	CodeInvalidArguments  = "invalidArguments"
+	CodeRequestTooLarge   = "requestTooLarge"
+	CodeAccountNotFound   = "accountNotFound"
+	CodeUnsupportedFilter = "unsupportedFilter"
+	CodeUnsupportedSort   = "unsupportedSort"
+	CodeUnknownMethod     = "unknownMethod"
+	CodeServerFail        = "serverFail"
+)
+
+// MethodError is one method-level JMAP error: the "type" a client switches on
+// and the "description" a human reads.
+//
+// go-jmapserver's Handler interface (go-jmapserver@v0.1.4/server.go:66-70) can
+// only return a Go error, and its envelope sends every error as type serverFail
+// with the message as description (server.go:313-318). Type is therefore
+// carried here rather than on the wire: the wire mapping belongs to the
+// protocol slice that owns the response envelope. Description is what the
+// framework does send, and it is the reference's text.
+type MethodError struct {
+	Type        string
+	Description string
+
+	// cause is the failure underneath an unexpected error. It is never sent:
+	// the description of a serverFail must not carry SQL or driver text. A
+	// logger picks it up once the port has one.
+	cause error
+}
+
+func (e *MethodError) Error() string { return e.Description }
+
+// Unwrap exposes the underlying failure to errors.Is and errors.As.
+func (e *MethodError) Unwrap() error { return e.cause }
+
+// Handler answers Email/query and Email/get.
+type Handler struct {
+	// Store reads the frozen schema.
+	Store *store.Store
+
+	// AccountList is what Accounts() advertises. The authenticated account is
+	// not passed to Handle (the framework keeps it in a request context,
+	// server.go:34), so this handler can only check that the request names an
+	// account it serves. Scoping a request to the authenticated user's
+	// accounts is the auth slice's job; until then every advertised account
+	// answers.
+	AccountList []jmapserver.Account
+}
+
+// Capabilities reports the mail capability. RFC 8620 core is added by the
+// framework.
+func (h *Handler) Capabilities() []jmap.URI { return []jmap.URI{CapabilityURI} }
+
+// Accounts reports the accounts this handler answers for.
+func (h *Handler) Accounts() []jmapserver.Account { return h.AccountList }
+
+// Handle runs one method call.
+//
+// The Handler interface carries no context, so a call runs on the background
+// context: nothing in this slice takes a deadline from the request.
+func (h *Handler) Handle(method string, args json.RawMessage) (any, error) {
+	// The reference answers an unregistered method before any method runs, so
+	// it needs no account: a bare {"type":"unknownMethod"} and no description
+	// (JmapProcessor.php:47-53). The framework always writes a description
+	// key, so it is empty here.
+	if method != "Email/query" && method != "Email/get" {
+		return nil, &MethodError{Type: CodeUnknownMethod}
+	}
+
+	account, number, err := h.resolveAccount(args)
+	if err != nil {
+		return nil, err
+	}
+
+	ctx := context.Background()
+
+	switch method {
+	case "Email/query":
+		return h.emailQuery(ctx, account, number, args)
+	default:
+		return h.emailGet(ctx, account, number, args)
+	}
+}
+
+// resolveAccount reads "accountId" the way AccountResolver::resolve() does
+// (src/Jmap/Account/AccountResolver.php:23-36): the string is required, and an
+// id this handler does not serve is accountNotFound.
+func (h *Handler) resolveAccount(args json.RawMessage) (jmapserver.Account, int32, error) {
+	var envelope struct {
+		AccountID json.RawMessage `json:"accountId"`
+	}
+	_ = json.Unmarshal(args, &envelope) // a malformed envelope reaches the required-string error below, as a missing one does
+
+	var accountID string
+	if isNull(envelope.AccountID) || json.Unmarshal(envelope.AccountID, &accountID) != nil || accountID == "" {
+		return jmapserver.Account{}, 0, &MethodError{
+			Type:        CodeInvalidArguments,
+			Description: `A string "accountId" is required.`,
+		}
+	}
+
+	for _, account := range h.AccountList {
+		if string(account.ID) != accountID {
+			continue
+		}
+
+		number, err := strconv.ParseInt(accountID, 10, 32)
+		if err != nil {
+			// A JMAP account id is the mail account row id in the reference
+			// (AccountResolver compares the string, and every method then
+			// casts it). A configured id that is not a number cannot name an
+			// account row.
+			return jmapserver.Account{}, 0, &MethodError{
+				Type:        CodeAccountNotFound,
+				Description: `No account "` + accountID + `" for this user.`,
+			}
+		}
+
+		return account, int32(number), nil
+	}
+
+	return jmapserver.Account{}, 0, &MethodError{
+		Type:        CodeAccountNotFound,
+		Description: `No account "` + accountID + `" for this user.`,
+	}
+}
+
+// isNull reports an absent or JSON null value. PHP's "??" and its null checks
+// treat the two the same.
+func isNull(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return true
+	}
+	var value any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return false
+	}
+	return value == nil
+}
+
+// unexpected turns a failure the client must not read into a serverFail. The
+// description names the method and nothing else: driver and SQL text stays in
+// cause.
+func unexpected(method string, err error) *MethodError {
+	return &MethodError{
+		Type:        CodeServerFail,
+		Description: "The server could not answer " + method + ".",
+		cause:       err,
+	}
+}
