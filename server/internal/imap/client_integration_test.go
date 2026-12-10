@@ -79,6 +79,22 @@ func startMemServerWithExtra(t *testing.T, n int) string {
 		t.Fatalf("append multipart: %v", err)
 	}
 
+	// An HTML-only reply: the sender's new text sits above a quoted history. Its
+	// preview must cut the quote; its stored body must keep it.
+	reply := "From: Reply Person <r@example.test>\r\n" +
+		"To: me@plmail.test\r\n" +
+		"Subject: Re: bookshelf\r\n" +
+		"Message-Id: <reply-1@example.test>\r\n" +
+		"Date: Sat, 03 Oct 2026 09:00:00 +0800\r\n" +
+		"MIME-Version: 1.0\r\n" +
+		"Content-Type: text/html; charset=utf-8\r\n\r\n" +
+		"<p>My answer: it fits.</p>" +
+		"<div>On 2 Oct 2026, Priya &lt;p@example.test&gt; wrote:</div>" +
+		"<blockquote><p>old quoted text about the alcove</p></blockquote>\r\n"
+	if _, err := user.Append("INBOX", newLiteral([]byte(reply)), &goimap.AppendOptions{}); err != nil {
+		t.Fatalf("append reply: %v", err)
+	}
+
 	srv := imapserver.New(&imapserver.Options{
 		// The client dials plain TCP in this test; the real deployment uses TLS
 		// or STARTTLS, and the server refuses LOGIN without it otherwise.
@@ -144,7 +160,7 @@ func (c *counting) Fetch(ctx context.Context, uid uint32) (sync.Fetched, error) 
 // The transport test: a real IMAP server, the real client, the real importer,
 // the frozen schema. Import 7 messages, then run again and expect no work.
 func TestImportFromRealIMAPServer(t *testing.T) {
-	addr := startMemServerWithExtra(t, 7) // 7 plain + 1 multipart with an attachment
+	addr := startMemServerWithExtra(t, 7) // 7 plain + 1 multipart + 1 html-only reply
 
 	ctx := context.Background()
 	s, err := store.Open(ctx, testDSN())
@@ -163,8 +179,8 @@ func TestImportFromRealIMAPServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("highest uid: %v", err)
 	}
-	if top != 8 {
-		t.Fatalf("highest uid = %d, want 8", top)
+	if top != 9 {
+		t.Fatalf("highest uid = %d, want 9", top)
 	}
 	validity, err := client.UIDValidity(ctx)
 	if err != nil || validity == 0 {
@@ -184,8 +200,8 @@ func TestImportFromRealIMAPServer(t *testing.T) {
 	if ledger.ImportFloorUID != 0 || ledger.ImportRemaining != 0 {
 		t.Fatalf("after import: %+v", ledger)
 	}
-	if ledger.LastSeenUID != 8 {
-		t.Fatalf("last seen uid = %d, want 8", ledger.LastSeenUID)
+	if ledger.LastSeenUID != 9 {
+		t.Fatalf("last seen uid = %d, want 9", ledger.LastSeenUID)
 	}
 	if ledger.UIDValidity != int64(validity) {
 		t.Fatalf("stored uidvalidity = %d, want %d", ledger.UIDValidity, validity)
@@ -206,15 +222,15 @@ func TestImportFromRealIMAPServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("count messages: %v", err)
 	}
-	if rows != 8 {
-		t.Fatalf("message rows = %d, want 8", rows)
+	if rows != 9 {
+		t.Fatalf("message rows = %d, want 9", rows)
 	}
 	vectors, err := s.SearchVectorPresent(ctx, mailbox)
 	if err != nil {
 		t.Fatalf("search vectors: %v", err)
 	}
-	if vectors != 8 {
-		t.Fatalf("search_vector filled for %d rows, want 8 (the trigger must do it)", vectors)
+	if vectors != 9 {
+		t.Fatalf("search_vector filled for %d rows, want 9 (the trigger must do it)", vectors)
 	}
 
 	// preview/preview_key must actually land: the worker slice could not test the
@@ -246,8 +262,8 @@ func TestImportFromRealIMAPServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("count locations: %v", err)
 	}
-	if locations != 8 {
-		t.Fatalf("message_location rows = %d, want 8", locations)
+	if locations != 9 {
+		t.Fatalf("message_location rows = %d, want 9", locations)
 	}
 	safe, err := s.BodyHTMLSafe(ctx, mailbox, 8)
 	if err != nil {
@@ -266,6 +282,27 @@ func TestImportFromRealIMAPServer(t *testing.T) {
 		if strings.Contains(safe, forbidden) {
 			t.Fatalf("%s survived sanitising: %q", forbidden, safe)
 		}
+	}
+
+	// The preview cuts the quoted history; the stored body keeps it.
+	var replyPreview *string
+	if err := s.DB().QueryRow(ctx,
+		`SELECT preview FROM message WHERE mailbox_id = $1 AND imap_uid = 9`,
+		mailbox).Scan(&replyPreview); err != nil {
+		t.Fatalf("read reply preview: %v", err)
+	}
+	if replyPreview == nil || !strings.Contains(*replyPreview, "My answer") {
+		t.Fatalf("preview lost the new text: %v", replyPreview)
+	}
+	if strings.Contains(*replyPreview, "old quoted text") {
+		t.Fatalf("preview kept the quoted history: %q", *replyPreview)
+	}
+	replySafe, err := s.BodyHTMLSafe(ctx, mailbox, 9)
+	if err != nil {
+		t.Fatalf("reply body_html_safe: %v", err)
+	}
+	if !strings.Contains(replySafe, "old quoted text") {
+		t.Fatalf("stored body should keep the quote for the reader to unfold: %q", replySafe)
 	}
 
 	booking, err := s.SearchText(ctx, mailbox, "booking confirmed")

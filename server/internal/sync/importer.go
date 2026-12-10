@@ -11,8 +11,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/muava12/pl_mail/server/internal/mailparse"
+	"github.com/muava12/pl_mail/server/internal/render"
 	"github.com/muava12/pl_mail/server/internal/sanitize"
 	"github.com/muava12/pl_mail/server/internal/store"
 )
@@ -121,6 +123,15 @@ func (im *Importer) Run(ctx context.Context, mailboxID int32) error {
 				// would make the mailbox disagree with the server forever.
 				parsed = mailparse.Parsed{Size: len(fetched.Raw)}
 			}
+			// The preview must cut the quote with the same rule the reader sees,
+			// or a row previews text that opening the mail shows folded away
+			// (QuoteCollapser::withoutQuote). Only the HTML-led case needs it: a
+			// text part already had its > lines stripped at parse time.
+			if parsed.HTML != "" && strings.TrimSpace(parsed.Text) == "" {
+				cut := render.WithoutQuote(parsed.HTML)
+				parsed.Preview = mailparse.Preview(mailparse.TextFromHTML(cut), mailparse.PreviewLength)
+			}
+
 			messageID, err := im.Store.SaveMessage(ctx, mailboxID, ledger.AccountID, uid, parsed)
 			if err != nil {
 				return err
