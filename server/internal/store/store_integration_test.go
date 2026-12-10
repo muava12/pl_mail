@@ -9,6 +9,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"github.com/muava12/pl_mail/server/internal/mailparse"
 )
 
 func testDSN() string {
@@ -58,6 +60,39 @@ func fixture(t *testing.T, s *Store) (mailboxA, mailboxB int32) {
 		}
 	}
 	return mailboxA, mailboxB
+}
+
+// fixtureMailboxWithAccount is fixture plus the account id, which threading needs.
+func fixtureMailboxWithAccount(t *testing.T, s *Store) (mailboxID, accountID int32) {
+	t.Helper()
+	ctx := context.Background()
+	email := fmt.Sprintf("thread-test-%d@plmail.test", time.Now().UnixNano())
+
+	var userID int32
+	if err := s.pool.QueryRow(ctx, `
+		INSERT INTO "user" (email, roles, password, name_first, name_last, created_at, updated_at)
+		VALUES ($1, '["ROLE_USER"]'::json, 'x', 'Thread', 'Test', now(), now())
+		RETURNING id`, email).Scan(&userID); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = s.pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID)
+	})
+	if err := s.pool.QueryRow(ctx, `
+		INSERT INTO account (username, auth_type, created_at, updated_at, usr_id, is_primary,
+		                     graph_delta_links, incoming_protocol)
+		VALUES ($1, 'password', now(), now(), $2, true, '{}', 'imap') RETURNING id`,
+		email, userID).Scan(&accountID); err != nil {
+		t.Fatalf("insert account: %v", err)
+	}
+	if err := s.pool.QueryRow(ctx, `
+		INSERT INTO mailbox (name, full_path, uid_validity, is_sync_enabled, is_idle_enabled,
+		                     created_at, updated_at, account_id)
+		VALUES ('INBOX', 'INBOX', 7, true, true, now(), now(), $1) RETURNING id`,
+		accountID).Scan(&mailboxID); err != nil {
+		t.Fatalf("insert mailbox: %v", err)
+	}
+	return mailboxID, accountID
 }
 
 func TestLedgerRoundTrip(t *testing.T) {
@@ -167,5 +202,105 @@ func TestSchemaFacts(t *testing.T) {
 		if !seen {
 			t.Fatalf("extension %s missing, got %v", ext, f.Extensions)
 		}
+	}
+}
+
+func TestNormalizeSubject(t *testing.T) {
+	for in, want := range map[string]string{
+		"Hello":            "hello",
+		"Re: Hello":        "hello",
+		"RE: Fwd:  Hello ": "hello",
+		"Aw: Termin":       "termin",
+		"回复: 会议":           "会议",
+		"  spaced   out  ": "spaced out",
+	} {
+		if got := NormalizeSubject(in); got != want {
+			t.Fatalf("NormalizeSubject(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestThreadingByReferencesAndSubject(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, testDSN())
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer s.Close()
+
+	mailbox, accountID := fixtureMailboxWithAccount(t, s)
+
+	// Parent, then a reply that names it in References.
+	parent, err := s.SaveMessage(ctx, mailbox, accountID, 1, mailparse.Parsed{
+		MessageID: "parent@example.test",
+		Subject:   "Bookshelf dimensions",
+		Text:      "The alcove is 182cm.",
+		Date:      time.Date(2026, 10, 2, 10, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("save parent: %v", err)
+	}
+	if err := s.ThreadMessage(ctx, parent); err != nil {
+		t.Fatalf("thread parent: %v", err)
+	}
+
+	reply, err := s.SaveMessage(ctx, mailbox, accountID, 2, mailparse.Parsed{
+		MessageID:  "reply@example.test",
+		Subject:    "Re: Bookshelf dimensions",
+		References: []string{"parent@example.test"},
+		Text:       "Confirmed.",
+		Date:       time.Date(2026, 10, 2, 11, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("save reply: %v", err)
+	}
+	if err := s.ThreadMessage(ctx, reply); err != nil {
+		t.Fatalf("thread reply: %v", err)
+	}
+
+	// A different subject with no references starts its own thread.
+	other, err := s.SaveMessage(ctx, mailbox, accountID, 3, mailparse.Parsed{
+		MessageID: "other@example.test",
+		Subject:   "Something else",
+		Text:      "unrelated",
+		Date:      time.Date(2026, 10, 3, 9, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("save other: %v", err)
+	}
+	if err := s.ThreadMessage(ctx, other); err != nil {
+		t.Fatalf("thread other: %v", err)
+	}
+
+	// Replaying threading must not inflate the counters.
+	if err := s.ThreadMessage(ctx, reply); err != nil {
+		t.Fatalf("re-thread reply: %v", err)
+	}
+
+	threads, err := s.Threads(ctx, accountID)
+	if err != nil {
+		t.Fatalf("threads: %v", err)
+	}
+	if len(threads) != 2 {
+		t.Fatalf("threads = %d, want 2: %+v", len(threads), threads)
+	}
+
+	var bookshelf *ThreadSummary
+	for i := range threads {
+		if threads[i].MessageCount == 2 {
+			bookshelf = &threads[i]
+		}
+	}
+	if bookshelf == nil {
+		t.Fatalf("no thread with 2 messages: %+v", threads)
+	}
+	if bookshelf.UnreadCount != 2 {
+		t.Fatalf("unread = %d, want 2", bookshelf.UnreadCount)
+	}
+	if bookshelf.Subject != "Bookshelf dimensions" {
+		t.Fatalf("thread subject = %q", bookshelf.Subject)
+	}
+	if bookshelf.Method != ThreadByReferences {
+		t.Fatalf("threading method = %q, want %q", bookshelf.Method, ThreadByReferences)
 	}
 }

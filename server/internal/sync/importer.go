@@ -120,7 +120,13 @@ func (im *Importer) Run(ctx context.Context, mailboxID int32) error {
 				// would make the mailbox disagree with the server forever.
 				parsed = mailparse.Parsed{Size: len(fetched.Raw)}
 			}
-			if _, err := im.Store.SaveMessage(ctx, mailboxID, ledger.AccountID, uid, parsed); err != nil {
+			messageID, err := im.Store.SaveMessage(ctx, mailboxID, ledger.AccountID, uid, parsed)
+			if err != nil {
+				return err
+			}
+			// Threading is a second step because it reads other messages: a reply
+			// can only join a thread once its parent is stored.
+			if err := im.Store.ThreadMessage(ctx, messageID); err != nil {
 				return err
 			}
 		}
