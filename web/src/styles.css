@@ -24,6 +24,9 @@
   --radius-sm: 8px;
   --row-y: 0.5rem;
   --shadow-card: 0 1px 2px rgba(36, 34, 29, 0.04);
+  /* The tint an unread row wears. The reference derives it from white, so it is
+     a lift on paper and a faint wash on a dark theme (app.css:4818-4820). */
+  --row-unread: rgba(255, 255, 255, 0.55);
 }
 
 [data-theme='dark'] {
@@ -39,6 +42,7 @@
   --accent: #c9b78a;
   --accent-ink: #191710;
   --shadow-card: none;
+  --row-unread: rgba(255, 255, 255, 0.05);
 }
 
 [data-theme='midnight'] {
@@ -54,6 +58,7 @@
   --accent: #8ba4ff;
   --accent-ink: #0b1020;
   --shadow-card: none;
+  --row-unread: rgba(255, 255, 255, 0.06);
 }
 
 * {
@@ -406,12 +411,227 @@ button {
   align-items: flex-start;
   justify-content: center;
   min-height: 0;
+  overflow-y: auto;
 }
 
 .empty {
   margin: 22px 0 0;
   color: var(--ink-muted);
   font-size: 13.5px;
+}
+
+/* ---------- mail rows ---------- */
+
+/* One row per message, from templates/_partials/_thread_row.html.twig: avatar,
+   sender, then subject and snippet with the labels under them, and the meta
+   column on the trailing edge. Matches the reference's two-line arrangement at
+   the width the screenshot was taken (thread_row.html.twig:555-558). */
+
+.list-rows {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mail-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: var(--row-y) 16px var(--row-y) 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.mail-row:last-child {
+  border-bottom: 0;
+}
+
+.mail-row.is-unread {
+  background: var(--row-unread);
+}
+
+.mail-row:hover {
+  background: var(--surface-2);
+}
+
+/* The 36px circle (thread_row.html.twig:518-525). Its colour comes from the
+   address, never from the row's state. */
+.row-avatar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 13.5px;
+  font-weight: 600;
+  user-select: none;
+}
+
+/* SenderAvatarExtension.php:39-47, light shade then the dark shade of the same
+   tone. Muted on purpose: a saturated circle beside a subject pulls the eye off
+   the words. */
+.tone-0 { background: #a8563a; }
+.tone-1 { background: #2f6b52; }
+.tone-2 { background: #2f5d8a; }
+.tone-3 { background: #5b5aa0; }
+.tone-4 { background: #6b6a1f; }
+.tone-5 { background: #8a4a63; }
+.tone-6 { background: #2f6d6b; }
+.tone-7 { background: #8a6a2f; }
+
+[data-theme='dark'] .tone-0, [data-theme='midnight'] .tone-0 { background: #e8a07a; color: #2b1a12; }
+[data-theme='dark'] .tone-1, [data-theme='midnight'] .tone-1 { background: #8fd3b0; color: #122b21; }
+[data-theme='dark'] .tone-2, [data-theme='midnight'] .tone-2 { background: #8fbdea; color: #101f2e; }
+[data-theme='dark'] .tone-3, [data-theme='midnight'] .tone-3 { background: #b3b0ea; color: #17162e; }
+[data-theme='dark'] .tone-4, [data-theme='midnight'] .tone-4 { background: #d6d174; color: #26250a; }
+[data-theme='dark'] .tone-5, [data-theme='midnight'] .tone-5 { background: #e6a3bd; color: #2c1620; }
+[data-theme='dark'] .tone-6, [data-theme='midnight'] .tone-6 { background: #8ed2cf; color: #0f2827; }
+[data-theme='dark'] .tone-7, [data-theme='midnight'] .tone-7 { background: #e0c084; color: #2a1f0c; }
+
+/* The sender column is 10rem at this width, so subjects line up down the list
+   (thread_row.html.twig:564), and it never shrinks below that. */
+.row-sender {
+  flex: none;
+  width: 10rem;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13.5px;
+  line-height: 20px;
+  color: var(--ink-muted);
+}
+
+.row-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+.row-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* Subject capped at 45% so the snippet beside it keeps the rest
+   (thread_row.html.twig:676). */
+.row-subject {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13.5px;
+  line-height: 20px;
+  color: var(--ink-muted);
+}
+
+.row-snippet {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13.5px;
+  line-height: 20px;
+  color: var(--ink-faint);
+}
+
+/* Unread is a weight, not a colour: the sender and the subject go semibold and
+   the ink darkens (thread_row.html.twig:646-649, :676-677). */
+.is-strong {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.row-count {
+  margin-left: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-faint);
+}
+
+.row-labels {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+/* An outlined pill, never a filled one (_thread_labels.html.twig:30-38). */
+.label-pill {
+  display: inline-flex;
+  align-items: center;
+  max-width: 7rem;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  line-height: 17px;
+  color: var(--ink-muted);
+}
+
+/* The paperclip and the date both ride the row's trailing edge, level with the
+   middle of the row (thread_row.html.twig:919-975). */
+.row-meta {
+  display: flex;
+  flex: none;
+  align-items: center;
+  align-self: center;
+  gap: 6px;
+  margin-left: 8px;
+  color: var(--ink-faint);
+}
+
+.row-clip {
+  display: inline-flex;
+  align-items: center;
+}
+
+.row-date {
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+/* Narrow list: the reference gives up the one-line row and stacks sender, then
+   subject, then the snippet (thread_row.html.twig:536-544). Same here, because
+   a 10rem sender column beside a 45% subject leaves neither a subject nor a
+   snippet to read at 390px. The date stays on the sender's line. */
+@media (max-width: 640px) {
+  .mail-row {
+    align-items: center;
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .row-sender {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+  }
+
+  .row-content {
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  .row-subject {
+    max-width: 60%;
+  }
+
+  .row-meta {
+    align-self: center;
+  }
 }
 
 /* ---------- calendar pane ---------- */
