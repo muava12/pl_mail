@@ -73,3 +73,41 @@ cd ../server && go run ./cmd/plmail -webroot ../web/dist -addr 127.0.0.1:18200
 ```
 
 Set the theme with the cookie the server reads: `document.cookie = 'plmail_theme=dark; path=/'`.
+
+## 6. The diff harness exists, and its first numbers are not parity numbers
+
+`web/e2e/parity.mjs` (Playwright, `ignoreHTTPSErrors`) screenshots both origins at 1280×800 and
+390×844, stores the PNGs in `docs/port/shots/`, and runs `pixelmatch` to report a mismatch percentage.
+
+It runs. The first run printed:
+
+| Viewport | Pair | Mismatch | PHP page | Go page |
+| --- | --- | --- | --- | --- |
+| desktop | root | 2.1 % | Set up plMail · "Create your account" | plMail · "Inbox" |
+| desktop | setup | 1.8 % | "Nothing at this address" (404) | plMail · "Settings" |
+| mobile | root | 5.4 % | Set up plMail · "Create your account" | plMail · "Inbox" |
+| mobile | setup | 4.8 % | "Nothing at this address" (404) | plMail · "Settings" |
+
+**Those percentages do not mean the UIs match.** Both screens are mostly empty canvas in nearly the
+same off-white, so fewer than 6 percent of pixels differ while the screens are completely different: a
+setup form against a dark sidebar with one heading. A pixel ratio on near-blank pages measures the
+background, not the interface. Do not put this number in a report as progress.
+
+Two other things the run exposed, both worth fixing before the next measurement:
+
+1. The PHP side has no account yet, so every route redirects to the first-run setup screen. `/setup` is
+the wrong path (it 404s); account creation lives at `/`.
+2. The Go side has no login or setup screen at all, so no PHP route has a real counterpart.
+
+## 7. To get a number that means something
+
+1. Create the first PHP account through the setup form (`/`, "Create your account": language, first
+   name, last name, email, public address, password). Playwright can fill it, and the harness should do
+   it once per stack and reuse the session.
+2. Then the PHP side shows real chrome: the three-pane inbox, top bar, sidebar sections, tabs. That is
+   the screen P06 and P07 must reproduce, and it is the one worth diffing.
+3. Only pair routes that show the same conceptual screen. A pair of different screens produces a
+   number, not a measurement.
+
+Until step 2, the honest status line is: **UI parity not measured.** The harness is ready, the
+reference screen it needs is one seeded account away.
