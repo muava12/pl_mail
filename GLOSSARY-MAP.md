@@ -10,6 +10,7 @@ that area.
 - Calendar: `docs/port/glossary/calendar.md`, not written yet (milestone 2)
 - Contacts: `docs/port/glossary/contacts.md`, not written yet (milestone 2)
 - Crypto: `docs/port/glossary/crypto.md`, not written yet (milestone 3)
+- [UI](./docs/port/glossary/ui.md): surfaces, primitives, materials, and the parity scope that limits them
 
 ## Relationships
 
