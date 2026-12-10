@@ -217,6 +217,22 @@ func TestImportFromRealIMAPServer(t *testing.T) {
 		t.Fatalf("search_vector filled for %d rows, want 8 (the trigger must do it)", vectors)
 	}
 
+	// preview/preview_key must actually land: the worker slice could not test the
+	// INSERT without a database, so the proof lives here.
+	var preview *string
+	var previewKey *int16
+	if err := s.DB().QueryRow(ctx,
+		`SELECT preview, preview_key FROM message WHERE mailbox_id = $1 AND imap_uid = 1`,
+		mailbox).Scan(&preview, &previewKey); err != nil {
+		t.Fatalf("read preview: %v", err)
+	}
+	if preview == nil || *preview != "body of message 1" {
+		t.Fatalf("preview = %v, want \"body of message 1\"", preview)
+	}
+	if previewKey == nil || *previewKey != 2 {
+		t.Fatalf("preview_key = %v, want 2", previewKey)
+	}
+
 	// The multipart message must have produced one part row and one location per
 	// message, and a search must find the attachment-bearing message.
 	parts, err := s.CountParts(ctx, mailbox)
