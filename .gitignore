@@ -66,3 +66,6 @@ todo.md
 # Claude Code's local state and worktrees stay out; the project's skills are shared.
 /.claude/*
 !/.claude/skills/
+
+# Go port worktrees
+.worktrees/
