@@ -12,6 +12,8 @@ import (
 
 	goimap "github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
+
+	"github.com/muava12/pl_mail/server/internal/sync"
 )
 
 // Client is one authenticated IMAP connection to one mailbox.
@@ -136,7 +138,7 @@ func expand(set goimap.NumSet) ([]goimap.UID, error) {
 
 // Fetch pulls one message body. It is idempotent: the reference schema keys a
 // message by (mailbox_id, imap_uid), so a refetched page stores the same row.
-func (c *Client) Fetch(_ context.Context, uid uint32) error {
+func (c *Client) Fetch(_ context.Context, uid uint32) (sync.Fetched, error) {
 	var set goimap.UIDSet
 	set.AddNum(goimap.UID(uid))
 
@@ -145,6 +147,7 @@ func (c *Client) Fetch(_ context.Context, uid uint32) error {
 		BodySection: []*goimap.FetchItemBodySection{{}},
 	})
 
+	var raw []byte
 	seen := false
 	for {
 		msg := cmd.Next()
@@ -154,19 +157,20 @@ func (c *Client) Fetch(_ context.Context, uid uint32) error {
 		buf, err := msg.Collect()
 		if err != nil {
 			_ = cmd.Close()
-			return fmt.Errorf("collect uid %d: %w", uid, err)
+			return sync.Fetched{}, fmt.Errorf("collect uid %d: %w", uid, err)
 		}
 		if len(buf.BodySection) == 0 {
 			_ = cmd.Close()
-			return fmt.Errorf("uid %d returned no body", uid)
+			return sync.Fetched{}, fmt.Errorf("uid %d returned no body", uid)
 		}
+		raw = append(raw, buf.BodySection[0].Bytes...)
 		seen = true
 	}
 	if err := cmd.Close(); err != nil {
-		return fmt.Errorf("fetch uid %d: %w", uid, err)
+		return sync.Fetched{}, fmt.Errorf("fetch uid %d: %w", uid, err)
 	}
 	if !seen {
-		return fmt.Errorf("uid %d not found in %s", uid, c.mailbox)
+		return sync.Fetched{}, fmt.Errorf("uid %d not found in %s", uid, c.mailbox)
 	}
-	return nil
+	return sync.Fetched{UID: uid, Raw: raw}, nil
 }

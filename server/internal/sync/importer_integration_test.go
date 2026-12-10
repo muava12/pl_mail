@@ -89,6 +89,21 @@ func TestImportResumesAfterFailureMidPage(t *testing.T) {
 	if l.LastSeenUID != 10 {
 		t.Fatalf("last seen uid after full import = %d, want 10 (the mailbox top)", l.LastSeenUID)
 	}
+	rows, err := s.CountMessages(ctx, mailbox)
+	if err != nil {
+		t.Fatalf("count messages: %v", err)
+	}
+	if rows != 10 {
+		t.Fatalf("message rows = %d, want 10", rows)
+	}
+	vectors, err := s.SearchVectorPresent(ctx, mailbox)
+	if err != nil {
+		t.Fatalf("search vectors: %v", err)
+	}
+	if vectors != 10 {
+		t.Fatalf("search_vector filled for %d rows, want 10", vectors)
+	}
+
 	if got := src.DistinctFetched(); got != 10 {
 		t.Fatalf("distinct fetched = %d, want 10 (fetched: %v)", got, src.Fetched())
 	}

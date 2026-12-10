@@ -1,0 +1,160 @@
+// Package mailparse turns raw RFC 5322 bytes into the fields the frozen schema
+// stores on `message`. It does one thing: headers and the text/HTML bodies. MIME
+// parts, attachments and sanitising are later units.
+package mailparse
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"mime"
+	"net/mail"
+	"strings"
+	"time"
+
+	gomail "github.com/emersion/go-message/mail"
+)
+
+// Parsed is one message as the store needs it.
+type Parsed struct {
+	MessageID      string
+	Subject        string
+	FromAddress    string
+	FromName       string
+	To             []string
+	Cc             []string
+	InReplyTo      []string
+	References     []string
+	Date           time.Time
+	Text           string
+	HTML           string
+	Headers        map[string]string
+	Size           int
+	HasAttachments bool
+}
+
+// Parse reads raw bytes into Parsed. A message that cannot be read as MIME still
+// yields its raw headers, because losing a message is worse than an empty body.
+func Parse(raw []byte) (Parsed, error) {
+	p := Parsed{Size: len(raw), Headers: map[string]string{}}
+	if len(raw) == 0 {
+		return p, errors.New("empty message")
+	}
+
+	// Raw headers first: they survive even when the MIME walk fails.
+	if hm, err := mail.ReadMessage(bytes.NewReader(raw)); err == nil {
+		for k, vs := range hm.Header {
+			if len(vs) > 0 {
+				p.Headers[strings.ToLower(k)] = vs[0]
+			}
+		}
+	}
+
+	mr, err := gomail.CreateReader(bytes.NewReader(raw))
+	if err != nil {
+		// Fall back to net/mail headers and no body.
+		if hm, herr := mail.ReadMessage(bytes.NewReader(raw)); herr == nil {
+			fillFromNetMail(&p, hm.Header)
+			body, _ := io.ReadAll(io.LimitReader(hm.Body, 1<<20))
+			p.Text = string(body)
+			return p, nil
+		}
+		return p, err
+	}
+	fillHeaders(&p, mr.Header)
+
+	for {
+		part, err := mr.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			break
+		}
+		body, _ := io.ReadAll(io.LimitReader(part.Body, 1<<20))
+		// A part with no Content-Type is text/plain by default. Treating an empty
+		// header as an attachment is how a mail client shows blank messages.
+		switch ct := ContentType(part.Header.Get("Content-Type")); ct {
+		case "text/html":
+			if p.HTML == "" {
+				p.HTML = string(body)
+			}
+		case "text/plain":
+			if p.Text == "" {
+				p.Text = string(body)
+			}
+		default:
+			p.HasAttachments = true
+		}
+	}
+	return p, nil
+}
+
+// fillFromNetMail reads what net/mail gives, for mail whose MIME is too broken for
+// the go-message walk. Fewer fields, but the message still lands.
+func fillFromNetMail(p *Parsed, h mail.Header) {
+	if v := h.Get("Subject"); v != "" {
+		p.Subject = v
+	}
+	if v := h.Get("Message-Id"); v != "" {
+		p.MessageID = strings.Trim(v, "<>")
+	}
+	if list, err := h.AddressList("From"); err == nil && len(list) > 0 {
+		p.FromAddress = list[0].Address
+		p.FromName = list[0].Name
+	}
+	if list, err := h.AddressList("To"); err == nil {
+		for _, a := range list {
+			p.To = append(p.To, a.String())
+		}
+	}
+	if t, err := h.Date(); err == nil {
+		p.Date = t
+	}
+}
+
+func fillHeaders(p *Parsed, h gomail.Header) {
+	if v, err := h.Subject(); err == nil {
+		p.Subject = v
+	}
+	if v, err := h.Text("Message-Id"); err == nil {
+		p.MessageID = strings.Trim(v, "<>")
+	}
+	if v, err := h.Text("In-Reply-To"); err == nil && v != "" {
+		p.InReplyTo = []string{strings.Trim(v, "<>")}
+	}
+	if v, err := h.Text("References"); err == nil && v != "" {
+		for _, ref := range strings.Fields(v) {
+			p.References = append(p.References, strings.Trim(ref, "<>"))
+		}
+	}
+	if list, err := h.AddressList("From"); err == nil && len(list) > 0 {
+		p.FromAddress = list[0].Address
+		p.FromName = list[0].Name
+	}
+	if list, err := h.AddressList("To"); err == nil {
+		for _, a := range list {
+			p.To = append(p.To, a.String())
+		}
+	}
+	if list, err := h.AddressList("Cc"); err == nil {
+		for _, a := range list {
+			p.Cc = append(p.Cc, a.String())
+		}
+	}
+	if t, err := h.Date(); err == nil {
+		p.Date = t
+	}
+}
+
+// ContentType decodes a Content-Type header defensively; the reference has to cope
+// with the same broken mail this does.
+func ContentType(v string) string {
+	if strings.TrimSpace(v) == "" {
+		return "text/plain"
+	}
+	if mt, _, err := mime.ParseMediaType(v); err == nil {
+		return mt
+	}
+	return strings.ToLower(strings.TrimSpace(strings.SplitN(v, ";", 2)[0]))
+}

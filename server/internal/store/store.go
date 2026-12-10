@@ -92,6 +92,7 @@ func (s *Store) SchemaFacts(ctx context.Context) (SchemaFacts, error) {
 // `mailbox`; nullable columns are read through COALESCE so callers see zeros.
 type Ledger struct {
 	MailboxID         int32
+	AccountID         int32
 	UIDValidity       int64
 	LastSeenUID       int32
 	ImportFloorUID    int32
@@ -110,10 +111,11 @@ func (s *Store) Ledger(ctx context.Context, mailboxID int32) (Ledger, error) {
 		SELECT COALESCE(uid_validity, 0), COALESCE(last_seen_uid, 0),
 		       COALESCE(import_floor_uid, 0), COALESCE(import_total, 0),
 		       COALESCE(import_remaining, 0), COALESCE(failed_uid, 0),
-		       failed_uid_attempts, is_sync_enabled
+		       failed_uid_attempts, is_sync_enabled, account_id
 		FROM mailbox WHERE id = $1`, mailboxID).Scan(
 		&l.UIDValidity, &l.LastSeenUID, &l.ImportFloorUID, &l.ImportTotal,
-		&l.ImportRemaining, &l.FailedUID, &l.FailedUIDAttempts, &l.IsSyncEnabled)
+		&l.ImportRemaining, &l.FailedUID, &l.FailedUIDAttempts, &l.IsSyncEnabled,
+		&l.AccountID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return l, fmt.Errorf("mailbox %d: %w", mailboxID, pgx.ErrNoRows)
 	}

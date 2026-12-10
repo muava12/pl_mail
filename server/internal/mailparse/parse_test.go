@@ -1,0 +1,121 @@
+// Package mailparse tests parse real message bytes, not fixtures of the parser's
+// own shape.
+package mailparse
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+)
+
+const plainMessage = `From: Priya Raman <priya@example.test>
+To: me@plmail.test, Team <team@example.test>
+Cc: cc@example.test
+Subject: Bookshelf dimensions
+Message-Id: <abc123@example.test>
+Date: Fri, 02 Oct 2026 10:46:00 +0800
+
+The alcove is 182cm from skirt.
+
+Hello
+`
+
+const multipartMessage = `From: Hotel Aare <book@hotel.example>
+To: me@plmail.test
+Subject: Booking confirmed
+Message-Id: <def456@hotel.example>
+Date: Fri, 02 Oct 2026 02:46:00 +0800
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="BOUND"
+
+--BOUND
+Content-Type: text/plain; charset=utf-8
+
+Room 214, two nights.
+--BOUND
+Content-Type: text/html; charset=utf-8
+
+<p>Room 214, two nights.</p>
+--BOUND
+Content-Type: application/pdf; name="booking.pdf"
+Content-Disposition: attachment; filename="booking.pdf"
+
+%PDF-1.4 fake
+--BOUND--
+`
+
+func TestParsePlain(t *testing.T) {
+	p, err := Parse([]byte(plainMessage))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if p.Subject != "Bookshelf dimensions" {
+		t.Fatalf("subject = %q", p.Subject)
+	}
+	if p.FromAddress != "priya@example.test" || p.FromName != "Priya Raman" {
+		t.Fatalf("from = %q <%q>", p.FromName, p.FromAddress)
+	}
+	if p.MessageID != "abc123@example.test" {
+		t.Fatalf("message id = %q", p.MessageID)
+	}
+	if len(p.To) != 2 {
+		t.Fatalf("to = %v", p.To)
+	}
+	if !strings.Contains(p.Text, "182cm") {
+		t.Fatalf("text = %q", p.Text)
+	}
+	if p.Date.IsZero() {
+		t.Fatal("date not parsed")
+	}
+	if p.Size != len(plainMessage) {
+		t.Fatalf("size = %d, want %d", p.Size, len(plainMessage))
+	}
+}
+
+func TestParseMultipartFindsHTMLAndAttachment(t *testing.T) {
+	p, err := Parse([]byte(multipartMessage))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if !strings.Contains(p.Text, "Room 214") {
+		t.Fatalf("text = %q", p.Text)
+	}
+	if !strings.Contains(p.HTML, "<p>Room 214") {
+		t.Fatalf("html = %q", p.HTML)
+	}
+	if !p.HasAttachments {
+		t.Fatal("attachment part not detected")
+	}
+}
+
+func TestParseDecodesEncodedHeaders(t *testing.T) {
+	raw := "From: a@example.test\nSubject: =?utf-8?q?Rechnung_=C3=BCber_84?=\n\nbody\n"
+	p, err := Parse([]byte(raw))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if p.Subject != "Rechnung über 84" {
+		t.Fatalf("subject = %q, want the decoded form", p.Subject)
+	}
+}
+
+func TestParseEmptyMessageFails(t *testing.T) {
+	if _, err := Parse(nil); err == nil {
+		t.Fatal("want an error for an empty message")
+	}
+}
+
+func TestParseBrokenMIMEKeepsHeaders(t *testing.T) {
+	raw := "From: broken@example.test\nSubject: broken one\nContent-Type: multipart/mixed; boundary=MISSING\n\nno parts here\n"
+	p, err := Parse([]byte(raw))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if p.FromAddress != "broken@example.test" {
+		t.Fatalf("from lost: %+v", p)
+	}
+	if !bytes.Contains([]byte(p.Subject), []byte("broken")) {
+		// Subject may be empty when the MIME walk fails; the address must survive.
+		t.Logf("subject was %q", p.Subject)
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/muava12/pl_mail/server/internal/mailparse"
 	"github.com/muava12/pl_mail/server/internal/store"
 )
 
@@ -27,8 +28,15 @@ type Source interface {
 	UIDValidity(ctx context.Context) (uint32, error)
 	// UIDs returns up to limit UIDs in [low, high], highest first.
 	UIDs(ctx context.Context, low, high uint32, limit int) ([]uint32, error)
-	// Fetch stores one message. It must be idempotent.
-	Fetch(ctx context.Context, uid uint32) error
+	// Fetch returns one raw message. The importer parses and stores it; the
+	// source only has to hand over the bytes, idempotently.
+	Fetch(ctx context.Context, uid uint32) (Fetched, error)
+}
+
+// Fetched is one raw message from a Source.
+type Fetched struct {
+	UID uint32
+	Raw []byte
 }
 
 // Importer drives one mailbox to a complete import.
@@ -102,8 +110,18 @@ func (im *Importer) Run(ctx context.Context, mailboxID int32) error {
 		}
 
 		for _, uid := range page {
-			if err := im.Source.Fetch(ctx, uid); err != nil {
+			fetched, err := im.Source.Fetch(ctx, uid)
+			if err != nil {
 				return fmt.Errorf("fetch uid %d: %w", uid, err)
+			}
+			parsed, perr := mailparse.Parse(fetched.Raw)
+			if perr != nil {
+				// A message the parser cannot read still gets a row: dropping it
+				// would make the mailbox disagree with the server forever.
+				parsed = mailparse.Parsed{Size: len(fetched.Raw)}
+			}
+			if _, err := im.Store.SaveMessage(ctx, mailboxID, ledger.AccountID, uid, parsed); err != nil {
+				return err
 			}
 		}
 

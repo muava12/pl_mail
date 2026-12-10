@@ -113,7 +113,7 @@ type counting struct {
 	fetches int
 }
 
-func (c *counting) Fetch(ctx context.Context, uid uint32) error {
+func (c *counting) Fetch(ctx context.Context, uid uint32) (sync.Fetched, error) {
 	c.fetches++
 	return c.Source.Fetch(ctx, uid)
 }
@@ -176,6 +176,37 @@ func TestImportFromRealIMAPServer(t *testing.T) {
 	}
 	if cw.fetches != 0 {
 		t.Fatalf("second run fetched %d messages, want 0", cw.fetches)
+	}
+
+	// The bodies landed: one row per message, and the trigger filled search.
+	rows, err := s.CountMessages(ctx, mailbox)
+	if err != nil {
+		t.Fatalf("count messages: %v", err)
+	}
+	if rows != 7 {
+		t.Fatalf("message rows = %d, want 7", rows)
+	}
+	vectors, err := s.SearchVectorPresent(ctx, mailbox)
+	if err != nil {
+		t.Fatalf("search vectors: %v", err)
+	}
+	if vectors != 7 {
+		t.Fatalf("search_vector filled for %d rows, want 7 (the trigger must do it)", vectors)
+	}
+	ids, err := s.SearchText(ctx, mailbox, "subject")
+	if err != nil {
+		t.Fatalf("search text: %v", err)
+	}
+	if len(ids) != 0 {
+		// The fixture subjects are "message N", not the word "subject".
+		t.Fatalf("unexpected hits for 'subject': %v", ids)
+	}
+	hits, err := s.SearchText(ctx, mailbox, "message 3")
+	if err != nil {
+		t.Fatalf("search text: %v", err)
+	}
+	if len(hits) != 1 {
+		t.Fatalf("search \"message 3\" returned %d hits, want 1", len(hits))
 	}
 }
 

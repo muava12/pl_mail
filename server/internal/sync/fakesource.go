@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -54,7 +55,7 @@ func (f *FakeSource) UIDs(_ context.Context, low, high uint32, limit int) ([]uin
 	return out, nil
 }
 
-func (f *FakeSource) Fetch(_ context.Context, uid uint32) error {
+func (f *FakeSource) Fetch(_ context.Context, uid uint32) (Fetched, error) {
 	if f.Delay > 0 {
 		time.Sleep(f.Delay)
 	}
@@ -62,10 +63,18 @@ func (f *FakeSource) Fetch(_ context.Context, uid uint32) error {
 	defer f.mu.Unlock()
 	if f.failAfter > 0 && !f.failed && f.totalLocked() >= f.failAfter {
 		f.failed = true
-		return ErrPageFailed
+		return Fetched{}, ErrPageFailed
 	}
 	f.fetched[uid]++
-	return nil
+
+	raw := fmt.Sprintf("From: Sender %d <sender%d@example.test>\r\n"+
+		"To: me@plmail.test\r\n"+
+		"Subject: fake message %d\r\n"+
+		"Message-Id: <fake-%d@example.test>\r\n"+
+		"Date: Fri, 02 Oct 2026 10:46:00 +0800\r\n"+
+		"\r\n"+
+		"body of fake message %d\r\n", uid, uid, uid, uid, uid)
+	return Fetched{UID: uid, Raw: []byte(raw)}, nil
 }
 
 func (f *FakeSource) totalLocked() int {
