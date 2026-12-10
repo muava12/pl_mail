@@ -58,6 +58,30 @@ _Avoid_: outbox item, send job, outgoing message
 The per-Mailbox fields that make sync resumable (`lastSeenUid`, `importFloorUid`, `failedUid`, `importTotal`).
 _Avoid_: cursor, checkpoint, offset
 
+**Sanitised body**:
+The HTML actually safe to render, stored on the Message; empty means there is nothing safe to show.
+_Avoid_: safe HTML, cleaned body, body_html_safe (that is the column)
+
+**Allowlist**:
+The set of elements and attributes a Sanitised body may keep, generated from the reference's own standard.
+_Avoid_: whitelist, filter list
+
+**Unwrap**:
+Removing an element but keeping its children, which is what happens to an element the Allowlist does not name.
+_Avoid_: drop, strip (both mean the content goes too)
+
+**Inliner**:
+The step that moves `<style>` rules onto the elements they match before sanitising.
+_Avoid_: CSS optimizer, premailer
+
+**CID reference**:
+A `cid:` URL in a body that points at one of the message's own parts, rewritten to an attachment route at ingest.
+_Avoid_: inline image, embedded image
+
+**Preview**:
+The short excerpt shown in a list row, computed lazily and versioned by `preview_key`.
+_Avoid_: snippet (that is the search excerpt), summary
+
 **Vanished message**:
 A Message whose location is gone but which still exists in another Mailbox; the last copy is never dropped.
 _Avoid_: deleted message, missing message
