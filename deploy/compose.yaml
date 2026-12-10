@@ -1,0 +1,56 @@
+# plMail Go server on the host's own infrastructure.
+#
+# One service. Postgres is NOT defined here: the host already runs it, and this
+# stack joins that instance from outside. See the DATABASE_URL note below for
+# why the host name in the DSN is not 127.0.0.1.
+#
+# Usage (see deploy/README.md for the full sequence):
+#
+#   docker compose -f deploy/compose.yaml pull
+#   docker compose -f deploy/compose.yaml up -d
+name: plmail-go
+
+services:
+  plmail-go:
+    # `latest` moves only on a `v*` tag (.github/workflows/go-image.yml). Pin a
+    # `vX.Y.Z` or `sha-<commit>` tag in PLMAIL_IMAGE when a host must not drift.
+    image: ${PLMAIL_IMAGE:-ghcr.io/muava12/pl_mail-go:latest}
+    restart: unless-stopped
+
+    environment:
+      # Required, no default: an empty DSN would start a server that cannot
+      # answer `dbping`, and a silent fallback hides that until someone debugs a
+      # healthy-looking container.
+      #
+      # Postgres runs on the host, so the DSN must name it as the container sees
+      # it: host.docker.internal, not 127.0.0.1 (inside the container that is the
+      # container itself). extra_hosts below makes the name resolve on Linux.
+      # Example:
+      #   DATABASE_URL=postgresql://app:app@host.docker.internal:5432/app?sslmode=disable
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required, see deploy/README.md}
+
+      # The binary reads this (server/cmd/plmail/main.go, envOr). Keep it and the
+      # port mapping below in step, and keep the port in the healthcheck.
+      PLMAIL_ADDR: ${PLMAIL_ADDR:-:8099}
+
+    ports:
+      # The domain mail.otomates.my.id is not active yet (deploy/README.md), so
+      # this is reachable only on the host's own addresses until a reverse proxy
+      # or tunnel is added in front of it.
+      - "${PLMAIL_PORT:-8099}:8099"
+
+    extra_hosts:
+      # Without this, host.docker.internal resolves on Docker Desktop but not on
+      # a Linux host, which is what cloudra01 is.
+      - "host.docker.internal:host-gateway"
+
+    healthcheck:
+      # /healthz answers 200 "ok" (main.go, handleHealthz). busybox wget from the
+      # alpine base is enough — no curl in the image. The port here is literal on
+      # purpose: compose interpolates from the host's environment, not the
+      # container's, so ${PLMAIL_ADDR} would not carry the container's value.
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8099/healthz || exit 1"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s

@@ -24,3 +24,11 @@ test-results/
 Dockerfile
 **/Thumbs.db
 **/.DS_Store
+
+# ── the Go image (server/Dockerfile) ───────────────────────────────────────
+# It builds from this same root, because it needs both web/ and server/. The
+# `node_modules/` line above matches the context root only, so the ~94 MB tree
+# in web/ was still being sent; `**/` is what excludes it. `web/dist/` is built
+# inside the image by `npm run build`, never copied in.
+**/node_modules/
+web/dist/
