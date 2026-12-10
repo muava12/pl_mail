@@ -15,6 +15,16 @@ import (
 	gomail "github.com/emersion/go-message/mail"
 )
 
+// Part is one non-text MIME part: an attachment or an inline image. The text and
+// HTML bodies live on the message itself, as they do in the reference schema.
+type Part struct {
+	ContentType string
+	Filename    string
+	ContentID   string
+	Disposition string // "attachment" or "inline"
+	Size        int
+}
+
 // Parsed is one message as the store needs it.
 type Parsed struct {
 	MessageID      string
@@ -31,6 +41,7 @@ type Parsed struct {
 	Headers        map[string]string
 	Size           int
 	HasAttachments bool
+	Parts          []Part
 }
 
 // Parse reads raw bytes into Parsed. A message that cannot be read as MIME still
@@ -84,7 +95,24 @@ func Parse(raw []byte) (Parsed, error) {
 				p.Text = string(body)
 			}
 		default:
-			p.HasAttachments = true
+			partRow := Part{
+				ContentType: ct,
+				ContentID:   strings.Trim(part.Header.Get("Content-Id"), "<>"),
+				Disposition: dispositionOf(part.Header.Get("Content-Disposition")),
+				Size:        len(body),
+			}
+			if ah, ok := part.Header.(*gomail.AttachmentHeader); ok {
+				if name, err := ah.Filename(); err == nil {
+					partRow.Filename = name
+				}
+			}
+			if partRow.Filename == "" {
+				partRow.Filename = filenameOf(part.Header.Get("Content-Type"))
+			}
+			if partRow.Disposition == "attachment" {
+				p.HasAttachments = true
+			}
+			p.Parts = append(p.Parts, partRow)
 		}
 	}
 	return p, nil
@@ -145,6 +173,21 @@ func fillHeaders(p *Parsed, h gomail.Header) {
 	if t, err := h.Date(); err == nil {
 		p.Date = t
 	}
+}
+
+func dispositionOf(v string) string {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(v)), "attachment") {
+		return "attachment"
+	}
+	return "inline"
+}
+
+func filenameOf(contentType string) string {
+	_, params, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return ""
+	}
+	return params["name"]
 }
 
 // ContentType decodes a Content-Type header defensively; the reference has to cope

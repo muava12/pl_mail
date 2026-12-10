@@ -86,6 +86,19 @@ func TestParseMultipartFindsHTMLAndAttachment(t *testing.T) {
 	if !p.HasAttachments {
 		t.Fatal("attachment part not detected")
 	}
+	if len(p.Parts) != 1 {
+		t.Fatalf("parts = %d, want 1 (the PDF)", len(p.Parts))
+	}
+	part := p.Parts[0]
+	if part.Filename != "booking.pdf" {
+		t.Fatalf("filename = %q, want booking.pdf", part.Filename)
+	}
+	if part.Disposition != "attachment" || part.ContentType != "application/pdf" {
+		t.Fatalf("part = %+v", part)
+	}
+	if part.Size == 0 {
+		t.Fatal("part size not recorded")
+	}
 }
 
 func TestParseDecodesEncodedHeaders(t *testing.T) {

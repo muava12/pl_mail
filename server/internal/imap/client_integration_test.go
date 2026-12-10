@@ -40,7 +40,9 @@ func (l literal) Size() int64                { return l.size }
 
 // startMemServer runs a real IMAP server in-process with n messages, and returns
 // its address plus a stop function.
-func startMemServer(t *testing.T, n int) string {
+// startMemServerWithExtra seeds n plain messages plus one multipart message that
+// carries an attachment, so part rows can be asserted.
+func startMemServerWithExtra(t *testing.T, n int) string {
 	t.Helper()
 
 	user := imapmemserver.NewUser("imap@plmail.test", "secret")
@@ -54,6 +56,20 @@ func startMemServer(t *testing.T, n int) string {
 		if _, err := user.Append("INBOX", newLiteral([]byte(body)), &goimap.AppendOptions{}); err != nil {
 			t.Fatalf("append %d: %v", i, err)
 		}
+	}
+	multipart := "From: Hotel Aare <book@hotel.example>\r\n" +
+		"To: me@plmail.test\r\n" +
+		"Subject: booking confirmed\r\n" +
+		"Message-Id: <multi-1@example.test>\r\n" +
+		"Date: Fri, 02 Oct 2026 02:46:00 +0800\r\n" +
+		"MIME-Version: 1.0\r\n" +
+		"Content-Type: multipart/mixed; boundary=BOUND\r\n\r\n" +
+		"--BOUND\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nRoom 214, two nights.\r\n" +
+		"--BOUND\r\nContent-Type: application/pdf; name=booking.pdf\r\n" +
+		"Content-Disposition: attachment; filename=booking.pdf\r\n\r\n%PDF-1.4 fake\r\n" +
+		"--BOUND--\r\n"
+	if _, err := user.Append("INBOX", newLiteral([]byte(multipart)), &goimap.AppendOptions{}); err != nil {
+		t.Fatalf("append multipart: %v", err)
 	}
 
 	srv := imapserver.New(&imapserver.Options{
@@ -121,7 +137,7 @@ func (c *counting) Fetch(ctx context.Context, uid uint32) (sync.Fetched, error) 
 // The transport test: a real IMAP server, the real client, the real importer,
 // the frozen schema. Import 7 messages, then run again and expect no work.
 func TestImportFromRealIMAPServer(t *testing.T) {
-	addr := startMemServer(t, 7)
+	addr := startMemServerWithExtra(t, 7) // 7 plain + 1 multipart with an attachment
 
 	ctx := context.Background()
 	s, err := store.Open(ctx, testDSN())
@@ -140,8 +156,8 @@ func TestImportFromRealIMAPServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("highest uid: %v", err)
 	}
-	if top != 7 {
-		t.Fatalf("highest uid = %d, want 7", top)
+	if top != 8 {
+		t.Fatalf("highest uid = %d, want 8", top)
 	}
 	validity, err := client.UIDValidity(ctx)
 	if err != nil || validity == 0 {
@@ -161,8 +177,8 @@ func TestImportFromRealIMAPServer(t *testing.T) {
 	if ledger.ImportFloorUID != 0 || ledger.ImportRemaining != 0 {
 		t.Fatalf("after import: %+v", ledger)
 	}
-	if ledger.LastSeenUID != 7 {
-		t.Fatalf("last seen uid = %d, want 7", ledger.LastSeenUID)
+	if ledger.LastSeenUID != 8 {
+		t.Fatalf("last seen uid = %d, want 8", ledger.LastSeenUID)
 	}
 	if ledger.UIDValidity != int64(validity) {
 		t.Fatalf("stored uidvalidity = %d, want %d", ledger.UIDValidity, validity)
@@ -183,15 +199,39 @@ func TestImportFromRealIMAPServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("count messages: %v", err)
 	}
-	if rows != 7 {
-		t.Fatalf("message rows = %d, want 7", rows)
+	if rows != 8 {
+		t.Fatalf("message rows = %d, want 8", rows)
 	}
 	vectors, err := s.SearchVectorPresent(ctx, mailbox)
 	if err != nil {
 		t.Fatalf("search vectors: %v", err)
 	}
-	if vectors != 7 {
-		t.Fatalf("search_vector filled for %d rows, want 7 (the trigger must do it)", vectors)
+	if vectors != 8 {
+		t.Fatalf("search_vector filled for %d rows, want 8 (the trigger must do it)", vectors)
+	}
+
+	// The multipart message must have produced one part row and one location per
+	// message, and a search must find the attachment-bearing message.
+	parts, err := s.CountParts(ctx, mailbox)
+	if err != nil {
+		t.Fatalf("count parts: %v", err)
+	}
+	if parts != 1 {
+		t.Fatalf("message_part rows = %d, want 1 (booking.pdf)", parts)
+	}
+	locations, err := s.CountLocations(ctx, mailbox)
+	if err != nil {
+		t.Fatalf("count locations: %v", err)
+	}
+	if locations != 8 {
+		t.Fatalf("message_location rows = %d, want 8", locations)
+	}
+	booking, err := s.SearchText(ctx, mailbox, "booking confirmed")
+	if err != nil {
+		t.Fatalf("search: %v", err)
+	}
+	if len(booking) != 1 {
+		t.Fatalf("search \"booking confirmed\" returned %d hits, want 1", len(booking))
 	}
 	ids, err := s.SearchText(ctx, mailbox, "subject")
 	if err != nil {

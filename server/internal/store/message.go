@@ -44,8 +44,14 @@ func (s *Store) SaveMessage(ctx context.Context, mailboxID, accountID int32, uid
 		received = p.Date
 	}
 
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
 	var id int32
-	err = s.pool.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		INSERT INTO message (
 			mailbox_id, account_id, imap_uid, message_id, subject, from_address, from_name,
 			to_addresses, cc_addresses, in_reply_to, thread_references, body_text, body_html,
@@ -78,7 +84,60 @@ func (s *Store) SaveMessage(ctx context.Context, mailboxID, accountID int32, uid
 	if err != nil {
 		return 0, fmt.Errorf("save message uid %d: %w", uid, err)
 	}
+
+	// Parts have no natural key, so a replayed page replaces them wholesale. The
+	// row is only complete after this delete, so it runs in the same transaction
+	// as the message upsert.
+	if _, err := tx.Exec(ctx, `DELETE FROM message_part WHERE message_id = $1`, id); err != nil {
+		return 0, fmt.Errorf("clear parts: %w", err)
+	}
+	for _, part := range p.Parts {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO message_part (message_id, content_type, filename, content_id,
+			                          disposition, size, is_inline)
+			VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+			id, part.ContentType, nullIfEmpty(part.Filename), nullIfEmpty(part.ContentID),
+			part.Disposition, part.Size, part.Disposition == "inline"); err != nil {
+			return 0, fmt.Errorf("insert part %s: %w", part.ContentType, err)
+		}
+	}
+
+	// One location per (mailbox, uid): the same message can sit in several folders.
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO message_location (mailbox_id, imap_uid, message_id, server_flags)
+		VALUES ($1,$2,$3,'[]'::json)
+		ON CONFLICT (mailbox_id, imap_uid) DO UPDATE SET message_id = EXCLUDED.message_id`,
+		mailboxID, uid, id); err != nil {
+		return 0, fmt.Errorf("save location: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("commit message uid %d: %w", uid, err)
+	}
 	return id, nil
+}
+
+// CountParts reports the part rows stored for one mailbox, so a check can assert
+// a multipart message produced them.
+func (s *Store) CountParts(ctx context.Context, mailboxID int32) (int, error) {
+	var n int
+	if err := s.pool.QueryRow(ctx, `
+		SELECT count(*) FROM message_part p
+		JOIN message m ON m.id = p.message_id
+		WHERE m.mailbox_id = $1`, mailboxID).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count parts: %w", err)
+	}
+	return n, nil
+}
+
+// CountLocations reports the message_location rows for one mailbox.
+func (s *Store) CountLocations(ctx context.Context, mailboxID int32) (int, error) {
+	var n int
+	if err := s.pool.QueryRow(ctx,
+		`SELECT count(*) FROM message_location WHERE mailbox_id = $1`, mailboxID).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count locations: %w", err)
+	}
+	return n, nil
 }
 
 // CountMessages is used by the checks to assert an import landed.

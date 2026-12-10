@@ -15,6 +15,7 @@ One row per landed unit. Every row names the check that proved it. Times are WIT
 | P01 store | `internal/store`: pgx pool, mailbox ledger over the frozen columns, advisory-lock claim, UIDVALIDITY reset | `server/scripts/db-check.sh` → DB CHECK PASSED (integration tests + `dbping`) | `649dcf66` |
 | P01 importer | `internal/sync`: page-at-a-time resumable import, floor only moves after a whole page is stored | `server/scripts/resume-check.sh` → kill -9 at floor 15/20, resume reaches floor 0, last seen 20 | `649dcf66` |
 | P02 message store | `internal/mailparse` (headers, text and HTML bodies, attachments flag, broken-MIME fallback) + `store.SaveMessage` upsert on `(mailbox_id, imap_uid)`; `search_vector` left to the reference trigger | integration test: 7 messages imported from `imapmemserver` produce 7 rows and 7 filled `search_vector`s, and `websearch_to_tsquery('english','message 3')` returns exactly 1 | pending |
+| P02 parts and locations | `mailparse.Part` (type, filename, content id, disposition, size) and `message_location` rows; parts and location are written in the same transaction as the message | integration test: 8 messages (7 plain + 1 multipart) give 8 message rows, **1 `message_part` row** (`booking.pdf`, disposition attachment), 8 `message_location` rows, and `"booking confirmed"` returns exactly 1 | pending |
 | P01 IMAP transport | `internal/imap`: real `emersion/go-imap/v2` client behind `sync.Source`, SELECT-then-SEARCH, UIDVALIDITY read and change detection | `go test -tags integration ./internal/imap/`: 7 messages from an in-process `imapmemserver` imported into the frozen schema; second run fetches **0**; a changed UIDVALIDITY refetches the folder | pending |
 
 ## What the checks actually say
@@ -25,8 +26,9 @@ One row per landed unit. Every row names the check that proved it. Times are WIT
   ledger with an in-memory Source.
 - Message bodies now land in `message` and the trigger fills `search_vector`;
   text search over that vector returns the right row. What is missing is the
-  rest of the body pipeline: `message_part` rows, `message_location`, sanitised
-  `body_html_safe`, snippets, threading, and `message_id` dedup across folders.
+  rest of the body pipeline: sanitised `body_html_safe`, snippet columns, thread
+  assignment, `raw_path` blobs on disk (part bytes are counted, not stored), and
+  `message_id` dedup across folders.
 - The IMAP transport is now covered too, against `imapmemserver` in-process: a
   real client, a real server, the real importer, the frozen schema. What is not
   yet covered is a mailbox on a real remote provider, TLS, IDLE, and storing the
