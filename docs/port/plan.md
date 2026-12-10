@@ -65,7 +65,8 @@ something usable.
 | Need | Choice | Evidence |
 | --- | --- | --- |
 | IMAP client and server | `github.com/emersion/go-imap/v2` (`imapclient`, `imapserver`), MIT | [pkg.go.dev](https://pkg.go.dev/github.com/emersion/go-imap/v2/imapserver), v2.0.0-beta.9 |
-| JMAP protocol layer | one of `naust-mail/naust-jmap`, `yno9/go-jmapserver`, `yarilomail/yarilo/pkg/jmapcore` | [naust-jmap](https://github.com/naust-mail/naust-jmap), [go-jmapserver](https://pkg.go.dev/github.com/yno9/go-jmapserver), [jmapcore](https://pkg.go.dev/github.com/yarilomail/yarilo/v2/pkg/jmapcore) |
+| JMAP protocol layer | **`github.com/yno9/go-jmapserver` v0.1.4** (settled by the bakeoff) | `docs/port/bakeoff.md`, spike in `server/spike/yno9/` |
+| JMAP wire types | `git.sr.ht/~rockorager/go-jmap`, pulled in by the framework | `server/spike/yno9/go.sum` |
 | Prior art, JMAP over IMAP+SMTP in Go | `monperrus/jmap-proxy-go` | [repo](https://github.com/monperrus/jmap-proxy-go) |
 | Database | Postgres, same extensions, same schema shape | migrations create `pg_trgm`, `vector`, `btree_gist` |
 | React stack | Vite + TypeScript + React Router + TanStack Query, TipTap for compose | [inferred] standard choice, no plMail constraint |
@@ -75,9 +76,13 @@ The reference has no JS build step. It ships an importmap of CDN packages and co
 inside PHP. The React port adds a bundler and takes over the CSS pipeline. That is a change, not a
 translation.
 
-The JMAP choice is the one decision still open. Pick it in P00 with a two-day bakeoff, per the
-`prototype` playbook. `naust-jmap` is the current front-runner because it is stdlib-only in the core
-and states RFC 8620/8621 scope plainly.
+The JMAP choice is settled: `go-jmapserver` v0.1.4. The bakeoff ran on 2026-12-10 and its evidence is
+in `docs/port/bakeoff.md`, with a committed spike and check in `server/spike/yno9/`. Two candidates
+failed for reasons that have nothing to do with taste:
+
+- `naust-jmap` resolves to a module with **zero Go files** at `@latest`; only a README, a LICENSE and
+  two empty directories.
+- `yarilo/v2` is a whole mail server needing Go 1.27.4, Redis and Prometheus, not a library to embed.
 
 ## Landing order and dependencies
 
