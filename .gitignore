@@ -69,3 +69,7 @@ todo.md
 
 # Go port worktrees
 .worktrees/
+
+# Go port: React build output and deps are generated, not committed.
+web/node_modules/
+web/dist/

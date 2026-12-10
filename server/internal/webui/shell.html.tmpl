@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="{{.Lang}}" data-theme="{{.Theme}}">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>plMail</title>
+    {{range .CSS}}<link rel="stylesheet" href="/{{.}}" />{{end}}
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/{{.Entry}}"></script>
+  </body>
+</html>

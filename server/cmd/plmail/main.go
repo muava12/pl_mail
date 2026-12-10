@@ -1,9 +1,8 @@
 // Command plmail is the Go server for the plMail port.
 //
-// This is the P00 scaffold: it answers /healthz and the JMAP session discovery
-// routes so a client can find the API, but it serves no JMAP methods yet.
-// Method dispatch lands in P03, on top of a framework picked by the P00
-// bakeoff.
+// This is the P00 scaffold: it answers /healthz, the JMAP session discovery
+// routes, the React shell and the built assets. It serves no JMAP methods yet
+// and does not touch Postgres yet; both arrive in P01 to P03.
 package main
 
 import (
@@ -14,21 +13,34 @@ import (
 	"net/http"
 	"os"
 	"strings"
+
+	"github.com/muava12/pl_mail/server/internal/webui"
 )
 
 func main() {
 	addr := flag.String("addr", envOr("PLMAIL_ADDR", ":8099"), "listen address")
+	webroot := flag.String("webroot", envOr("PLMAIL_WEBROOT", "web/dist"), "directory holding the built React bundle")
 	flag.Parse()
 
+	ui, err := webui.New(*webroot)
+	if err != nil {
+		log.Fatalf("web ui: %v", err)
+	}
+
+	log.Printf("plmail listening on %s (web root %s)", *addr, *webroot)
+	if err := http.ListenAndServe(*addr, newMux(ui)); err != nil {
+		log.Fatalf("listen: %v", err)
+	}
+}
+
+func newMux(ui *webui.Handler) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", handleHealthz)
 	mux.HandleFunc("GET /.well-known/jmap", handleSession)
 	mux.HandleFunc("GET /jmap/session", handleSession)
-
-	log.Printf("plmail listening on %s", *addr)
-	if err := http.ListenAndServe(*addr, mux); err != nil {
-		log.Fatalf("listen: %v", err)
-	}
+	mux.Handle("GET /assets/", http.StripPrefix("/assets/", ui.Assets()))
+	mux.HandleFunc("GET /", ui.Shell)
+	return mux
 }
 
 func envOr(key, fallback string) string {

@@ -34,8 +34,14 @@ if go test ./... ; then ok "unit tests pass"; else fail "unit tests failed"; fi
 step "build"
 if go build -o "$BIN" ./cmd/plmail ; then ok "binary built"; else fail "build failed"; fi
 
+step "web build"
+if [ ! -d ../web/node_modules ]; then
+  if (cd ../web && npm install --no-audit --no-fund >/dev/null 2>&1); then ok "web deps installed"; else fail "npm install in web/"; fi
+fi
+if (cd ../web && npm run build >/dev/null 2>&1); then ok "react bundle built"; else fail "vite build in web/"; fi
+
 step "live assertions on ${BASE}"
-PLMAIL_ADDR="127.0.0.1:${PORT}" "$BIN" &
+PLMAIL_ADDR="127.0.0.1:${PORT}" PLMAIL_WEBROOT="$(cd ../web/dist && pwd)" "$BIN" &
 SERVER_PID=$!
 trap 'kill "$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true; rm -rf "$(dirname "$BIN")"' EXIT
 
@@ -72,6 +78,23 @@ if printf '%s' "$body" | grep -q '"apiUrl":"/jmap/api"' \
   ok "session with app password carries apiUrl and core capability"
 else
   fail "session body missing apiUrl or core capability: ${body:0:200}"
+fi
+
+# 4. the shell is painted by Go with the theme already applied
+page="$(curl -s -b 'plmail_theme=dark' "${BASE}/threads" || true)"
+if printf '%s' "$page" | grep -q 'data-theme="dark"' \
+   && printf '%s' "$page" | grep -qE '<script type="module" src="/assets/[^"]+\.js"'; then
+  ok "GET /threads paints data-theme=dark and points at the built bundle"
+else
+  fail "shell body: ${page:0:300}"
+fi
+
+# 5. API paths never fall through to the HTML shell
+code="$(curl -s -o /dev/null -w '%{http_code}' "${BASE}/jmap/nope" || true)"
+if [ "$code" = "404" ]; then
+  ok "GET /jmap/nope -> 404, not the shell"
+else
+  fail "GET /jmap/nope -> ${code}, want 404"
 fi
 
 printf '\n'

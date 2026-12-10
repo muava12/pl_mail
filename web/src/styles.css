@@ -1,0 +1,118 @@
+/*
+ * Theme tokens. The server writes data-theme on <html> before any JavaScript
+ * runs, so switching theme never repaints an unstyled page.
+ *
+ * Three themes here are enough to prove the mechanism. The reference has 39
+ * theme cases (`src/Domain/Enum/Theme/Theme.php:9-55`) plus 10 logo motifs;
+ * they are generated in P06 from that same source of truth.
+ */
+:root,
+[data-theme='default'] {
+  --bg: #ffffff;
+  --bg-raised: #f6f7f9;
+  --fg: #16181d;
+  --fg-muted: #5c6470;
+  --accent: #2f6feb;
+  --border: #e2e5ea;
+}
+
+[data-theme='dark'] {
+  --bg: #14161a;
+  --bg-raised: #1c1f25;
+  --fg: #e8eaee;
+  --fg-muted: #9aa3b0;
+  --accent: #6ea8fe;
+  --border: #2a2f37;
+}
+
+[data-theme='midnight'] {
+  --bg: #0b1020;
+  --bg-raised: #131a2e;
+  --fg: #dbe4ff;
+  --fg-muted: #8f9dc4;
+  --accent: #8ba4ff;
+  --border: #1e2a49;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+.shell {
+  display: flex;
+  height: 100%;
+}
+
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  width: 13rem;
+  padding: 1rem;
+  background: var(--bg-raised);
+  border-right: 1px solid var(--border);
+}
+
+.brand {
+  font-weight: 700;
+  margin-bottom: 0.75rem;
+}
+
+.nav {
+  padding: 0.4rem 0.5rem;
+  border-radius: 0.375rem;
+  color: var(--fg-muted);
+  text-decoration: none;
+}
+
+.nav:hover {
+  color: var(--fg);
+  background: var(--bg);
+}
+
+.nav.active {
+  color: var(--bg);
+  background: var(--accent);
+}
+
+.theme-badge {
+  margin-top: auto;
+  font-size: 0.75rem;
+  color: var(--fg-muted);
+}
+
+.page {
+  flex: 1;
+  padding: 1.5rem;
+}
+
+@media (max-width: 640px) {
+  .shell {
+    flex-direction: column;
+  }
+
+  .sidebar {
+    width: 100%;
+    flex-direction: row;
+    flex-wrap: wrap;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .theme-badge {
+    margin-top: 0;
+  }
+}
