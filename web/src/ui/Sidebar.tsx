@@ -1,0 +1,52 @@
+import { NavLink } from 'react-router-dom'
+import { Icons } from './icons'
+
+const nav = [
+  { to: '/', label: 'Inbox', Icon: Icons.Inbox },
+  { to: '/starred', label: 'Starred', Icon: Icons.Star },
+  { to: '/sent', label: 'Sent', Icon: Icons.Send },
+  { to: '/drafts', label: 'Drafts', Icon: Icons.Drafts },
+]
+
+// Layout and labels come from the PHP sidebar (templates/_partials/sidebar):
+// Compose, four fixed folders, More, then LABELS and ACCOUNTS sections that stay
+// visible when empty.
+export function Sidebar() {
+  return (
+    <aside className="sidebar">
+      <button className="compose">
+        <Icons.Plus size={15} />
+        <span>Compose</span>
+      </button>
+
+      <nav className="folder-nav" aria-label="Folders">
+        {nav.map(({ to, label, Icon }) => (
+          <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => (isActive ? 'folder active' : 'folder')}>
+            <Icon size={15} />
+            <span>{label}</span>
+          </NavLink>
+        ))}
+        <button className="folder">
+          <Icons.ChevronRight size={14} />
+          <span>More</span>
+        </button>
+      </nav>
+
+      <section className="side-section">
+        <header>
+          <Icons.ChevronDown size={12} />
+          <h2>Labels</h2>
+        </header>
+        <p className="side-empty">No labels yet</p>
+      </section>
+
+      <section className="side-section">
+        <header>
+          <Icons.ChevronDown size={12} />
+          <h2>Accounts</h2>
+        </header>
+        <p className="side-empty side-empty-italic">No accounts yet</p>
+      </section>
+    </aside>
+  )
+}

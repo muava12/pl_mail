@@ -1,44 +1,87 @@
 import { NavLink, Route, Routes } from 'react-router-dom'
+import { CalendarPane } from './ui/CalendarPane'
+import { Icons } from './ui/icons'
+import { MailList } from './ui/MailList'
+import { Sidebar } from './ui/Sidebar'
 
-const nav = [
-  { to: '/', label: 'Inbox' },
-  { to: '/threads', label: 'Threads' },
-  { to: '/settings', label: 'Settings' },
-]
-
-function Page({ title, body }: { title: string; body: string }) {
+function TopBar() {
   return (
-    <main className="page">
-      <h1>{title}</h1>
-      <p>{body}</p>
-    </main>
+    <header className="topbar">
+      <button className="icon-btn" aria-label="Menu">
+        <Icons.Menu />
+      </button>
+      <a className="brand" href="/" aria-label="plMail">
+        <span className="brand-mark">PL</span>
+        <span className="brand-dot" aria-hidden="true" />
+        <span className="brand-word">Mail</span>
+      </a>
+      <div className="search-wrap">
+        <Icons.Search />
+        <input className="search" placeholder="Search mail..." aria-label="Search mail" />
+      </div>
+
+      <div className="topbar-actions">
+        <button className="chip chip-clock">
+          <Icons.Clock />
+          <span>8:53 am</span>
+        </button>
+        <button className="chip chip-active">
+          <Icons.Mail />
+          <span>Mail</span>
+        </button>
+        <button className="chip">
+          <Icons.Layout />
+          <span>Layout</span>
+        </button>
+        <button className="icon-btn" aria-label="Help">
+          <Icons.Help />
+        </button>
+        <button className="icon-btn" aria-label="Refresh">
+          <Icons.Refresh />
+        </button>
+        <button className="avatar" aria-label="Account">
+          E
+        </button>
+      </div>
+    </header>
+  )
+}
+
+function MobileChips() {
+  return (
+    <div className="mobile-chips">
+      <button className="chip chip-active chip-wide">
+        <Icons.Inbox />
+        <span>Mail list</span>
+      </button>
+      <button className="chip chip-wide">
+        <Icons.Calendar />
+        <span>Calendar</span>
+      </button>
+    </div>
   )
 }
 
 export function App() {
-  const theme = document.documentElement.dataset.theme ?? 'default'
   return (
-    <div className="shell">
-      <nav className="sidebar" aria-label="Main">
-        <span className="brand">plMail</span>
-        {nav.map((item) => (
-          <NavLink
-            key={item.to}
-            to={item.to}
-            className={({ isActive }) => (isActive ? 'nav active' : 'nav')}
-            end={item.to === '/'}
-          >
-            {item.label}
-          </NavLink>
-        ))}
-        <span className="theme-badge">theme: {theme}</span>
+    <div className="app">
+      <TopBar />
+      <MobileChips />
+      <div className="body">
+        <Sidebar />
+        <Routes>
+          <Route path="/" element={<MailList />} />
+          <Route path="/threads" element={<MailList empty="No threads yet." />} />
+          <Route path="/settings" element={<MailList empty="Settings arrive in P14." />} />
+          <Route path="*" element={<MailList empty="Nothing at this address." />} />
+        </Routes>
+        <CalendarPane />
+      </div>
+      <nav className="sr-only" aria-label="Main">
+        <NavLink to="/">Inbox</NavLink>
+        <NavLink to="/threads">Threads</NavLink>
+        <NavLink to="/settings">Settings</NavLink>
       </nav>
-      <Routes>
-        <Route path="/" element={<Page title="Inbox" body="Scaffold. Mail arrives in P07." />} />
-        <Route path="/threads" element={<Page title="Threads" body="Scaffold. Thread view arrives in P07." />} />
-        <Route path="/settings" element={<Page title="Settings" body="Scaffold. Settings arrive in P14." />} />
-        <Route path="*" element={<Page title="Not found" body="No such route." />} />
-      </Routes>
     </div>
   )
 }

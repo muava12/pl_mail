@@ -37,8 +37,7 @@ const viewports = {
 // means something. A pair whose two sides are different screens is a false
 // number; keep this table honest.
 const pairs = [
-  { name: 'root', php: '/login', go: '/' },
-  { name: 'setup', php: '/setup', go: '/settings' },
+  { name: 'inbox', php: '/mail/inbox', go: '/' },
 ]
 
 const probe = () => {
@@ -69,15 +68,25 @@ function mismatch(a, b) {
 
 await mkdir(shots, { recursive: true })
 
+// Signed-in state for the reference, written by web/e2e/seed-php.mjs.
+const phpState = join(shots, 'php-state.json')
+const useState = await import('node:fs').then((fs) => fs.existsSync(phpState))
+
 const browser = await chromium.launch()
-const report = { phpBase: PHP, goBase: GO, generatedAt: new Date().toISOString(), rows: [] }
+const report = { phpBase: PHP, goBase: GO, phpSignedIn: useState, generatedAt: new Date().toISOString(), rows: [] }
 
 for (const [vpName, viewport] of Object.entries(viewports)) {
-  const context = await browser.newContext({ viewport, ignoreHTTPSErrors: true })
+  const phpContext = await browser.newContext({
+    viewport,
+    ignoreHTTPSErrors: true,
+    ...(useState ? { storageState: phpState } : {}),
+  })
+  const goContext = await browser.newContext({ viewport, ignoreHTTPSErrors: true })
   for (const pair of pairs) {
     const shotsFor = {}
     const facts = {}
     for (const side of ['php', 'go']) {
+      const context = side === 'php' ? phpContext : goContext
       const page = await context.newPage()
       const base = side === 'php' ? PHP : GO
       const path = side === 'php' ? pair.php : pair.go
@@ -104,7 +113,8 @@ for (const [vpName, viewport] of Object.entries(viewports)) {
         `go[${facts.go.title} h1=${facts.go.h1} bg=${facts.go.bodyBg}]`,
     )
   }
-  await context.close()
+  await phpContext.close()
+  await goContext.close()
 }
 
 await browser.close()
