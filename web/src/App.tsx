@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { NavLink, Route, Routes } from 'react-router-dom'
 import { AuthGate, useAuth } from './auth/AuthGate'
 import { AppPasswords } from './ui/AppPasswords'
@@ -10,7 +11,7 @@ import { Sidebar } from './ui/Sidebar'
 import { ThreadView } from './ui/ThreadView'
 import { threadFixture } from './ui/thread-fixtures'
 
-function TopBar() {
+function TopBar({ query, onQueryChange }: { query: string; onQueryChange: (value: string) => void }) {
   const { user } = useAuth()
   const initial = (user.nameFirst || user.email).slice(0, 1).toUpperCase()
 
@@ -26,7 +27,22 @@ function TopBar() {
       </a>
       <div className="search-wrap">
         <Icons.Search />
-        <input className="search" placeholder="Search mail..." aria-label="Search mail" />
+        {/* The box lives here and the state lives in App, so a result arriving
+            under the list cannot remount the input and take the caret with it.
+            Escape clears the query, which is the one shortcut a search box needs. */}
+        <input
+          className="search"
+          placeholder="Search mail..."
+          aria-label="Search mail"
+          value={query}
+          onChange={(event) => onQueryChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.preventDefault()
+              onQueryChange('')
+            }
+          }}
+        />
       </div>
 
       <div className="topbar-actions">
@@ -85,22 +101,27 @@ export function App() {
 }
 
 function Shell() {
+  // What the search box holds. It is one piece of state for the whole shell:
+  // the box is in the top bar and the results are in the list, and either one
+  // re-rendering must not lose the other's focus.
+  const [query, setQuery] = useState('')
+
   return (
     <div className="app">
-      <TopBar />
+      <TopBar query={query} onQueryChange={setQuery} />
       <MobileChips />
       <div className="body">
         <Sidebar />
         <Routes>
-          <Route path="/" element={<MailList rows={INBOX_ROWS} />} />
-          <Route path="/threads" element={<MailList empty="No threads yet." />} />
+          <Route path="/" element={<MailList rows={INBOX_ROWS} query={query} />} />
+          <Route path="/threads" element={<MailList empty="No threads yet." query={query} />} />
           <Route
             path="/threads/:id"
             element={<ThreadView subject={threadFixture.subject} messages={threadFixture.messages} />}
           />
           <Route path="/calendar" element={<CalendarMonth />} />
           <Route path="/settings" element={<AppPasswords />} />
-          <Route path="*" element={<MailList empty="Nothing at this address." />} />
+          <Route path="*" element={<MailList empty="Nothing at this address." query={query} />} />
         </Routes>
         <CalendarPane />
       </div>
