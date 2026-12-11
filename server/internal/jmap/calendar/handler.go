@@ -71,10 +71,9 @@ type Reader interface {
 type Handler struct {
 	Reader Reader
 
-	// AccountList is what Accounts() advertises. The framework keeps the
-	// authenticated account in a request context the handler cannot read
-	// (server.go:34), so a call can only check that it names an account this
-	// server serves.
+	// AccountList is what Accounts() advertises, and the only accounts a call can
+	// name. The handler is built per request from the accounts that request's
+	// credential owns, so another user's calendar id reaches no reader.
 	AccountList []jmapserver.Account
 }
 

@@ -25,13 +25,10 @@ type Drafts struct {
 	// through it.
 	Mail *Handler
 
-	// Account is the account the browser session reads and writes. A single
-	// user installation has one, and the session cookie carries no account.
-	Account int32
-
-	// Authorized refuses a request with no valid session. Nil refuses every
-	// request: an anonymous write surface is a hole, not a default.
-	Authorized func(*http.Request) bool
+	// Account resolves the account this session reads and writes, from the
+	// request the cookie arrived on. Nil refuses every request: an unscoped
+	// browser surface is a hole, not a default.
+	Account func(*http.Request) (int32, bool)
 }
 
 // Register puts the draft routes on the server's mux.
@@ -44,14 +41,20 @@ func (d *Drafts) Register(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/drafts/{id}/send", d.guard(d.unsend))
 }
 
-// guard refuses a request before it can read or write anything.
-func (d *Drafts) guard(next http.HandlerFunc) http.HandlerFunc {
+// guard refuses a request before it can read or write anything, and hands the
+// route the account the session owns.
+func (d *Drafts) guard(next func(http.ResponseWriter, *http.Request, int32)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if d.Authorized == nil || !d.Authorized(r) {
+		if d.Account == nil {
 			writeError(w, http.StatusUnauthorized, "Sign in to write a draft.")
 			return
 		}
-		next(w, r)
+		account, ok := d.Account(r)
+		if !ok || account == 0 {
+			writeError(w, http.StatusUnauthorized, "Sign in to write a draft.")
+			return
+		}
+		next(w, r, account)
 	}
 }
 
@@ -80,13 +83,13 @@ type draftInput struct {
 	Body    *string          `json:"body"`
 }
 
-func (d *Drafts) list(w http.ResponseWriter, r *http.Request) {
-	mailbox, err := d.Mail.Store.EnsureDraftMailbox(r.Context(), d.Account)
+func (d *Drafts) list(w http.ResponseWriter, r *http.Request, account int32) {
+	mailbox, err := d.Mail.Store.EnsureDraftMailbox(r.Context(), account)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "The drafts folder could not be read.")
 		return
 	}
-	rows, err := d.Mail.Store.Drafts(r.Context(), d.Account, mailbox, 100)
+	rows, err := d.Mail.Store.Drafts(r.Context(), account, mailbox, 100)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "The drafts folder could not be read.")
 		return
@@ -104,13 +107,13 @@ func (d *Drafts) list(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"drafts": out})
 }
 
-func (d *Drafts) create(w http.ResponseWriter, r *http.Request) {
+func (d *Drafts) create(w http.ResponseWriter, r *http.Request, account int32) {
 	in, ok := readDraftInput(w, r)
 	if !ok {
 		return
 	}
 
-	answer, err := d.Mail.emailSet(r.Context(), d.Account, setArgs(in, ""))
+	answer, err := d.Mail.emailSet(r.Context(), account, setArgs(in, ""))
 	if err != nil {
 		writeMethodError(w, err)
 		return
@@ -125,13 +128,13 @@ func (d *Drafts) create(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"draft": draftBody{ID: id}})
 }
 
-func (d *Drafts) read(w http.ResponseWriter, r *http.Request) {
+func (d *Drafts) read(w http.ResponseWriter, r *http.Request, account int32) {
 	messageID, ok := pathID(w, r)
 	if !ok {
 		return
 	}
 
-	draft, err := d.Mail.Store.Draft(r.Context(), d.Account, messageID)
+	draft, err := d.Mail.Store.Draft(r.Context(), account, messageID)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "That draft is gone.")
 		return
@@ -144,7 +147,7 @@ func (d *Drafts) read(w http.ResponseWriter, r *http.Request) {
 	}})
 }
 
-func (d *Drafts) update(w http.ResponseWriter, r *http.Request) {
+func (d *Drafts) update(w http.ResponseWriter, r *http.Request, account int32) {
 	messageID, ok := pathID(w, r)
 	if !ok {
 		return
@@ -154,7 +157,7 @@ func (d *Drafts) update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	answer, err := d.Mail.emailSet(r.Context(), d.Account, setArgs(in, strconv.Itoa(int(messageID))))
+	answer, err := d.Mail.emailSet(r.Context(), account, setArgs(in, strconv.Itoa(int(messageID))))
 	if err != nil {
 		writeMethodError(w, err)
 		return
@@ -170,14 +173,14 @@ func (d *Drafts) update(w http.ResponseWriter, r *http.Request) {
 
 // send records the send request. The row is due after the undo window, so the
 // browser shows that window with the server's own deadline in it.
-func (d *Drafts) send(w http.ResponseWriter, r *http.Request) {
+func (d *Drafts) send(w http.ResponseWriter, r *http.Request, account int32) {
 	messageID, ok := pathID(w, r)
 	if !ok {
 		return
 	}
 
 	args, err := json.Marshal(map[string]any{
-		"accountId": strconv.Itoa(int(d.Account)),
+		"accountId": strconv.Itoa(int(account)),
 		"create": map[string]any{
 			"send": map[string]any{"emailId": strconv.Itoa(int(messageID))},
 		},
@@ -187,7 +190,7 @@ func (d *Drafts) send(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	answer, err := d.Mail.submissionSet(r.Context(), d.Account, args)
+	answer, err := d.Mail.submissionSet(r.Context(), account, args)
 	if err != nil {
 		writeMethodError(w, err)
 		return
@@ -206,14 +209,14 @@ func (d *Drafts) send(w http.ResponseWriter, r *http.Request) {
 
 // unsend is the undo. It cancels the submission on the server, so the queue
 // never takes the message; a browser that only hid the banner would be a lie.
-func (d *Drafts) unsend(w http.ResponseWriter, r *http.Request) {
+func (d *Drafts) unsend(w http.ResponseWriter, r *http.Request, account int32) {
 	messageID, ok := pathID(w, r)
 	if !ok {
 		return
 	}
 
 	args, err := json.Marshal(map[string]any{
-		"accountId": strconv.Itoa(int(d.Account)),
+		"accountId": strconv.Itoa(int(account)),
 		"update": map[string]any{
 			submissionID(messageID): map[string]any{"undoStatus": "canceled"},
 		},
@@ -223,7 +226,7 @@ func (d *Drafts) unsend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	answer, err := d.Mail.submissionSet(r.Context(), d.Account, args)
+	answer, err := d.Mail.submissionSet(r.Context(), account, args)
 	if err != nil {
 		writeMethodError(w, err)
 		return

@@ -195,7 +195,7 @@ func TestViewRoutesRequireTheSessionCookie(t *testing.T) {
 
 	t.Run("no cookie", func(t *testing.T) {
 		called := false
-		h := requireSession(sessions, auth.NewService(fakeAuthDB{}))(func(http.ResponseWriter, *http.Request) {
+		h := requireSession(sessions, auth.NewService(fakeAuthDB{}))(func(http.ResponseWriter, *http.Request, auth.User) {
 			called = true
 		})
 		rec := httptest.NewRecorder()
@@ -217,7 +217,7 @@ func TestViewRoutesRequireTheSessionCookie(t *testing.T) {
 			t.Fatalf("seal: %v", err)
 		}
 		called := false
-		h := requireSession(sessions, auth.NewService(fakeAuthDB{missing: true}))(func(http.ResponseWriter, *http.Request) {
+		h := requireSession(sessions, auth.NewService(fakeAuthDB{missing: true}))(func(http.ResponseWriter, *http.Request, auth.User) {
 			called = true
 		})
 		req := httptest.NewRequest(http.MethodGet, "/api/mail/search", nil)
@@ -234,17 +234,112 @@ func TestViewRoutesRequireTheSessionCookie(t *testing.T) {
 		if err != nil {
 			t.Fatalf("seal: %v", err)
 		}
-		called := false
-		h := requireSession(sessions, auth.NewService(fakeAuthDB{}))(func(w http.ResponseWriter, _ *http.Request) {
-			called = true
+		var got auth.User
+		h := requireSession(sessions, auth.NewService(fakeAuthDB{}))(func(w http.ResponseWriter, _ *http.Request, user auth.User) {
+			got = user
 			w.WriteHeader(http.StatusOK)
 		})
 		req := httptest.NewRequest(http.MethodGet, "/api/calendar/events", nil)
 		req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: sealed})
 		rec := httptest.NewRecorder()
 		h(rec, req)
-		if rec.Code != http.StatusOK || !called {
-			t.Fatalf("valid session -> %d called=%v, want 200", rec.Code, called)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("valid session -> %d, want 200", rec.Code)
+		}
+		// The route reads one person's mail, so the guard has to hand that person
+		// on: without the row it would have to guess an account.
+		if got.ID != 7 || got.Email != "guard@plmail.test" {
+			t.Fatalf("user = %+v, want the row the cookie names", got)
 		}
 	})
+}
+
+// A call that names another user's account must be refused with the type a client
+// switches on, and never answered with data. The library sends every method error
+// as serverFail (go-jmapserver@v0.1.4 server.go:245-250), so the refusal is built
+// here, before the library reads the request.
+func TestForeignAccountIsRefusedWithAccountNotFound(t *testing.T) {
+	owned := map[string]bool{"7": true}
+	body := []byte(`{"methodCalls":[
+		["Email/query",{"accountId":"7"},"a"],
+		["Email/get",{"accountId":"9","ids":["1"]},"b"]
+	]}`)
+
+	responses := foreignRefusal(parseCalls(body), owned)
+	if responses == nil {
+		t.Fatal("a call that names account 9 was not refused")
+	}
+	raw, err := json.Marshal(responses)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var got [][3]json.RawMessage
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %d responses, want one per call", len(got))
+	}
+
+	// The offending call: the reference's type and its sentence, and no result.
+	var refused struct {
+		Type        string `json:"type"`
+		Description string `json:"description"`
+	}
+	if err := json.Unmarshal(got[1][1], &refused); err != nil {
+		t.Fatalf("decode refusal: %v", err)
+	}
+	if refused.Type != "accountNotFound" {
+		t.Fatalf("type = %q, want accountNotFound", refused.Type)
+	}
+	if refused.Description != `No account "9" for this user.` {
+		t.Fatalf("description = %q", refused.Description)
+	}
+
+	// The call that stayed in scope: it did not run, and it says so rather than
+	// answering as if nothing else in the request was refused.
+	var skipped struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(got[0][1], &skipped); err != nil {
+		t.Fatalf("decode skipped call: %v", err)
+	}
+	if skipped.Type != "serverFail" {
+		t.Fatalf("in-scope call answered %q, want serverFail", skipped.Type)
+	}
+}
+
+// The same request, with every call naming an account the credential owns, is the
+// library's to answer.
+func TestRequestNamingOnlyOwnedAccountsIsNotRefused(t *testing.T) {
+	owned := map[string]bool{"7": true, "8": true}
+	body := []byte(`{"methodCalls":[["Email/query",{"accountId":"8"},"a"]]}`)
+	if responses := foreignRefusal(parseCalls(body), owned); responses != nil {
+		t.Fatalf("a request for an owned account was refused: %v", responses)
+	}
+}
+
+// The scoping check must read the credential exactly as the library reads it, or a
+// request it let through would be answered as somebody else.
+func TestCredentialPairReadsTheLibrariesShapes(t *testing.T) {
+	for name, tc := range map[string]struct {
+		header, query, wantUser, wantPass string
+	}{
+		"basic":            {header: "Basic " + base64.StdEncoding.EncodeToString([]byte("a@plmail.test:plmail_secret")), wantUser: "a@plmail.test", wantPass: "plmail_secret"},
+		"bearer with user": {header: "Bearer a@plmail.test:plmail_secret", wantUser: "a@plmail.test", wantPass: "plmail_secret"},
+		"bearer bare":      {header: "Bearer plmail_secret", wantUser: "", wantPass: "plmail_secret"},
+		"query token":      {query: "?access_token=b@plmail.test:plmail_other", wantUser: "b@plmail.test", wantPass: "plmail_other"},
+		"none":             {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/jmap/api/"+tc.query, nil)
+			if tc.header != "" {
+				req.Header.Set("Authorization", tc.header)
+			}
+			user, pass := credentialPair(req)
+			if user != tc.wantUser || pass != tc.wantPass {
+				t.Fatalf("pair = %q/%q, want %q/%q", user, pass, tc.wantUser, tc.wantPass)
+			}
+		})
+	}
 }
