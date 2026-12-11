@@ -132,3 +132,45 @@ func TestParseBrokenMIMEKeepsHeaders(t *testing.T) {
 		t.Logf("subject was %q", p.Subject)
 	}
 }
+
+// A part carries its bytes, not only its size: the caller writes them to the blob
+// directory and stores the name, which is what makes an attachment downloadable.
+func TestParseKeepsPartBytes(t *testing.T) {
+	png := "\x89PNG\r\n\x1a\nfake-image-bytes"
+	raw := "From: sender@example.test\n" +
+		"To: rcpt@example.test\n" +
+		"Subject: inline logo\n" +
+		"Message-Id: <cid-1@test>\n" +
+		"Content-Type: multipart/related; boundary=BOUNDARY\n" +
+		"\n" +
+		"--BOUNDARY\n" +
+		"Content-Type: text/html; charset=utf-8\n" +
+		"\n" +
+		"<p>see the logo <img src=\"cid:logo@test\"></p>\n" +
+		"--BOUNDARY\n" +
+		"Content-Type: image/png; name=logo.png\n" +
+		"Content-Id: <logo@test>\n" +
+		"Content-Disposition: inline; filename=logo.png\n" +
+		"Content-Transfer-Encoding: binary\n" +
+		"\n" +
+		png + "\n" +
+		"--BOUNDARY--\n"
+
+	p, err := Parse([]byte(raw))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(p.Parts) != 1 {
+		t.Fatalf("parts = %d, want 1 (the image)", len(p.Parts))
+	}
+	part := p.Parts[0]
+	if part.ContentID != "logo@test" {
+		t.Fatalf("content id = %q, want %q", part.ContentID, "logo@test")
+	}
+	if string(part.Bytes) != png {
+		t.Fatalf("part bytes = %q, want %q", part.Bytes, png)
+	}
+	if part.Size != len(png) {
+		t.Fatalf("part size = %d, want %d", part.Size, len(png))
+	}
+}

@@ -16,7 +16,11 @@ PORT="${APP_CHECK_PORT:-18203}"
 BASE="http://127.0.0.1:${PORT}"
 TOKEN="plmail_appcheck_token"
 HASH="$(printf '%s' "$TOKEN" | sha256sum | cut -d' ' -f1)"
-BIN="$(mktemp -d)/plmail"
+CHECK_TMP="$(mktemp -d)"
+BIN="${CHECK_TMP}/plmail"
+# Part bytes are files under this directory, never rows: the frozen schema keeps a
+# path, so the check has one place to look for them.
+BLOBDIR="${CHECK_TMP}/blobs"
 FAILED=0
 
 fail() { printf 'FAIL: %s\n' "$1"; FAILED=1; }
@@ -93,6 +97,7 @@ printf '== starting server ==\n'
 (cd server && go build -o "$BIN" ./cmd/plmail)
 DATABASE_URL="postgres://app:app@127.0.0.1:54329/app?sslmode=disable" \
   PLMAIL_ADDR="127.0.0.1:${PORT}" PLMAIL_WEBROOT="$(cd web/dist && pwd)" \
+  PLMAIL_BLOB_DIR="${BLOBDIR}" \
   "$BIN" >/tmp/app-check-server.log 2>&1 &
 SERVER_PID=$!
 for _ in $(seq 1 50); do
@@ -258,6 +263,71 @@ tabs_body='{"using":["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"],"m
 tabs="$(curl -s -u "app@plmail.test:${TOKEN}" -H 'Content-Type: application/json' -d "$tabs_body" "${BASE}/jmap/api/")"
 printf '%s' "$tabs" | grep -q '"Primary"' && ok "InboxTab/get listed the tabs" || fail "no tabs: ${tabs:0:300}"
 printf '%s' "$tabs" | grep -q '"UnifiedInbox/get"' && ok "UnifiedInbox/get answered" || fail "no unified inbox: ${tabs:0:300}"
+
+# Attachments: a message that carries an inline image has to keep the part bytes
+# under the blob directory, rewrite the cid: reference in the stored body to the
+# attachment route, and answer that route with the image's own type.
+printf '\n== attachments ==\n'
+PNG_B64='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAwAB/AF+rye+AAAAAElFTkSuQmCC'
+mkdir -p "${BLOBDIR}"
+printf '%s' "$PNG_B64" | base64 -d > "${BLOBDIR}/expected.png"
+INLINE_RAW="From: invoice@example.test
+To: app@plmail.test
+Subject: Inline logo
+Message-Id: <inline-1@test>
+MIME-Version: 1.0
+Content-Type: multipart/related; boundary=APPCHECK
+
+--APPCHECK
+Content-Type: text/html; charset=utf-8
+
+<p>your invoice <img src=\"cid:logo@appcheck\" alt=\"logo\"></p>
+--APPCHECK
+Content-Type: image/png; name=logo.png
+Content-Id: <logo@appcheck>
+Content-Disposition: inline; filename=logo.png
+Content-Transfer-Encoding: base64
+
+${PNG_B64}
+--APPCHECK--
+"
+INLINE_BLOB="$(curl -s -u "app@plmail.test:${TOKEN}" -H 'Content-Type: message/rfc822' \
+  --data-binary "$INLINE_RAW" "${BASE}/jmap/upload/?accountId=1" \
+  | python3 -c 'import json,sys;print(json.load(sys.stdin)["blobId"])' 2>/dev/null || true)"
+case "$INLINE_BLOB" in
+  ''|*[!0-9]*) fail "inline-image upload did not return a blob id: ${INLINE_BLOB:-empty}" ;;
+  *) ok "uploaded the inline-image message as blob ${INLINE_BLOB}" ;;
+esac
+inline_body="{\"using\":[\"urn:ietf:params:jmap:core\",\"urn:ietf:params:jmap:mail\"],\"methodCalls\":[[\"Email/import\",{\"accountId\":\"1\",\"emails\":{\"n1\":{\"blobId\":\"${INLINE_BLOB}\",\"mailboxIds\":{\"1\":true}}}},\"n2\"]]}"
+inline="$(curl -s -u "app@plmail.test:${TOKEN}" -H 'Content-Type: application/json' -d "$inline_body" "${BASE}/jmap/api/")"
+printf '%s' "$inline" | grep -q '"created".*"n1"' && ok "Email/import stored the inline-image message" || fail "inline import refused: ${inline:0:300}"
+
+PART_ID="$(q "SELECT p.id FROM message_part p JOIN message m ON m.id = p.message_id WHERE m.message_id = 'inline-1@test'")"
+PART_PATH="$(q "SELECT p.storage_path FROM message_part p JOIN message m ON m.id = p.message_id WHERE m.message_id = 'inline-1@test'")"
+case "$PART_PATH" in
+  ''|*/*) fail "storage_path is not a blob name: ${PART_PATH:-empty}" ;;
+  *) if [ -f "${BLOBDIR}/${PART_PATH}" ]; then ok "part bytes are under the blob directory as ${PART_PATH}"; else fail "no file at ${BLOBDIR}/${PART_PATH}"; fi ;;
+esac
+SAFE_BODY="$(q "SELECT body_html_safe FROM message WHERE message_id = 'inline-1@test'")"
+case "$SAFE_BODY" in
+  *"/mail/attachment/${PART_ID}"*) ok "stored body points the image at /mail/attachment/${PART_ID}" ;;
+  *) fail "stored body does not reference the part: ${SAFE_BODY:0:160}" ;;
+esac
+
+att_download() { curl -s -o "$1" -w '%{http_code} %{content_type}' -u "app@plmail.test:${TOKEN}" "${BASE}$2"; }
+[ "$(att_download /tmp/app-check-logo.png "/mail/attachment/${PART_ID}")" = "200 image/png" ] \
+  && ok "the attachment route answered the cid image as image/png" \
+  || fail "attachment route did not answer the image: $(head -c 80 /tmp/app-check-logo.png 2>/dev/null)"
+cmp -s /tmp/app-check-logo.png "${BLOBDIR}/expected.png" \
+  && ok "the served bytes are the ones the sender attached" \
+  || fail "served bytes differ from the attached image"
+JMAP_DL="$(att_download /tmp/app-check-logo-jmap.png "/jmap/download/1/p${PART_ID}/logo.png")"
+[ "$JMAP_DL" = "200 image/png" ] && ok "/jmap/download answered the part as image/png" || fail "/jmap/download answered ${JMAP_DL}"
+code="$(curl -s -o /dev/null -w '%{http_code}' "${BASE}/mail/attachment/${PART_ID}")"
+[ "$code" = "401" ] && ok "the attachment route refuses a request with no app password" || fail "unauthenticated download -> ${code}"
+code="$(curl -s -o /dev/null -w '%{http_code}' -u "app@plmail.test:${TOKEN}" "${BASE}/mail/attachment/999999")"
+[ "$code" = "404" ] && ok "an unknown part id is not found" || fail "unknown part -> ${code}"
+rm -f /tmp/app-check-logo.png /tmp/app-check-logo-jmap.png
 
 printf '\n'
 if [ "$FAILED" -ne 0 ]; then printf 'APP CHECK FAILED\n'; exit 1; fi

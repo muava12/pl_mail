@@ -21,6 +21,7 @@ import (
 	jmap "git.sr.ht/~rockorager/go-jmap"
 	jmapserver "github.com/yno9/go-jmapserver"
 
+	"github.com/muava12/pl_mail/server/internal/attach"
 	"github.com/muava12/pl_mail/server/internal/blob"
 	"github.com/muava12/pl_mail/server/internal/calendar"
 	"github.com/muava12/pl_mail/server/internal/imap"
@@ -127,6 +128,7 @@ func importMailbox(args []string) {
 	}
 	defer s.Close()
 
+	s.Blobs = &blob.Store{Dir: envOr("PLMAIL_BLOB_DIR", "var/uploads")}
 	src := sync.NewFakeSource(*fakeMsgs)
 	src.Delay = *delay
 	// A death mid-page is proven by killing the process, so the source does not
@@ -173,11 +175,17 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 		defaultAccount = accounts[0].ID
 	}
 
+	// One blob directory for both halves of the same file: a part row holds the
+	// name the store wrote, and the routes read it back. Two stores with the same
+	// directory would also work, one is simpler to reason about.
+	blobs := &blob.Store{Dir: envOr("PLMAIL_BLOB_DIR", "var/uploads")}
+	st.Blobs = blobs
+
 	handler := &mailjmap.Handler{
 		Store:          st,
 		AccountList:    list,
 		Notify:         hub.Notify,
-		Blobs:          &blob.Store{Dir: envOr("PLMAIL_BLOB_DIR", "var/uploads")},
+		Blobs:          blobs,
 		DefaultAccount: defaultAccount,
 	}
 
@@ -197,14 +205,11 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 		// credential or a Bearer token. Either way the framework hands the pair
 		// here; only the SHA-256 digest decides.
 		AuthFunc: func(username, password string) (jmap.ID, bool) {
-			_, ok, aerr := st.AuthAppPassword(ctx, username, password)
-			// The handler interface carries no user (go-jmapserver@v0.1.4), so a
-			// verified token answers as the first account. Scoping per user is
-			// the auth slice; single-user is the documented state today.
-			if aerr != nil || !ok || len(accounts) == 0 {
+			account, ok := authenticate(ctx, st, accounts, username, password)
+			if !ok {
 				return "", false
 			}
-			return jmap.ID(strconv.Itoa(int(accounts[0].ID))), true
+			return jmap.ID(strconv.Itoa(int(account))), true
 		},
 	}
 
@@ -222,6 +227,18 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 	}()
 
 	mux := jmapserver.NewMux(cfg, router, hub)
+	// Attachment bytes. Registered on the same mux as the library's
+	// method-less /jmap/download/ route and more specific than it, so Go's mux
+	// sends a GET here and the library's octet-stream answer stays for every
+	// other method.
+	attachments := &attach.Server{
+		Store: st,
+		Blobs: blobs,
+		Auth: func(ctx context.Context, username, token string) (int32, bool) {
+			return authenticate(ctx, st, accounts, username, token)
+		},
+	}
+	attachments.Register(mux)
 	mux.HandleFunc("GET /healthz", handleHealthz)
 	// The month view reads its month in one request, from the same frozen tables
 	// the JMAP methods read. It is a read-only view route, not a second API: the
@@ -262,6 +279,10 @@ func imapImport(args []string) {
 		log.Fatalf("imap-import: %v", err)
 	}
 	defer st.Close()
+	// A real import keeps each part's bytes, so an attachment stays downloadable
+	// after the mailbox is fetched. Without a directory the rows land with an
+	// empty storage_path and the routes answer 404.
+	st.Blobs = &blob.Store{Dir: envOr("PLMAIL_BLOB_DIR", "var/uploads")}
 
 	client, err := imap.DialTLS(net.JoinHostPort(*host, *port), user, password, *mailboxName)
 	if err != nil {
@@ -442,6 +463,20 @@ func newMux(ui *webui.Handler) *http.ServeMux {
 	mux.Handle("GET /assets/", http.StripPrefix("/assets/", ui.Assets()))
 	mux.HandleFunc("GET /", ui.Shell)
 	return mux
+}
+
+// authenticate resolves an app password to the one account it may act on.
+//
+// The JMAP library shares this with the attachment routes, so a credential opens
+// the same account everywhere. The library's Handler interface carries no user
+// (go-jmapserver@v0.1.4), so a verified token answers as the first account;
+// scoping per user is the auth slice, and single-user is the documented state.
+func authenticate(ctx context.Context, st *store.Store, accounts []store.Account, username, password string) (int32, bool) {
+	_, ok, err := st.AuthAppPassword(ctx, username, password)
+	if err != nil || !ok || len(accounts) == 0 {
+		return 0, false
+	}
+	return accounts[0].ID, true
 }
 
 func envOr(key, fallback string) string {

@@ -14,6 +14,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/muava12/pl_mail/server/internal/blob"
 )
 
 // ErrBusy means another worker holds the sync claim for this mailbox.
@@ -27,6 +29,14 @@ const SyncLockClass int32 = 8301
 // Store wraps a pgx pool.
 type Store struct {
 	pool *pgxpool.Pool
+
+	// Blobs is where message part bytes are written. The frozen schema keeps a
+	// path and a size on message_part, never the bytes, so a part row is complete
+	// only once its file exists. Nil leaves storage_path empty: every caller of
+	// SaveMessage still works, and the download routes answer 404 for a part with
+	// no path rather than serving nothing. The server always sets it; a test that
+	// checks part bytes sets it to a temporary directory.
+	Blobs *blob.Store
 }
 
 // Open connects and verifies the database answers.

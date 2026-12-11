@@ -26,6 +26,7 @@ import (
 
 	"github.com/muava12/pl_mail/server/internal/blob"
 	"github.com/muava12/pl_mail/server/internal/mailparse"
+	"github.com/muava12/pl_mail/server/internal/sanitize"
 	"github.com/muava12/pl_mail/server/internal/store"
 )
 
@@ -332,6 +333,21 @@ func (h *Handler) emailImport(ctx context.Context, accountID int32, args json.Ra
 		if saveErr != nil {
 			notCreated[tempID] = map[string]any{"type": CodeServerFail, "description": saveErr.Error()}
 			continue
+		}
+		// Imported bytes land the same way an IMAP fetch does: the parts are stored
+		// first, then the body is resolved and sanitised. Without this step an
+		// uploaded message has no body_html_safe and its cid: images point at
+		// nothing.
+		if parsed.HTML != "" {
+			safe, sanitiseErr := sanitize.MessageBody(ctx, h.Store, id, parsed.HTML)
+			if sanitiseErr != nil {
+				notCreated[tempID] = map[string]any{"type": CodeServerFail, "description": "body could not be sanitised."}
+				continue
+			}
+			if err := h.Store.SetBodyHTMLSafe(ctx, id, safe); err != nil {
+				notCreated[tempID] = map[string]any{"type": CodeServerFail, "description": "body could not be stored."}
+				continue
+			}
 		}
 		if err := h.Store.ThreadMessage(ctx, id); err != nil {
 			notCreated[tempID] = map[string]any{"type": CodeServerFail, "description": err.Error()}
