@@ -1,9 +1,10 @@
 // Package webui serves the React shell and its hashed assets.
 //
-// The shell is rendered by Go, not by the bundle: <html> carries data-theme and
-// lang so the first paint is already the right colour. The reference paints
-// appearance into the HTML the same way (templates/_layout/app.html.twig:27-33)
-// and React must not take that job over, or navigation flashes the default theme.
+// The shell is rendered by Go, not by the bundle: <html> carries data-theme,
+// data-density, data-font-scale and lang so the first paint is already the right
+// colour and the right size. The reference paints appearance into the HTML the
+// same way (templates/_layout/app.html.twig:27-33) and React must not take that
+// job over, or navigation flashes the default theme.
 package webui
 
 import (
@@ -15,15 +16,19 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+
+	"github.com/muava12/pl_mail/server/internal/auth"
 )
 
 //go:embed shell.html.tmpl
 var shellFS embed.FS
 
-// Themes that the server is allowed to paint. P06 replaces this list with the 39
-// theme cases generated from one source of truth.
-var themes = map[string]bool{"default": true, "dark": true, "midnight": true}
+// themeCookie carries the last theme a signed-out page should paint, and keeps a
+// page readable while the database is unreachable. The stored per-user row wins
+// whenever there is a session; see appearance.go.
+const themeCookie = "plmail_theme"
 
 var langs = map[string]bool{"en": true, "de": true, "fr": true, "zh": true, "ja": true}
 
@@ -33,13 +38,20 @@ type Handler struct {
 	entry  string
 	css    []string
 	assets http.Handler
+
+	// prefs and sessions are how the shell paints the signed-in person's own
+	// appearance. Both are optional: a handler without them paints the cookie.
+	prefs    Source
+	sessions *auth.Sessions
 }
 
 type shellData struct {
-	Theme string
-	Lang  string
-	Entry string
-	CSS   []string
+	Theme     string
+	Density   string
+	FontScale string
+	Lang      string
+	Entry     string
+	CSS       []string
 }
 
 type manifestEntry struct {
@@ -104,23 +116,19 @@ func (h *Handler) Shell(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	appearance := h.appearanceFrom(r)
 	data := shellData{
-		Theme: themeFrom(r),
-		Lang:  langFrom(r),
-		Entry: h.entry,
-		CSS:   h.css,
+		Theme:     appearance.Theme,
+		Density:   appearance.Density,
+		FontScale: strconv.FormatFloat(appearance.FontScale, 'g', -1, 64),
+		Lang:      langFrom(r),
+		Entry:     h.entry,
+		CSS:       h.css,
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := h.tmpl.Execute(w, data); err != nil {
 		http.Error(w, "render shell", http.StatusInternalServerError)
 	}
-}
-
-func themeFrom(r *http.Request) string {
-	if c, err := r.Cookie("plmail_theme"); err == nil && themes[c.Value] {
-		return c.Value
-	}
-	return "default"
 }
 
 func langFrom(r *http.Request) string {

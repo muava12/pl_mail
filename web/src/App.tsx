@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { NavLink, Route, Routes } from 'react-router-dom'
 import { AuthGate, useAuth } from './auth/AuthGate'
-import { AppPasswords } from './ui/AppPasswords'
 import { CalendarMonth } from './ui/CalendarMonth'
 import { CalendarPane } from './ui/CalendarPane'
 import { INBOX_ROWS } from './ui/fixtures'
@@ -10,6 +9,7 @@ import { MailList } from './ui/MailList'
 import { Sidebar } from './ui/Sidebar'
 import { ThreadView } from './ui/ThreadView'
 import { threadFixture } from './ui/thread-fixtures'
+import { Settings } from './settings/Settings'
 
 function TopBar({ query, onQueryChange }: { query: string; onQueryChange: (value: string) => void }) {
   const { user } = useAuth()
@@ -120,7 +120,7 @@ function Shell() {
             element={<ThreadView subject={threadFixture.subject} messages={threadFixture.messages} />}
           />
           <Route path="/calendar" element={<CalendarMonth />} />
-          <Route path="/settings" element={<AppPasswords />} />
+          <Route path="/settings" element={<Settings />} />
           <Route path="*" element={<MailList empty="Nothing at this address." query={query} />} />
         </Routes>
         <CalendarPane />

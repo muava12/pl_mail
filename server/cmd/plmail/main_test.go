@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +12,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/muava12/pl_mail/server/internal/auth"
 	"github.com/muava12/pl_mail/server/internal/webui"
 )
 
@@ -154,4 +160,91 @@ func TestUnknownAPIPathIsNotShell(t *testing.T) {
 	if res.StatusCode != http.StatusNotFound {
 		t.Fatalf("got status %d, want 404 for an API path", res.StatusCode)
 	}
+}
+
+// fakeAuthDB answers UserByID without a database: the guard under test only needs
+// "a row exists" and "no row exists".
+type fakeAuthDB struct{ missing bool }
+
+func (fakeAuthDB) Begin(context.Context) (pgx.Tx, error) { return nil, errors.New("unused") }
+func (fakeAuthDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, errors.New("unused")
+}
+func (fakeAuthDB) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	return nil, errors.New("unused")
+}
+func (d fakeAuthDB) QueryRow(context.Context, string, ...any) pgx.Row { return fakeUserRow(d) }
+
+type fakeUserRow struct{ missing bool }
+
+func (r fakeUserRow) Scan(dest ...any) error {
+	if r.missing {
+		return pgx.ErrNoRows
+	}
+	*dest[0].(*int32) = 7
+	*dest[1].(*string) = "guard@plmail.test"
+	*dest[2].(*string) = "Guard"
+	*dest[3].(*string) = "Test"
+	return nil
+}
+
+// A view route reads one person's mail, so it must not answer an anonymous
+// request. This is the guard both /api/calendar/events and /api/mail/search wear.
+func TestViewRoutesRequireTheSessionCookie(t *testing.T) {
+	sessions := auth.NewSessions([32]byte{9})
+
+	t.Run("no cookie", func(t *testing.T) {
+		called := false
+		h := requireSession(sessions, auth.NewService(fakeAuthDB{}))(func(http.ResponseWriter, *http.Request) {
+			called = true
+		})
+		rec := httptest.NewRecorder()
+		h(rec, httptest.NewRequest(http.MethodGet, "/api/calendar/events", nil))
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("no cookie -> %d, want 401", rec.Code)
+		}
+		if called {
+			t.Fatal("the guarded handler ran without a session")
+		}
+		if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+			t.Fatalf("401 answered %q, want JSON the shell can read", ct)
+		}
+	})
+
+	t.Run("cookie for a deleted user", func(t *testing.T) {
+		sealed, err := sessions.Seal(sessions.New(7, "guard@plmail.test"))
+		if err != nil {
+			t.Fatalf("seal: %v", err)
+		}
+		called := false
+		h := requireSession(sessions, auth.NewService(fakeAuthDB{missing: true}))(func(http.ResponseWriter, *http.Request) {
+			called = true
+		})
+		req := httptest.NewRequest(http.MethodGet, "/api/mail/search", nil)
+		req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: sealed})
+		rec := httptest.NewRecorder()
+		h(rec, req)
+		if rec.Code != http.StatusUnauthorized || called {
+			t.Fatalf("deleted user -> %d called=%v, want 401 and no handler", rec.Code, called)
+		}
+	})
+
+	t.Run("valid session", func(t *testing.T) {
+		sealed, err := sessions.Seal(sessions.New(7, "guard@plmail.test"))
+		if err != nil {
+			t.Fatalf("seal: %v", err)
+		}
+		called := false
+		h := requireSession(sessions, auth.NewService(fakeAuthDB{}))(func(w http.ResponseWriter, _ *http.Request) {
+			called = true
+			w.WriteHeader(http.StatusOK)
+		})
+		req := httptest.NewRequest(http.MethodGet, "/api/calendar/events", nil)
+		req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: sealed})
+		rec := httptest.NewRecorder()
+		h(rec, req)
+		if rec.Code != http.StatusOK || !called {
+			t.Fatalf("valid session -> %d called=%v, want 200", rec.Code, called)
+		}
+	})
 }
