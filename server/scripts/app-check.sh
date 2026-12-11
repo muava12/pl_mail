@@ -148,6 +148,18 @@ assert boxes["Archive"]["totalEmails"]==1, boxes["Archive"]
 assert boxes["Archive"]["unreadEmails"]==0, boxes["Archive"]
 '; then ok "counters followed the move: INBOX 0, Archive 1 read"; else fail "counters wrong: ${moved:0:400}"; fi
 
+# Identity: the app needs a sender address before it can compose.
+id_body='{"using":["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"],"methodCalls":[["Identity/get",{"accountId":"1"},"i1"],["Identity/set",{"accountId":"1","update":{"1":{"textSignature":"-- \nApp Check"}}},"i2"],["Identity/get",{"accountId":"1"},"i3"]]}'
+idents="$(curl -s -u "app@plmail.test:${TOKEN}" -H 'Content-Type: application/json' -d "$id_body" "${BASE}/jmap/api/")"
+printf '%s' "$idents" | grep -q '"email":"app@plmail.test"' && ok "Identity/get named the sender" || fail "no identity: ${idents:0:300}"
+if printf '%s' "$idents" | python3 -c '
+import json,sys
+data=json.load(sys.stdin)
+assert "1" in data["methodResponses"][1][1]["updated"], data["methodResponses"][1][1]
+sig = data["methodResponses"][2][1]["list"][0].get("textSignature","")
+assert "App Check" in sig, sig
+'; then ok "Identity/set persisted the signature"; else fail "signature not persisted: ${idents:0:400}"; fi
+
 printf '\n'
 if [ "$FAILED" -ne 0 ]; then printf 'APP CHECK FAILED\n'; exit 1; fi
 printf 'APP CHECK PASSED\n'
