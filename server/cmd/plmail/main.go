@@ -251,12 +251,16 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 	if !stable {
 		log.Printf("auth: sessions live in this process only; set APP_ENCRYPTION_KEY to keep them across a restart")
 	}
-	auth.NewHandler(auth.NewService(st.DB()), auth.NewSessions(sessionKey)).Register(mux)
+	sessions := auth.NewSessions(sessionKey)
+	authService := auth.NewService(st.DB())
+	auth.NewHandler(authService, sessions).Register(mux)
+	// The shell paints the signed-in person's appearance from their user row, and
+	// these are the routes the settings screen saves it with.
+	ui.SetAppearance(st.DB(), sessions).Register(mux)
 	// The composer writes a draft through the same Email/set and
 	// EmailSubmission/set the JMAP surface answers; this route is the browser's
 	// way in, and it takes the session cookie the JMAP surface refuses. The
 	// session is checked here, once, before any route can write.
-	sessions := auth.NewSessions(sessionKey)
 	drafts := &mailjmap.Drafts{
 		Mail:    handler,
 		Account: defaultAccount,
@@ -273,7 +277,13 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 	// The month view reads its month in one request, from the same frozen tables
 	// the JMAP methods read. It is a read-only view route, not a second API: the
 	// browser holds no app password, so the JMAP surface cannot be its source.
-	mux.HandleFunc("GET /api/calendar/events", handleCalendarMonth(calendars, defaultAccount))
+	// Both view routes read one person's mail, so both demand that person's
+	// session cookie before they read anything.
+	guard := requireSession(sessions, authService)
+	mux.HandleFunc("GET /api/calendar/events", guard(handleCalendarMonth(calendars, defaultAccount)))
+	// The mail list's search box reads its rows here, for the reason the month
+	// view does: it runs Email/query then SearchSnippet/get inside this process.
+	mux.HandleFunc("GET /api/mail/search", guard(handleMailSearch(handler, defaultAccount)))
 	mux.Handle("GET /assets/", http.StripPrefix("/assets/", ui.Assets()))
 	// Not "GET /": the JMAP library registers method-less "/jmap/api/", and Go's
 	// mux refuses a route that is more specific in method yet more general in
@@ -514,6 +524,40 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// requireSession answers 401 for a browser with no sealed session, so a view route
+// cannot read a mailbox or a calendar for an anonymous request. The cookie is
+// opened here and by webui, and nowhere else: the JMAP surface keeps its
+// app-password auth, and neither credential opens the other surface.
+func requireSession(sessions *auth.Sessions, svc *auth.Service) func(http.HandlerFunc) http.HandlerFunc {
+	return func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if _, ok := sessionUser(r, sessions, svc); !ok {
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Sign in first."})
+				return
+			}
+			next(w, r)
+		}
+	}
+}
+
+// sessionUser resolves the cookie to the user it names. A cookie for a row that is
+// gone is no session, which is the same rule the auth routes apply.
+func sessionUser(r *http.Request, sessions *auth.Sessions, svc *auth.Service) (auth.User, bool) {
+	c, err := r.Cookie(auth.CookieName)
+	if err != nil {
+		return auth.User{}, false
+	}
+	sess, err := sessions.Open(c.Value)
+	if err != nil {
+		return auth.User{}, false
+	}
+	user, err := svc.UserByID(r.Context(), sess.UserID)
+	if err != nil {
+		return auth.User{}, false
+	}
+	return user, true
 }
 
 func handleHealthz(w http.ResponseWriter, _ *http.Request) {

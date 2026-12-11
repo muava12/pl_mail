@@ -73,6 +73,31 @@
   --row-unread: rgba(255, 255, 255, 0.06);
 }
 
+/*
+ * The other two appearance settings, painted by the server into <html> beside
+ * data-theme so a reload starts at the right size instead of growing into it.
+ *
+ * Density moves the row rhythm; compact fits about a third more rows on a phone.
+ * The font scale scales the whole interface, not just type: every font-size in
+ * this file is an absolute px, so there is no single number to move yet. Move it
+ * to a rem type scale and this becomes a root font-size.
+ */
+[data-density='compact'] {
+  --row-y: 0.25rem;
+}
+
+html[data-font-scale='0.875'] body {
+  zoom: 0.875;
+}
+
+html[data-font-scale='1.125'] body {
+  zoom: 1.125;
+}
+
+html[data-font-scale='1.25'] body {
+  zoom: 1.25;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -573,6 +598,26 @@ button {
 .is-strong {
   font-weight: 600;
   color: var(--ink);
+}
+
+/* ---------- search results ---------- */
+
+/* A matched word, from the sentinels SearchSnippet/get wraps it in. The
+   reference draws it as <mark> too, with the ordinary mark colour
+   (_thread_row.html.twig:298-304); both tokens follow the theme, so the mark
+   reads in all three. */
+.search-rows mark {
+  padding: 0 1px;
+  border-radius: 3px;
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+
+/* A result has no sender column and no date: SearchSnippet/get carries the
+   subject and the body window only. The content takes the room they leave. */
+.search-rows .row-content {
+  flex: 1;
+  min-width: 0;
 }
 
 .row-count {
@@ -1390,6 +1435,71 @@ button:active,
   gap: 14px;
   align-content: start;
   padding: 20px 18px;
+}
+
+/* Two cards on one route: appearance on top, the credentials below it. */
+.settings {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  min-height: 0;
+  overflow: auto;
+}
+
+.appearance-group {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.appearance-group legend {
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.appearance-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.appearance-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 11px 7px 9px;
+  font-size: 13px;
+  border: 1px solid var(--border, #e5e0d3);
+  border-radius: var(--radius-sm, 8px);
+  background: var(--surface, #fff);
+  cursor: pointer;
+}
+
+.appearance-choice:has(input:checked) {
+  border-color: var(--accent, #86764e);
+  box-shadow: var(--ring, 0 0 0 3px rgba(134, 118, 78, 0.35));
+}
+
+/* Each theme offers itself, in its own colours. The three are the token sets this
+   port paints, so the swatch cannot promise a palette the page does not have. */
+.swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong, #d8d2c1);
+  background: #f7f5ef;
+}
+
+.swatch[data-swatch='dark'] {
+  background: #16150f;
+}
+
+.swatch[data-swatch='midnight'] {
+  background: #0b1020;
 }
 
 .pane-head {

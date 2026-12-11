@@ -83,13 +83,29 @@ fi
 # 4. the shell is painted by Go with the theme already applied
 page="$(curl -s -b 'plmail_theme=dark' "${BASE}/threads" || true)"
 if printf '%s' "$page" | grep -q 'data-theme="dark"' \
+   && printf '%s' "$page" | grep -q 'data-density="' \
+   && printf '%s' "$page" | grep -q 'data-font-scale="' \
    && printf '%s' "$page" | grep -qE '<script type="module" src="/assets/[^"]+\.js"'; then
-  ok "GET /threads paints data-theme=dark and points at the built bundle"
+  ok "GET /threads paints data-theme=dark, density and font scale, and points at the built bundle"
 else
   fail "shell body: ${page:0:300}"
 fi
 
-# 5. API paths never fall through to the HTML shell
+# 5. the view routes read one person's mail, so they refuse an anonymous request.
+# The account and the session cookie are the auth slice's; the calendar and the
+# search box are the only routes that would otherwise answer without one.
+for path in "/api/calendar/events" "/api/mail/search?q=invoice"; do
+  code="$(curl -s -o /tmp/check_view.$$ -w '%{http_code}' "${BASE}${path}" || true)"
+  body="$(cat /tmp/check_view.$$ 2>/dev/null || true)"
+  rm -f /tmp/check_view.$$
+  if [ "$code" = "401" ] && printf '%s' "$body" | grep -q '"error"'; then
+    ok "GET ${path%%\?*} without a session -> 401 JSON"
+  else
+    fail "GET ${path} without a session -> ${code} ${body:0:120}"
+  fi
+done
+
+# 6. API paths never fall through to the HTML shell
 code="$(curl -s -o /dev/null -w '%{http_code}' "${BASE}/jmap/nope" || true)"
 if [ "$code" = "404" ]; then
   ok "GET /jmap/nope -> 404, not the shell"
