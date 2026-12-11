@@ -129,7 +129,11 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 		list = append(list, jmapserver.Account{ID: jmap.ID(strconv.Itoa(int(a.ID))), Name: a.Email})
 	}
 
-	handler := &mailjmap.Handler{Store: st, AccountList: list}
+	// A hub turns on the library's /jmap/eventsource route. Without it a client
+	// has to poll; with it the app hears about a change once.
+	hub := jmapserver.NewHub()
+
+	handler := &mailjmap.Handler{Store: st, AccountList: list, Notify: hub.Notify}
 
 	cfg := jmapserver.Config{
 		ListenAddr: addr,
@@ -148,7 +152,7 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 		},
 	}
 
-	mux := jmapserver.NewMux(cfg, handler, nil)
+	mux := jmapserver.NewMux(cfg, handler, hub)
 	mux.HandleFunc("GET /healthz", handleHealthz)
 	mux.Handle("GET /assets/", http.StripPrefix("/assets/", ui.Assets()))
 	// Not "GET /": the JMAP library registers method-less "/jmap/api/", and Go's
