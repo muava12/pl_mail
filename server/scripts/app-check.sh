@@ -160,6 +160,13 @@ sig = data["methodResponses"][2][1]["list"][0].get("textSignature","")
 assert "App Check" in sig, sig
 '; then ok "Identity/set persisted the signature"; else fail "signature not persisted: ${idents:0:400}"; fi
 
+# Search snippets: the row shows the marked subject, and the marker is the
+# reference's sentinel (\u0002 ... \u0003), not an HTML tag.
+snip_body='{"using":["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"],"methodCalls":[["SearchSnippet/get",{"accountId":"1","emailIds":["1"],"filter":{"text":"quarterly"}},"q1"]]}'
+snips="$(curl -s -u "app@plmail.test:${TOKEN}" -H 'Content-Type: application/json' -d "$snip_body" "${BASE}/jmap/api/")"
+printf '%s' "$snips" | grep -q '"subject"' && ok "SearchSnippet/get answered" || fail "no snippet: ${snips:0:300}"
+printf '%s' "$snips" | grep -q 'u0002' && ok "matched word carries the sentinel" || fail "no highlight sentinel: ${snips:0:400}"
+
 printf '\n'
 if [ "$FAILED" -ne 0 ]; then printf 'APP CHECK FAILED\n'; exit 1; fi
 printf 'APP CHECK PASSED\n'
