@@ -30,14 +30,29 @@ func TestSessionRoundTrip(t *testing.T) {
 
 // The cookie value must not carry the payload in the clear: a browser can read
 // its own cookies, and so can anything that gets at them.
+//
+// Only the invariants are asserted: the plaintext address is absent, and the
+// server opens the value back into the same session. A short value like the user
+// id is not an invariant, because a random nonce can hold "42" (issue #67).
 func TestSessionCookieIsOpaque(t *testing.T) {
 	s := testSessions()
-	sealed, err := s.Seal(s.New(42, "owner@plmail.test"))
+	const address = "owner@plmail.test"
+	sess := s.New(42, address)
+	sealed, err := s.Seal(sess)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(sealed, "owner") || strings.Contains(sealed, "42") {
-		t.Fatalf("cookie value is readable: %q", sealed)
+	// The address cannot survive the encoding by chance: "@" and "." are outside
+	// the base64url alphabet the cookie is written in.
+	if strings.Contains(sealed, address) {
+		t.Fatalf("cookie value carries the plaintext address: %q", sealed)
+	}
+	opened, err := s.Open(sealed)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if opened.UserID != sess.UserID || opened.Email != sess.Email {
+		t.Fatalf("open = %+v, want %+v", opened, sess)
 	}
 }
 
