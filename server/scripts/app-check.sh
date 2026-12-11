@@ -110,6 +110,24 @@ setres="$(curl -s -u "app@plmail.test:${TOKEN}" -H 'Content-Type: application/js
 printf '%s' "$setres" | grep -q '"updated":{"1"' && ok "Email/set marked the message read" || fail "set response: ${setres:0:300}"
 printf '%s' "$setres" | grep -q '"unreadEmails":0' && ok "unread counter dropped to 0" || fail "counter did not move: ${setres:0:400}"
 
+# Push: the app opens the EventSource and expects to hear about a change without
+# polling. Open the stream, trigger a change, and require the stream to speak.
+printf '\n== push ==\n'
+curl -s -u "app@plmail.test:${TOKEN}" -N --max-time 6 "${BASE}/jmap/eventsource/?types=*" > /tmp/app-check-sse.txt 2>/dev/null &
+SSE_PID=$!
+sleep 1
+curl -s -o /dev/null -u "app@plmail.test:${TOKEN}" -H 'Content-Type: application/json' \
+  -d '{"using":["urn:ietf:params:jmap:core"],"methodCalls":[["Email/set",{"accountId":"1","update":{"1":{"keywords":{"$flagged":true}}}},"s2"]]}' \
+  "${BASE}/jmap/api/"
+sleep 2
+kill "$SSE_PID" 2>/dev/null || true
+if grep -qE '^(event|data):' /tmp/app-check-sse.txt 2>/dev/null; then
+  ok "eventsource delivered a change event"
+else
+  fail "eventsource stayed silent: $(head -c 120 /tmp/app-check-sse.txt 2>/dev/null)"
+fi
+rm -f /tmp/app-check-sse.txt
+
 printf '\n'
 if [ "$FAILED" -ne 0 ]; then printf 'APP CHECK FAILED\n'; exit 1; fi
 printf 'APP CHECK PASSED\n'

@@ -78,6 +78,10 @@ type Handler struct {
 	// accounts is the auth slice's job; until then every advertised account
 	// answers.
 	AccountList []jmapserver.Account
+
+	// Notify wakes the EventSource stream after a change, so a client does not
+	// poll. Nil is fine: a handler built without a hub still answers.
+	Notify func()
 }
 
 // Capabilities reports the mail capability. RFC 8620 core is added by the
@@ -180,6 +184,10 @@ func (h *Handler) emailSet(ctx context.Context, accountID int32, args json.RawMe
 		if _, failed := notUpdated[rawID]; !failed {
 			updated[rawID] = map[string]any{}
 		}
+	}
+
+	if len(updated) > 0 && h.Notify != nil {
+		h.Notify()
 	}
 
 	return map[string]any{
