@@ -195,17 +195,10 @@ func (im *Importer) Run(ctx context.Context, mailboxID int32) error {
 }
 
 // safeBody resolves the message's own cid: references, inlines its styles and
-// sanitises it, in the reference's order (MailBodySanitizer.php:124-138).
+// sanitises it, in the reference's order (MailBodySanitizer.php:124-138). The step
+// itself is shared with Email/import, which lands a message the same way.
 func (im *Importer) safeBody(ctx context.Context, messageID int32, html string) (string, error) {
-	ids, err := im.Store.PartIDs(ctx, messageID)
-	if err != nil {
-		return "", err
-	}
-	resolved := sanitize.ResolveCID(html, func(contentID string) (int64, bool) {
-		id, ok := ids[contentID]
-		return id, ok
-	})
-	return sanitize.BodyWithInline(resolved, sanitize.Options{})
+	return sanitize.MessageBody(ctx, im.Store, messageID, html)
 }
 
 // DryRun pages through the mailbox without storing anything, to size the work.

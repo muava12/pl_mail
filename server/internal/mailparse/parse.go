@@ -23,6 +23,11 @@ type Part struct {
 	ContentID   string
 	Disposition string // "attachment" or "inline"
 	Size        int
+	// Bytes is the decoded part as it arrived, at most 1 MiB. It is carried here
+	// because the frozen schema stores a path and a size, not the bytes: the
+	// caller writes Bytes under the blob directory and keeps the name it got back
+	// (message_part.storage_path). Parse stays free of disk and database work.
+	Bytes []byte
 }
 
 // Parsed is one message as the store needs it.
@@ -113,6 +118,7 @@ func Parse(raw []byte) (Parsed, error) {
 				ContentID:   strings.Trim(part.Header.Get("Content-Id"), "<>"),
 				Disposition: dispositionOf(part.Header.Get("Content-Disposition")),
 				Size:        len(body),
+				Bytes:       body,
 			}
 			if ah, ok := part.Header.(*gomail.AttachmentHeader); ok {
 				if name, err := ah.Filename(); err == nil {

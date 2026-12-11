@@ -114,12 +114,24 @@ func (s *Store) SaveMessage(ctx context.Context, mailboxID, accountID int32, uid
 		return 0, fmt.Errorf("clear parts: %w", err)
 	}
 	for _, part := range p.Parts {
+		// The bytes go to disk before the row that points at them, in the same
+		// transaction: a row without a file is a part the client can never open.
+		var storedPath any
+		size := part.Size
+		if len(part.Bytes) > 0 && s.Blobs != nil {
+			rel, err := s.Blobs.Put(part.Bytes)
+			if err != nil {
+				return 0, fmt.Errorf("store part %s: %w", part.ContentType, err)
+			}
+			storedPath = rel
+			size = len(part.Bytes)
+		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO message_part (message_id, content_type, filename, content_id,
-			                          disposition, size, is_inline)
-			VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+			                          disposition, size, storage_path, is_inline)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
 			id, part.ContentType, nullIfEmpty(part.Filename), nullIfEmpty(part.ContentID),
-			part.Disposition, part.Size, part.Disposition == "inline"); err != nil {
+			part.Disposition, size, storedPath, part.Disposition == "inline"); err != nil {
 			return 0, fmt.Errorf("insert part %s: %w", part.ContentType, err)
 		}
 	}
@@ -272,4 +284,35 @@ func (s *Store) SetBodyHTMLSafe(ctx context.Context, messageID int32, safe strin
 		return fmt.Errorf("set body_html_safe: %w", err)
 	}
 	return nil
+}
+
+// PartFile is one stored part, as the download routes need it: where the bytes
+// are, what to call them, and which type to answer with.
+type PartFile struct {
+	StoragePath string
+	ContentType string
+	Filename    string
+	Disposition string
+}
+
+// PartFileForAccount returns one part, but only when the message it belongs to
+// is on accountID.
+//
+// The account is the check, not the id. A part id is a small integer, so a
+// client that guesses one must not learn whether it exists on somebody else's
+// account: an out-of-scope part comes back as "no row" (pgx.ErrNoRows), which the
+// route answers as 404, the same as a part that does not exist.
+func (s *Store) PartFileForAccount(ctx context.Context, partID, accountID int32) (PartFile, error) {
+	var f PartFile
+	err := s.pool.QueryRow(ctx, `
+		SELECT COALESCE(p.storage_path, ''), p.content_type,
+		       COALESCE(p.filename, ''), p.disposition
+		FROM message_part p
+		JOIN message m ON m.id = p.message_id
+		WHERE p.id = $1 AND m.account_id = $2`, partID, accountID).
+		Scan(&f.StoragePath, &f.ContentType, &f.Filename, &f.Disposition)
+	if err != nil {
+		return f, fmt.Errorf("part %d on account %d: %w", partID, accountID, err)
+	}
+	return f, nil
 }
