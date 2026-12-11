@@ -198,3 +198,21 @@ func (c *Client) Fetch(_ context.Context, uid uint32) (sync.Fetched, error) {
 	}
 	return sync.Fetched{UID: uid, Raw: raw, Flags: flags}, nil
 }
+
+// DeleteUID removes one message from the server. It flags the message \Deleted
+// and expunges, which is the only way to make it disappear for every client.
+func (c *Client) DeleteUID(_ context.Context, uid uint32) error {
+	var set goimap.UIDSet
+	set.AddNum(goimap.UID(uid))
+
+	if err := c.c.Store(set, &goimap.StoreFlags{
+		Op:    goimap.StoreFlagsAdd,
+		Flags: []goimap.Flag{goimap.FlagDeleted},
+	}, nil).Close(); err != nil {
+		return fmt.Errorf("flag deleted uid %d: %w", uid, err)
+	}
+	if err := c.c.Expunge().Close(); err != nil {
+		return fmt.Errorf("expunge after uid %d: %w", uid, err)
+	}
+	return nil
+}
