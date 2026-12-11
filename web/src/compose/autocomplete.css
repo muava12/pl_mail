@@ -1,0 +1,61 @@
+/*
+ * The composer's address suggestions. Styling is ours, like every pixel of the
+ * dock (docs/adr/0003-radix-not-shadcn.md): the tokens below are the ones
+ * styles.css already paints the composer with, so the menu reads as part of it.
+ *
+ * The list is positioned under the field and never widens it. On a phone the dock
+ * is already nearly the viewport, and a menu wider than its field would hang off
+ * the edge.
+ */
+
+.address-field {
+  position: relative;
+  display: block;
+}
+
+.address-menu {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  max-height: 220px;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+  box-shadow: var(--shadow-raise);
+}
+
+.address-option {
+  display: grid;
+  gap: 1px;
+  padding: 6px 8px;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+}
+
+/* The highlight is the keyboard's, so it must be visible without hover. */
+.address-option.active {
+  background: var(--surface-3);
+}
+
+.address-name,
+.address-email {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.address-name {
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.address-email {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
