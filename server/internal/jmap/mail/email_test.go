@@ -314,8 +314,8 @@ func TestEmailQueryReportsTheEnvelopeError(t *testing.T) {
 // no accountId (JmapProcessor.php:47-53).
 func TestHandleAnswersAnUnknownMethod(t *testing.T) {
 	for _, args := range []string{`{"accountId":"1"}`, `{}`} {
-		// Email/set is answered now; Email/import is still a later slice.
-		_, err := handler().Handle("Email/import", json.RawMessage(args))
+		// Email/set and Email/import are answered now; Email/copy is a later slice.
+		_, err := handler().Handle("Email/copy", json.RawMessage(args))
 
 		assertMethodError(t, err, CodeUnknownMethod, "")
 	}
