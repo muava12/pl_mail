@@ -1,0 +1,109 @@
+// The browser's side of the auth routes. Every call sends credentials with the
+// session cookie, so nothing here touches localStorage: the cookie is HttpOnly
+// and the script is not allowed to read it.
+
+export type SessionUser = {
+  id: number
+  email: string
+  nameFirst: string
+  nameLast: string
+}
+
+export type SessionState = {
+  setupRequired: boolean
+  user: SessionUser | null
+}
+
+export type AppPassword = {
+  id: number
+  name: string
+  hint: string
+  createdAt: string
+  lastUsedAt: string | null
+  revokedAt: string | null
+}
+
+export type SetupInput = {
+  email: string
+  password: string
+  nameFirst: string
+  nameLast: string
+  imapHost: string
+  imapPort: number
+  imapUser: string
+  imapPassword: string
+}
+
+/** An answer the server refused. status is the HTTP code, message is the sentence to show. */
+export class ApiError extends Error {
+  readonly status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const options: RequestInit = { ...init, headers: { ...(init?.headers ?? {}) } }
+  if (options.body !== undefined) {
+    ;(options.headers as Record<string, string>)['Content-Type'] = 'application/json'
+  }
+
+  let response: Response
+  try {
+    response = await fetch(path, options)
+  } catch {
+    throw new ApiError(0, 'The server is not answering. Check the connection and try again.')
+  }
+
+  if (response.status === 204) {
+    return undefined as T
+  }
+
+  const text = await response.text()
+  let body: unknown = null
+  if (text) {
+    try {
+      body = JSON.parse(text)
+    } catch {
+      body = null
+    }
+  }
+
+  if (!response.ok) {
+    const message =
+      body && typeof body === 'object' && 'error' in body && typeof body.error === 'string'
+        ? body.error
+        : `The server answered ${response.status}. Try again.`
+    throw new ApiError(response.status, message)
+  }
+  return body as T
+}
+
+export const api = {
+  session: () => call<SessionState>('/api/auth/session'),
+
+  login: (email: string, password: string) =>
+    call<SessionState>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    }),
+
+  setup: (input: SetupInput) =>
+    call<SessionState>('/api/auth/setup', { method: 'POST', body: JSON.stringify(input) }),
+
+  logout: () => call<void>('/api/auth/logout', { method: 'POST' }),
+
+  appPasswords: () => call<{ appPasswords: AppPassword[] }>('/api/app-passwords'),
+
+  mintAppPassword: (name: string) =>
+    call<{ appPassword: AppPassword; secret: string }>('/api/app-passwords', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+
+  revokeAppPassword: (id: number) =>
+    call<void>(`/api/app-passwords/${id}`, { method: 'DELETE' }),
+}

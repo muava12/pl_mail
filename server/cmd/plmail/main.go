@@ -22,6 +22,7 @@ import (
 	jmapserver "github.com/yno9/go-jmapserver"
 
 	"github.com/muava12/pl_mail/server/internal/attach"
+	"github.com/muava12/pl_mail/server/internal/auth"
 	"github.com/muava12/pl_mail/server/internal/blob"
 	"github.com/muava12/pl_mail/server/internal/calendar"
 	"github.com/muava12/pl_mail/server/internal/imap"
@@ -240,6 +241,17 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 	}
 	attachments.Register(mux)
 	mux.HandleFunc("GET /healthz", handleHealthz)
+	// The browser signs in with a password and gets a sealed cookie; a mail
+	// client keeps using an app password on the JMAP surface above. Neither
+	// surface accepts the other's credential.
+	sessionKey, stable, err := auth.KeyFromEnv()
+	if err != nil {
+		return nil, err
+	}
+	if !stable {
+		log.Printf("auth: sessions live in this process only; set APP_ENCRYPTION_KEY to keep them across a restart")
+	}
+	auth.NewHandler(auth.NewService(st.DB()), auth.NewSessions(sessionKey)).Register(mux)
 	// The month view reads its month in one request, from the same frozen tables
 	// the JMAP methods read. It is a read-only view route, not a second API: the
 	// browser holds no app password, so the JMAP surface cannot be its source.

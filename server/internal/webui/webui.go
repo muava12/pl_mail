@@ -97,9 +97,10 @@ func (h *Handler) Assets() http.Handler { return h.assets }
 // Shell renders index.html for any unmatched GET, so client-side routes such as
 // /threads work on a hard reload.
 func (h *Handler) Shell(w http.ResponseWriter, r *http.Request) {
-	// API paths must not fall through to HTML.
+	// API paths must not fall through to HTML: a client that mistypes a JSON
+	// route reads 404, not a page it cannot parse.
 	if strings.HasPrefix(r.URL.Path, "/healthz") || strings.HasPrefix(r.URL.Path, "/jmap") ||
-		strings.HasPrefix(r.URL.Path, "/.well-known") {
+		strings.HasPrefix(r.URL.Path, "/.well-known") || strings.HasPrefix(r.URL.Path, "/api/") {
 		http.NotFound(w, r)
 		return
 	}
