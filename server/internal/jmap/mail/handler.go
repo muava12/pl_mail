@@ -153,13 +153,27 @@ func (h *Handler) emailSet(ctx context.Context, accountID int32, args json.RawMe
 			continue
 		}
 		if patch.MailboxIDs != nil {
-			// Moving needs message_location bookkeeping and provider propagation;
-			// a later slice owns it. Say so instead of dropping the field.
-			notUpdated[rawID] = map[string]any{
-				"type":        "invalidProperties",
-				"description": "mailboxIds is not supported yet.",
+			targets := 0
+			target := ""
+			for mailboxID, on := range patch.MailboxIDs {
+				if on {
+					targets++
+					target = mailboxID
+				}
 			}
-			continue
+			if targets != 1 {
+				notUpdated[rawID] = map[string]any{"type": "invalidProperties", "description": "mailboxIds must name exactly one mailbox."}
+				continue
+			}
+			to, convErr := strconv.Atoi(target)
+			if convErr != nil {
+				notUpdated[rawID] = map[string]any{"type": "invalidProperties", "description": "mailboxIds is not an id."}
+				continue
+			}
+			if _, err := h.Store.MoveMessage(ctx, accountID, int32(id), int32(to)); err != nil {
+				notUpdated[rawID] = map[string]any{"type": CodeServerFail, "description": err.Error()}
+				continue
+			}
 		}
 		for keyword, on := range patch.Keywords {
 			switch keyword {

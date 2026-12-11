@@ -60,8 +60,14 @@ SELECT m.id, a.id, 1, 'appcheck-1@test', 'Quarterly numbers', 'priya@example.tes
        now(), now()
 FROM mailbox m JOIN account a ON a.id = m.account_id WHERE a.email = 'app@plmail.test';
 
--- The importer maintains threading; this seed inserts rows directly, so it has to
--- create the thread the message belongs to, and the mailbox counters, itself.
+INSERT INTO mailbox (name, full_path, is_sync_enabled, is_idle_enabled, created_at, updated_at, account_id)
+SELECT 'Archive', 'Archive', true, true, now(), now(), id FROM account WHERE email = 'app@plmail.test';
+
+-- The importer writes message_location and threading; this seed inserts rows
+-- directly, so it must create the membership row the move path looks for, and
+-- the thread the message belongs to.
+INSERT INTO message_location (mailbox_id, imap_uid, message_id, server_flags)
+SELECT m.mailbox_id, m.imap_uid, m.id, '[]'::json FROM message m WHERE m.message_id = 'appcheck-1@test';
 INSERT INTO message_thread (id, subject, normalized_subject, threading_method,
                             message_count, unread_count, attachment_count, account_id)
 SELECT 1, 'Quarterly numbers', 'quarterly numbers', 'references', 1, 1, 0, a.id
@@ -127,6 +133,20 @@ else
   fail "eventsource stayed silent: $(head -c 120 /tmp/app-check-sse.txt 2>/dev/null)"
 fi
 rm -f /tmp/app-check-sse.txt
+
+# Moving replaces folder membership in message_location; counters follow, and the
+# message stays read.
+move_body='{"using":["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"],"methodCalls":[["Email/set",{"accountId":"1","update":{"1":{"mailboxIds":{"2":true}}}},"v1"],["Mailbox/get",{"accountId":"1"},"v2"]]}'
+moved="$(curl -s -u "app@plmail.test:${TOKEN}" -H 'Content-Type: application/json' -d "$move_body" "${BASE}/jmap/api/")"
+printf '%s' "$moved" | grep -q '"updated":{"1"' && ok "Email/set moved the message" || fail "move refused: ${moved:0:300}"
+if printf '%s' "$moved" | python3 -c '
+import json,sys
+data=json.load(sys.stdin)
+boxes={b["name"]: b for b in data["methodResponses"][1][1]["list"]}
+assert boxes["INBOX"]["totalEmails"]==0, boxes["INBOX"]
+assert boxes["Archive"]["totalEmails"]==1, boxes["Archive"]
+assert boxes["Archive"]["unreadEmails"]==0, boxes["Archive"]
+'; then ok "counters followed the move: INBOX 0, Archive 1 read"; else fail "counters wrong: ${moved:0:400}"; fi
 
 printf '\n'
 if [ "$FAILED" -ne 0 ]; then printf 'APP CHECK FAILED\n'; exit 1; fi
