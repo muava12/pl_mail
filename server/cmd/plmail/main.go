@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"flag"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"strconv"
@@ -21,6 +22,7 @@ import (
 	jmapserver "github.com/yno9/go-jmapserver"
 
 	"github.com/muava12/pl_mail/server/internal/blob"
+	"github.com/muava12/pl_mail/server/internal/imap"
 	mailjmap "github.com/muava12/pl_mail/server/internal/jmap/mail"
 	"github.com/muava12/pl_mail/server/internal/sendqueue"
 	"github.com/muava12/pl_mail/server/internal/smtp"
@@ -36,6 +38,13 @@ func main() {
 		dbping()
 		return
 	}
+	// `plmail imap-import` imports one real mailbox over IMAP. Credentials come
+	// from the environment, never from a flag, so they cannot land in shell history.
+	if len(os.Args) > 1 && os.Args[1] == "imap-import" {
+		imapImport(os.Args[2:])
+		return
+	}
+
 	// `plmail import` drives the resumable importer against a mailbox. `--fake`
 	// uses an in-memory source, which is what the kill -9 proof drives.
 	if len(os.Args) > 1 && os.Args[1] == "import" {
@@ -193,6 +202,68 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 		ui.Shell(w, r)
 	})
 	return mux, nil
+}
+
+// imapImport imports one real mailbox into an existing mailbox row.
+func imapImport(args []string) {
+	fs := flag.NewFlagSet("imap-import", flag.ExitOnError)
+	host := fs.String("host", envOr("IMAP_HOST", ""), "IMAP host")
+	port := fs.String("port", envOr("IMAP_PORT", "993"), "IMAP port")
+	mailboxName := fs.String("mailbox", envOr("IMAP_MAILBOX", "INBOX"), "mailbox to import")
+	mailboxID := fs.Int("mailbox-id", 0, "row id in the mailbox table")
+	_ = fs.Parse(args)
+
+	user := os.Getenv("IMAP_USER")
+	password := os.Getenv("IMAP_PASSWORD")
+	if *host == "" || user == "" || password == "" || *mailboxID == 0 {
+		log.Fatal("imap-import: set IMAP_HOST, IMAP_USER, IMAP_PASSWORD and pass -mailbox-id")
+	}
+
+	ctx := context.Background()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		log.Fatalf("imap-import: %v", err)
+	}
+	defer st.Close()
+
+	client, err := imap.DialTLS(net.JoinHostPort(*host, *port), user, password, *mailboxName)
+	if err != nil {
+		log.Fatalf("imap-import: %v", err)
+	}
+	defer client.Close()
+
+	stop := make(chan struct{})
+	go func() {
+		t := time.NewTicker(10 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				if l, err := st.Ledger(ctx, int32(*mailboxID)); err == nil {
+					if n, err := st.CountMessages(ctx, int32(*mailboxID)); err == nil {
+						log.Printf("progress: top=%d stored=%d", l.LastSeenUID, n)
+					}
+				}
+			}
+		}
+	}()
+	defer close(stop)
+
+	im := &sync.Importer{Store: st, Source: client, PageSize: 50}
+	if err := im.Run(ctx, int32(*mailboxID)); err != nil {
+		log.Fatalf("imap-import: %v", err)
+	}
+	ledger, err := st.Ledger(ctx, int32(*mailboxID))
+	if err != nil {
+		log.Fatalf("imap-import: %v", err)
+	}
+	count, err := st.CountMessages(ctx, int32(*mailboxID))
+	if err != nil {
+		log.Fatalf("imap-import: %v", err)
+	}
+	log.Printf("imap-import done: mailbox %d top=%d messages=%d", *mailboxID, ledger.LastSeenUID, count)
 }
 
 func newMux(ui *webui.Handler) *http.ServeMux {

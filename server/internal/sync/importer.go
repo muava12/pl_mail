@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 
 	"github.com/muava12/pl_mail/server/internal/mailparse"
@@ -140,7 +141,11 @@ func (im *Importer) Run(ctx context.Context, mailboxID int32) error {
 			// after flush: a cid: reference needs the part id, which only exists
 			// once the parts are stored.
 			if parsed.HTML != "" {
+				// A sanitise livelock is invisible otherwise: it is the only
+				// step with no network wait, so it shows up as a stuck import.
+				log.Printf("sanitise start uid=%d html=%d msg=%d", uid, len(parsed.HTML), messageID)
 				safe, serr := im.safeBody(ctx, messageID, parsed.HTML)
+				log.Printf("sanitise done uid=%d", uid)
 				if serr != nil {
 					return fmt.Errorf("sanitise uid %d: %w", uid, serr)
 				}
