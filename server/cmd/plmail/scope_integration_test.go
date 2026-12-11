@@ -350,3 +350,61 @@ func TestViewRoutesAnswerTheSessionUsersAccount(t *testing.T) {
 		}
 	}
 }
+
+// The session document is what a client reads before it does anything, so its
+// URLs have to be usable by that client: absolute, and naming the origin it
+// reached. The listen address cannot supply that, because PLMAIL_ADDR=:8099 has
+// no host and the library turns it into http://:8099 (issue #52).
+func TestSessionDocumentCarriesAbsoluteURLs(t *testing.T) {
+	t.Setenv("DATABASE_URL", scopeDSN())
+
+	st := openScopeStore(t)
+	defer st.Close()
+
+	alice := newScopeUser(t, st, "t52-alice", true)
+
+	// The box-03 address: a port, no host.
+	ui, err := webui.New(fixtureWebroot(t))
+	if err != nil {
+		t.Fatalf("webui.New: %v", err)
+	}
+	mux, err := buildMux(":8099", ui)
+	if err != nil {
+		t.Fatalf("buildMux: %v", err)
+	}
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	origin := strings.TrimPrefix(srv.URL, "http://")
+
+	for name, tc := range map[string]struct{ forwarded, wantScheme string }{
+		"direct":    {wantScheme: "http"},
+		"tls proxy": {forwarded: "https", wantScheme: "https"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodGet, srv.URL+"/.well-known/jmap", nil)
+			if err != nil {
+				t.Fatalf("new request: %v", err)
+			}
+			req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(alice.email+":"+alice.secret)))
+			if tc.forwarded != "" {
+				req.Header.Set("X-Forwarded-Proto", tc.forwarded)
+			}
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("session: %v", err)
+			}
+			defer res.Body.Close()
+			var session struct {
+				APIURL string `json:"apiUrl"`
+			}
+			if err := json.NewDecoder(res.Body).Decode(&session); err != nil {
+				t.Fatalf("session: decode: %v", err)
+			}
+
+			want := tc.wantScheme + "://" + origin + "/jmap/api/"
+			if session.APIURL != want {
+				t.Fatalf("apiUrl = %q, want %q", session.APIURL, want)
+			}
+		})
+	}
+}

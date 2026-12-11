@@ -270,6 +270,32 @@ func TestRequestNamingOnlyOwnedAccountsIsNotRefused(t *testing.T) {
 	}
 }
 
+// The session document's URLs are built from the request, not from the listen
+// address: a client cannot use http://:8099/jmap/api/ (issue #52).
+func TestRequestBaseURLNamesTheOriginTheClientReached(t *testing.T) {
+	for name, tc := range map[string]struct {
+		url, host, forwarded, want string
+	}{
+		"host":            {url: "/.well-known/jmap", host: "mail.otomates.my.id", want: "http://mail.otomates.my.id"},
+		"forwarded https": {url: "/.well-known/jmap", host: "mail.otomates.my.id", forwarded: "https", want: "https://mail.otomates.my.id"},
+		"forwarded http":  {url: "/.well-known/jmap", host: "127.0.0.1:8099", forwarded: "http", want: "http://127.0.0.1:8099"},
+		"port kept":       {url: "/.well-known/jmap", host: "localhost:8099", want: "http://localhost:8099"},
+		"junk forwarded":  {url: "/.well-known/jmap", host: "mail.otomates.my.id", forwarded: "gopher", want: "http://mail.otomates.my.id"},
+		"no host":         {url: "/.well-known/jmap", want: ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tc.url, nil)
+			req.Host = tc.host
+			if tc.forwarded != "" {
+				req.Header.Set("X-Forwarded-Proto", tc.forwarded)
+			}
+			if got := requestBaseURL(req); got != tc.want {
+				t.Fatalf("base URL = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // The scoping check must read the credential exactly as the library reads it, or a
 // request it let through would be answered as somebody else.
 func TestCredentialPairReadsTheLibrariesShapes(t *testing.T) {

@@ -19,6 +19,19 @@ Open these first:
 | React mail rows, thread view | UI-1/UI-2 slices | in progress |
 | One real mailbox imported end to end | P01 + P02 | proven only against `imapmemserver` |
 
+## Deploy notes the box-03 run (#39) paid for
+
+Two requirements a deployer must meet. Both are cheaper to read here than to learn from a failed boot.
+
+- **Postgres 18.** `server/db/schema.sql` runs `SET transaction_timeout = 0`, which Postgres 16 rejects with
+  `unrecognized configuration parameter "transaction_timeout"`. Use Postgres 18, which is what
+  `compose.pgvector.yaml` and `compose.go-port.yaml` run. Do not edit the frozen schema to fit an older
+  server.
+- **`APP_ENCRYPTION_KEY` is base64.** `server/internal/enc/secretbox.go` decodes it with
+  `base64.StdEncoding` and rejects a hex key. Generate one with
+  `openssl rand -base64 32`. Without a usable key the server starts with a random session key and every
+  session ends at the next restart.
+
 ## Step 1: image on GHCR
 
 - `server/Dockerfile`: multi-stage, web build then Go build, final image with the binary and `web/dist`.

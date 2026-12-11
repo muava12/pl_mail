@@ -397,6 +397,10 @@ func (j *jmapSurface) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	primary := jmap.ID(strconv.Itoa(int(accounts[0].ID)))
 	cfg := jmapserver.Config{
 		ListenAddr: j.addr,
+		// The session document's URLs are absolute, so they have to name the
+		// origin this client reached. The listen address cannot: PLMAIL_ADDR=:8099
+		// has no host, and the library turns it into http://:8099 (issue #52).
+		BaseURL: requestBaseURL(r),
 		// The pair that reaches this mux was proved for this request already.
 		// Only that exact pair passes: a second credential must not widen the
 		// scope of the answer.
@@ -416,6 +420,32 @@ func (j *jmapSurface) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Calendar: &calendarjmap.Handler{Reader: j.calendars, AccountList: jmapAccounts(accounts)},
 	}
 	jmapserver.NewMux(cfg, router, j.hub).ServeHTTP(w, r)
+}
+
+// requestBaseURL is the origin a client used to reach this server: the scheme the
+// request proves, and the Host the client sent. X-Forwarded-Proto wins over the
+// connection only when it names one of the two schemes this server can speak, so
+// a junk header cannot write a junk URL into the session document.
+//
+// It returns empty when a request carries no host at all. The library then falls
+// back to the listen address, which is the best a hostless request can do.
+func requestBaseURL(r *http.Request) string {
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	switch forwarded := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto"))); forwarded {
+	case "http", "https":
+		scheme = forwarded
+	}
+	host := r.Host
+	if host == "" {
+		host = r.URL.Host
+	}
+	if host == "" {
+		return ""
+	}
+	return scheme + "://" + host
 }
 
 // jmapCall is one method call as a client sent it: the method's name, the account
