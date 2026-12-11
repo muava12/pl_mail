@@ -167,6 +167,12 @@ snips="$(curl -s -u "app@plmail.test:${TOKEN}" -H 'Content-Type: application/jso
 printf '%s' "$snips" | grep -q '"subject"' && ok "SearchSnippet/get answered" || fail "no snippet: ${snips:0:300}"
 printf '%s' "$snips" | grep -q 'u0002' && ok "matched word carries the sentinel" || fail "no highlight sentinel: ${snips:0:400}"
 
+# Sending: the protocol records the request; delivery is the transport slice.
+send_body='{"using":["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail","urn:ietf:params:jmap:submission"],"methodCalls":[["EmailSubmission/set",{"accountId":"1","create":{"k1":{"emailId":"1"}}},"p1"],["EmailSubmission/get",{"accountId":"1"},"p2"]]}'
+send="$(curl -s -u "app@plmail.test:${TOKEN}" -H 'Content-Type: application/json' -d "$send_body" "${BASE}/jmap/api/")"
+printf '%s' "$send" | grep -q '"created".*"k1"' && ok "EmailSubmission/set recorded the send" || fail "submission refused: ${send:0:300}"
+printf '%s' "$send" | grep -q '"emailId":"1"' && ok "EmailSubmission/get lists it as pending" || fail "submission missing: ${send:0:400}"
+
 printf '\n'
 if [ "$FAILED" -ne 0 ]; then printf 'APP CHECK FAILED\n'; exit 1; fi
 printf 'APP CHECK PASSED\n'

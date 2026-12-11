@@ -102,7 +102,8 @@ func (h *Handler) Handle(method string, args json.RawMessage) (any, error) {
 	// key, so it is empty here.
 	switch method {
 	case "Email/query", "Email/get", "Mailbox/get", "Thread/get", "Email/changes", "Email/set",
-		"Identity/get", "Identity/set", "SearchSnippet/get":
+		"Identity/get", "Identity/set", "SearchSnippet/get",
+		"EmailSubmission/set", "EmailSubmission/get":
 	default:
 		return nil, &MethodError{Type: CodeUnknownMethod}
 	}
@@ -129,11 +130,85 @@ func (h *Handler) Handle(method string, args json.RawMessage) (any, error) {
 		return h.identitySet(ctx, number, args)
 	case "SearchSnippet/get":
 		return h.searchSnippetGet(ctx, number, args)
+	case "EmailSubmission/set":
+		return h.submissionSet(ctx, number, args)
+	case "EmailSubmission/get":
+		return h.submissionGet(ctx, number)
 	case "Thread/get":
 		return h.threadGet(ctx, number, args)
 	default:
 		return h.emailChanges(ctx, number, args)
 	}
+}
+
+// submissionSet records a send request. Delivery itself is the transport slice:
+// this answers the protocol honestly — the intent is stored, and nothing claims
+// it left the building.
+func (h *Handler) submissionSet(ctx context.Context, accountID int32, args json.RawMessage) (any, error) {
+	var req struct {
+		Create map[string]struct {
+			EmailID json.RawMessage `json:"emailId"`
+		} `json:"create"`
+		OnSuccessDestroyEmail []string `json:"onSuccessDestroyEmail"`
+	}
+	if err := json.Unmarshal(args, &req); err != nil {
+		return nil, &MethodError{Type: CodeInvalidArguments, Description: "create must be an object."}
+	}
+
+	created := map[string]any{}
+	notCreated := map[string]any{}
+	_ = req.OnSuccessDestroyEmail
+
+	for tempID, patch := range req.Create {
+		var emailID string
+		if err := json.Unmarshal(patch.EmailID, &emailID); err != nil || emailID == "" {
+			notCreated[tempID] = map[string]any{"type": CodeInvalidArguments, "description": "emailId is required."}
+			continue
+		}
+		id, convErr := strconv.Atoi(emailID)
+		if convErr != nil {
+			notCreated[tempID] = map[string]any{"type": "invalidProperties", "description": "emailId is not an id."}
+			continue
+		}
+		if err := h.Store.MarkSubmission(ctx, accountID, int32(id)); err != nil {
+			notCreated[tempID] = map[string]any{"type": "invalidEmail", "description": err.Error()}
+			continue
+		}
+		created[tempID] = map[string]any{"id": "s" + emailID}
+	}
+
+	if len(created) > 0 && h.Notify != nil {
+		h.Notify()
+	}
+	return map[string]any{
+		"accountId":  strconv.Itoa(int(accountID)),
+		"created":    created,
+		"notCreated": notCreated,
+	}, nil
+}
+
+// submissionGet lists the recorded send requests.
+func (h *Handler) submissionGet(ctx context.Context, accountID int32) (any, error) {
+	subs, err := h.Store.Submissions(ctx, accountID)
+	if err != nil {
+		return nil, &MethodError{Type: CodeServerFail, Description: err.Error(), cause: err}
+	}
+	list := make([]map[string]any, 0, len(subs))
+	for _, sub := range subs {
+		state := "pending"
+		if sub.Cancelled {
+			state = "canceled"
+		}
+		list = append(list, map[string]any{
+			"id":             "s" + strconv.Itoa(int(sub.ID)),
+			"emailId":        strconv.Itoa(int(sub.MessageID)),
+			"sendAt":         sub.SendAt,
+			"undoStatus":     map[bool]string{true: "canceled", false: "pending"}[sub.Cancelled],
+			"deliveryStatus": map[string]any{},
+			"_state":         state,
+		})
+	}
+	return map[string]any{"accountId": strconv.Itoa(int(accountID)), "list": list, "notFound": []string{}}, nil
 }
 
 // searchSnippetGet answers SearchSnippet/get: for the ids the client already has,
