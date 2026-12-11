@@ -22,7 +22,9 @@ import (
 	jmapserver "github.com/yno9/go-jmapserver"
 
 	"github.com/muava12/pl_mail/server/internal/blob"
+	"github.com/muava12/pl_mail/server/internal/calendar"
 	"github.com/muava12/pl_mail/server/internal/imap"
+	calendarjmap "github.com/muava12/pl_mail/server/internal/jmap/calendar"
 	mailjmap "github.com/muava12/pl_mail/server/internal/jmap/mail"
 	"github.com/muava12/pl_mail/server/internal/sendqueue"
 	"github.com/muava12/pl_mail/server/internal/smtp"
@@ -179,6 +181,16 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 		DefaultAccount: defaultAccount,
 	}
 
+	// The calendar slice answers CalendarEvent/* from the frozen calendar tables.
+	// The library takes one Handler for every method, so a router carries both
+	// packages; it forwards the blob methods too, which keeps /jmap/upload/
+	// registered.
+	calendars := calendar.NewReader(st.DB())
+	router := &calendarjmap.Router{
+		Mail:     handler,
+		Calendar: &calendarjmap.Handler{Reader: calendars, AccountList: list},
+	}
+
 	cfg := jmapserver.Config{
 		ListenAddr: addr,
 		// The Android app and every JMAP client send an app password as a Basic
@@ -209,8 +221,12 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 		}
 	}()
 
-	mux := jmapserver.NewMux(cfg, handler, hub)
+	mux := jmapserver.NewMux(cfg, router, hub)
 	mux.HandleFunc("GET /healthz", handleHealthz)
+	// The month view reads its month in one request, from the same frozen tables
+	// the JMAP methods read. It is a read-only view route, not a second API: the
+	// browser holds no app password, so the JMAP surface cannot be its source.
+	mux.HandleFunc("GET /api/calendar/events", handleCalendarMonth(calendars, defaultAccount))
 	mux.Handle("GET /assets/", http.StripPrefix("/assets/", ui.Assets()))
 	// Not "GET /": the JMAP library registers method-less "/jmap/api/", and Go's
 	// mux refuses a route that is more specific in method yet more general in
@@ -438,6 +454,134 @@ func envOr(key, fallback string) string {
 func handleHealthz(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = w.Write([]byte("ok"))
+}
+
+// monthOccurrence is one instance as the month grid draws it. Start and End are
+// instants; StartDate is the date of the cell the instance sits in, read in the
+// viewer's zone, so the grid never has to re-derive a date from an instant.
+type monthOccurrence struct {
+	EventID      string `json:"eventId"`
+	CalendarID   string `json:"calendarId"`
+	Title        string `json:"title"`
+	Location     string `json:"location,omitempty"`
+	Color        string `json:"color"`
+	Start        string `json:"start"`
+	End          string `json:"end"`
+	StartDate    string `json:"startDate"`
+	EndDate      string `json:"endDate"`
+	AllDay       bool   `json:"allDay"`
+	TimeZone     string `json:"timeZone,omitempty"`
+	RecurrenceID string `json:"recurrenceId,omitempty"`
+}
+
+// monthCalendar is one calendar row the month view can draw.
+type monthCalendar struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Color   string `json:"color"`
+	Visible bool   `json:"visible"`
+}
+
+// handleCalendarMonth answers GET /api/calendar/events?month=YYYY-MM&tz=Zone with
+// /one month of occurrences, expanded from the events' rules.
+//
+// It exists because the browser holds no app password: the JMAP surface is for
+// clients that authenticate, and this view route reads the same frozen tables
+// through the same package. It answers one account, which is the whole server
+// today.
+func handleCalendarMonth(reader *calendar.Reader, defaultAccount int32) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		zone := r.URL.Query().Get("tz")
+		viewer := calendar.LoadLocation(zone)
+
+		month := r.URL.Query().Get("month")
+		if month == "" {
+			month = time.Now().In(viewer).Format("2006-01")
+		}
+		window, err := calendar.ParseMonth(month, zone)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+
+		userID, err := reader.UserOfAccount(ctx, defaultAccount)
+		if err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "no account to read a calendar for"})
+			return
+		}
+
+		calendars, err := reader.Calendars(ctx, userID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "calendar list unreadable"})
+			return
+		}
+
+		colors := make(map[int32]string, len(calendars))
+		visible := make([]int32, 0, len(calendars))
+		list := make([]monthCalendar, 0, len(calendars))
+		for _, c := range calendars {
+			colors[c.ID] = c.Color
+			if c.Visible {
+				visible = append(visible, c.ID)
+			}
+			list = append(list, monthCalendar{
+				ID:      strconv.Itoa(int(c.ID)),
+				Name:    c.Name,
+				Color:   c.Color,
+				Visible: c.Visible,
+			})
+		}
+
+		instances, err := reader.Instances(ctx, calendar.Query{
+			UserID:      userID,
+			CalendarIDs: visible,
+			Window:      window,
+		})
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "calendar events unreadable"})
+			return
+		}
+
+		occurrences := make([]monthOccurrence, 0, len(instances))
+		for _, item := range instances {
+			start := item.Event.Instant(item.Occurrence.Start)
+			end := item.Event.Instant(item.Occurrence.End)
+
+			// An all-day event has no instant: its dates are the wall clock its row
+			// stores, and reading them in the viewer's zone would move the event a
+			// day for anyone west of the calendar.
+			startDate, endDate := start.In(viewer).Format("2006-01-02"), end.In(viewer).Format("2006-01-02")
+			if item.Event.AllDay {
+				startDate = item.Occurrence.Start.Format("2006-01-02")
+				endDate = item.Occurrence.End.Format("2006-01-02")
+			}
+
+			occurrences = append(occurrences, monthOccurrence{
+				EventID:      strconv.Itoa(int(item.Event.ID)),
+				CalendarID:   strconv.Itoa(int(item.Event.CalendarID)),
+				Title:        item.Event.Title,
+				Location:     item.Event.Location,
+				Color:        colors[item.Event.CalendarID],
+				Start:        start.UTC().Format(time.RFC3339),
+				End:          end.UTC().Format(time.RFC3339),
+				StartDate:    startDate,
+				EndDate:      endDate,
+				AllDay:       item.Event.AllDay,
+				TimeZone:     item.Event.TimeZone,
+				RecurrenceID: item.Occurrence.RecurrenceID.Format("2006-01-02T15:04:05"),
+			})
+		}
+
+		writeJSON(w, http.StatusOK, map[string]any{
+			"month":       window.From.Format("2006-01"),
+			"window":      map[string]string{"from": window.From.UTC().Format(time.RFC3339), "to": window.To.UTC().Format(time.RFC3339)},
+			"calendars":   list,
+			"occurrences": occurrences,
+		})
+	}
 }
 
 // jmapSession is the subset of RFC 8620 section 2 that a client reads to find
