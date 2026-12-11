@@ -1,21 +1,45 @@
 #!/usr/bin/env bash
-# Deterministic check for the Go server: format, vet, unit tests, and the three
-# live assertions on a real listening process.
+# Deterministic check for the Go server: format, vet, unit tests, and the live
+# assertions on a real listening process against a real Postgres.
 #
 # Usage: server/scripts/check.sh [port]
-# Exits non-zero on the first failure and prints what failed.
+# Every step runs, and the exit code says whether any of them failed.
+#
+# The live assertions need a database: the server refuses to start without one
+# (`no DSN: pass one or set DATABASE_URL`) and its session route verifies the app
+# password against the frozen api_token table. This script therefore starts a
+# database of its own (lib-stack.sh: own compose project, own port), seeds one
+# user with one app password, and removes only what it created. The shared
+# playground stack on 54329 is never read, written or stopped (#55).
 set -euo pipefail
 
-PORT="${1:-18099}"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$ROOT/server"
+
+# shellcheck source=server/scripts/lib-stack.sh
+source "$ROOT/server/scripts/lib-stack.sh"
+
+# 18099 was the old fixed port; a run now takes a free one unless it is named.
+PORT="${1:-$(stack_free_port)}"
 BASE="http://127.0.0.1:${PORT}"
 BIN="$(mktemp -d)/plmail"
 FAILED=0
-
-cd "$(dirname "$0")/.."
+# One app password for the run, hashed the way the server hashes it: only the
+# SHA-256 hex is stored, never the secret.
+APP_TOKEN="plmail_check_$$"
+APP_HASH="$(printf '%s' "$APP_TOKEN" | sha256sum | cut -d' ' -f1)"
 
 step() { printf '\n== %s ==\n' "$1"; }
 fail() { printf 'FAIL: %s\n' "$1"; FAILED=1; }
 ok()   { printf 'ok: %s\n' "$1"; }
+
+cleanup() {
+  [ -n "${SERVER_PID:-}" ] && kill "$SERVER_PID" 2>/dev/null || true
+  [ -n "${SERVER_PID:-}" ] && wait "$SERVER_PID" 2>/dev/null || true
+  stack_stop
+  rm -rf "$(dirname "$BIN")"
+}
+trap cleanup EXIT
 
 step "gofmt"
 unformatted="$(gofmt -l . || true)"
@@ -40,10 +64,32 @@ if [ ! -d ../web/node_modules ]; then
 fi
 if (cd ../web && npm run build >/dev/null 2>&1); then ok "react bundle built"; else fail "vite build in web/"; fi
 
+step "database"
+if stack_start "$ROOT"; then
+  ok "this run's database on port ${STACK_PORT} (project ${STACK_PROJECT}), ${STACK_TABLES} tables"
+else
+  fail "could not start a database; the live assertions below cannot run"
+  printf '\nCHECK FAILED\n'
+  exit 1
+fi
+
+# One user with a verified app password: the session route reads the api_token
+# row, so the assertion below proves the real authentication path, not a shape.
+stack_psql "
+INSERT INTO \"user\" (email, roles, password, name_first, name_last, created_at, updated_at)
+VALUES ('check@plmail.test', '[\"ROLE_USER\"]'::json, 'x', 'Check', 'Run', now(), now());
+INSERT INTO account (username, email, auth_type, created_at, updated_at, usr_id, is_primary,
+                     graph_delta_links, incoming_protocol)
+SELECT 'check@plmail.test', 'check@plmail.test', 'password', now(), now(), id, true, '{}', 'imap'
+FROM \"user\" WHERE email = 'check@plmail.test';
+INSERT INTO api_token (name, token_hash, hint, created_at, updated_at, usr_id)
+SELECT 'check', '${APP_HASH}', 'check', now(), now(), id FROM \"user\" WHERE email = 'check@plmail.test';
+" >/dev/null
+ok "seeded check@plmail.test with one app password"
+
 step "live assertions on ${BASE}"
-PLMAIL_ADDR="127.0.0.1:${PORT}" PLMAIL_WEBROOT="$(cd ../web/dist && pwd)" "$BIN" &
+DATABASE_URL="$STACK_DSN" PLMAIL_ADDR="127.0.0.1:${PORT}" PLMAIL_WEBROOT="$(cd ../web/dist && pwd)" "$BIN" &
 SERVER_PID=$!
-trap 'kill "$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true; rm -rf "$(dirname "$BIN")"' EXIT
 
 for _ in $(seq 1 50); do
   if curl -sf -o /dev/null "${BASE}/healthz" 2>/dev/null; then break; fi
@@ -71,9 +117,16 @@ else
   fail "unauthenticated session -> ${code} ${ctype}"
 fi
 
-# 3. session with an app-password shape returns a usable Session object
-body="$(curl -s -H 'Authorization: Bearer plmail_check' "${BASE}/.well-known/jmap" || true)"
-if printf '%s' "$body" | grep -q '"apiUrl":"/jmap/api"' \
+# 3. session with an app password returns a usable Session object. The password
+# is the one seeded above: the server verifies it against api_token, so a made-up
+# `plmail_` shape is a 401 and this assertion would prove nothing.
+#
+# The apiUrl is absolute, because RFC 8620 section 2 requires a URL and the JMAP
+# library builds it from the listen address. The assertion used to require the
+# relative "/jmap/api", which the server has never answered: the server is right
+# here and the expectation was wrong.
+body="$(curl -s -u "check@plmail.test:${APP_TOKEN}" "${BASE}/.well-known/jmap" || true)"
+if printf '%s' "$body" | grep -qE '"apiUrl":"https?://[^"]*/jmap/api/?"' \
    && printf '%s' "$body" | grep -q 'urn:ietf:params:jmap:core'; then
   ok "session with app password carries apiUrl and core capability"
 else
@@ -105,12 +158,16 @@ for path in "/api/calendar/events" "/api/mail/search?q=invoice"; do
   fi
 done
 
-# 6. API paths never fall through to the HTML shell
-code="$(curl -s -o /dev/null -w '%{http_code}' "${BASE}/jmap/nope" || true)"
-if [ "$code" = "404" ]; then
-  ok "GET /jmap/nope -> 404, not the shell"
+# 6. API paths never fall through to the HTML shell. The JMAP surface proves the
+# credential before it routes (#30), so an anonymous /jmap/ path is a 401 rather
+# than a 404: either is fine, the app shell is not.
+code="$(curl -s -o /tmp/check_nope.$$ -w '%{http_code}' "${BASE}/jmap/nope" || true)"
+body="$(head -c 200 /tmp/check_nope.$$ 2>/dev/null || true)"
+rm -f /tmp/check_nope.$$
+if { [ "$code" = "401" ] || [ "$code" = "404" ]; } && ! printf '%s' "$body" | grep -qi 'data-theme\|<!doctype html'; then
+  ok "GET /jmap/nope -> ${code}, not the shell"
 else
-  fail "GET /jmap/nope -> ${code}, want 404"
+  fail "GET /jmap/nope -> ${code}, want 401 or 404 and not the shell: ${body:0:120}"
 fi
 
 printf '\n'
