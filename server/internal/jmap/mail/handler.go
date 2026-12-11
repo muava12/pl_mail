@@ -16,6 +16,8 @@ package mail
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -556,8 +558,12 @@ func (h *Handler) identitySet(ctx context.Context, accountID int32, args json.Ra
 }
 
 // emailSet answers the part of Email/set a client needs to keep a list live:
-// keywords, that is $seen and $flagged. Moving a message between mailboxes is
-// rejected with invalidProperties rather than silently ignored.
+// the keywords it can store, and filing a message into any mailbox, Trash
+// included.
+//
+// A request is checked whole before anything is written: a keyword or a mailbox
+// the port cannot store refuses the message with invalidProperties and leaves it
+// as it was.
 func (h *Handler) emailSet(ctx context.Context, accountID int32, args json.RawMessage) (any, error) {
 	var req struct {
 		Update map[string]struct {
@@ -573,57 +579,55 @@ func (h *Handler) emailSet(ctx context.Context, accountID int32, args json.RawMe
 	notUpdated := map[string]any{}
 
 	for rawID, patch := range req.Update {
-		id, err := strconv.Atoi(rawID)
+		number, err := strconv.Atoi(rawID)
 		if err != nil {
 			notUpdated[rawID] = map[string]any{"type": "notFound"}
 			continue
 		}
-		if patch.MailboxIDs != nil {
-			targets := 0
-			target := ""
-			for mailboxID, on := range patch.MailboxIDs {
-				if on {
-					targets++
-					target = mailboxID
-				}
-			}
-			if targets != 1 {
-				notUpdated[rawID] = map[string]any{"type": "invalidProperties", "description": "mailboxIds must name exactly one mailbox."}
-				continue
-			}
-			to, convErr := strconv.Atoi(target)
-			if convErr != nil {
-				notUpdated[rawID] = map[string]any{"type": "invalidProperties", "description": "mailboxIds is not an id."}
-				continue
-			}
-			if _, err := h.Store.MoveMessage(ctx, accountID, int32(id), int32(to)); err != nil {
-				notUpdated[rawID] = map[string]any{"type": CodeServerFail, "description": err.Error()}
-				continue
-			}
+		id := int32(number)
+
+		// Both halves of the patch are read before either is applied.
+		ops, keyErr := keywordOps(patch.Keywords)
+		if keyErr != nil {
+			notUpdated[rawID] = errorObject(keyErr)
+			continue
 		}
-		for keyword, on := range patch.Keywords {
-			switch keyword {
-			case "$seen":
-				if _, err := h.Store.SetSeen(ctx, accountID, int32(id), on); err != nil {
-					notUpdated[rawID] = map[string]any{"type": CodeServerFail, "description": err.Error()}
-					continue
-				}
-			case "$flagged":
-				if err := h.Store.SetStarred(ctx, accountID, int32(id), on); err != nil {
-					notUpdated[rawID] = map[string]any{"type": CodeServerFail, "description": err.Error()}
-					continue
-				}
-			default:
-				notUpdated[rawID] = map[string]any{
-					"type":        "invalidProperties",
-					"description": "only $seen and $flagged are supported.",
+		hasMove := patch.MailboxIDs != nil
+		to, moveErr := moveTarget(patch.MailboxIDs)
+		if moveErr != nil {
+			notUpdated[rawID] = errorObject(moveErr)
+			continue
+		}
+
+		found, err := h.Store.MessageExists(ctx, accountID, id)
+		if err != nil {
+			notUpdated[rawID] = errorObject(unexpected("Email/set", err))
+			continue
+		}
+		if !found {
+			notUpdated[rawID] = map[string]any{"type": "notFound"}
+			continue
+		}
+
+		if hasMove {
+			if _, err := h.Store.MoveMessage(ctx, accountID, id, to); err != nil {
+				if errors.Is(err, store.ErrNoMailbox) {
+					notUpdated[rawID] = map[string]any{
+						"type":        "invalidProperties",
+						"description": "mailboxIds names no mailbox of this account.",
+					}
+				} else {
+					notUpdated[rawID] = errorObject(unexpected("Email/set", err))
 				}
 				continue
 			}
 		}
-		if _, failed := notUpdated[rawID]; !failed {
-			updated[rawID] = map[string]any{}
+
+		if opErr := h.applyKeywords(ctx, accountID, id, ops); opErr != nil {
+			notUpdated[rawID] = errorObject(opErr)
+			continue
 		}
+		updated[rawID] = map[string]any{}
 	}
 
 	if len(updated) > 0 && h.Notify != nil {
@@ -635,6 +639,96 @@ func (h *Handler) emailSet(ctx context.Context, accountID int32, args json.RawMe
 		"updated":    updated,
 		"notUpdated": notUpdated,
 	}, nil
+}
+
+// keywordOp is one keyword write: the name a client sends and the value it sets.
+type keywordOp struct {
+	name string
+	on   bool
+}
+
+// keywordOps lists the keyword writes a patch asks for, or refuses the patch.
+//
+// $seen, $flagged and $draft are the three the port stores: two columns and the
+// flags mirror. Anything else is invalidProperties rather than a silent no-op,
+// because a client that is told nothing believes the keyword was kept.
+func keywordOps(patch map[string]bool) ([]keywordOp, error) {
+	if len(patch) == 0 {
+		return nil, nil
+	}
+	ops := make([]keywordOp, 0, len(patch))
+	for keyword, on := range patch {
+		switch keyword {
+		case "$seen", "$flagged", "$draft":
+			ops = append(ops, keywordOp{name: keyword, on: on})
+		default:
+			return nil, &MethodError{
+				Type:        "invalidProperties",
+				Description: "Only $seen, $flagged and $draft can be set, not " + keyword + ".",
+			}
+		}
+	}
+	// A map has no order; sort so one patch writes its keywords in one order.
+	sort.Slice(ops, func(i, j int) bool { return ops[i].name < ops[j].name })
+	return ops, nil
+}
+
+// moveTarget is the mailbox a move files the message into. Membership is
+// replaced, not extended, so a patch must name exactly one mailbox.
+func moveTarget(mailboxIDs map[string]bool) (int32, error) {
+	if mailboxIDs == nil {
+		return 0, nil
+	}
+	target := ""
+	for mailboxID, on := range mailboxIDs {
+		if !on {
+			continue
+		}
+		if target != "" {
+			return 0, &MethodError{Type: "invalidProperties", Description: "mailboxIds must name exactly one mailbox."}
+		}
+		target = mailboxID
+	}
+	if target == "" {
+		return 0, &MethodError{Type: "invalidProperties", Description: "mailboxIds must name exactly one mailbox."}
+	}
+	number, err := strconv.Atoi(target)
+	if err != nil {
+		return 0, &MethodError{Type: "invalidProperties", Description: "mailboxIds is not an id."}
+	}
+	return int32(number), nil
+}
+
+// applyKeywords writes the keywords of one message.
+func (h *Handler) applyKeywords(ctx context.Context, accountID, messageID int32, ops []keywordOp) error {
+	for _, op := range ops {
+		switch op.name {
+		case "$seen":
+			if _, err := h.Store.SetSeen(ctx, accountID, messageID, op.on); err != nil {
+				return unexpected("Email/set", err)
+			}
+		case "$flagged":
+			if err := h.Store.SetStarred(ctx, accountID, messageID, op.on); err != nil {
+				return unexpected("Email/set", err)
+			}
+		case "$draft":
+			if err := h.Store.SetDraft(ctx, accountID, messageID, op.on); err != nil {
+				return unexpected("Email/set", err)
+			}
+		}
+	}
+	return nil
+}
+
+// errorObject is a notUpdated entry for a message fault.
+func errorObject(err error) map[string]any {
+	body := map[string]any{"type": CodeServerFail, "description": err.Error()}
+	var methodErr *MethodError
+	if errors.As(err, &methodErr) {
+		body["type"] = methodErr.Type
+		body["description"] = methodErr.Description
+	}
+	return body
 }
 
 // mailboxGet answers Mailbox/get: the account's mailboxes with their stored

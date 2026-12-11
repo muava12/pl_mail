@@ -68,6 +68,7 @@ SELECT id, 'Primary', now(), now() FROM "user" WHERE email = 'app@plmail.test';
 INSERT INTO inbox_category (usr_id, name, created_at, updated_at)
 SELECT id, 'Receipts', now(), now() FROM "user" WHERE email = 'app@plmail.test';
 
+
 -- The importer writes message_location and threading; this seed inserts rows
 -- directly, so it must create the membership row the move path looks for, and
 -- the thread the message belongs to.
@@ -80,6 +81,12 @@ FROM account a WHERE a.email = 'app@plmail.test';
 UPDATE message SET thread_id = 1 WHERE message_id = 'appcheck-1@test';
 UPDATE mailbox SET total_messages = 1, unread_messages = 1
 WHERE account_id = (SELECT id FROM account WHERE email = 'app@plmail.test');
+-- Trash is a folder row with a role, so filing into it is the same write as any
+-- other folder. It is seeded after the counters so it starts empty.
+INSERT INTO mailbox (name, full_path, special_use, is_sync_enabled, is_idle_enabled,
+                     created_at, updated_at, account_id)
+SELECT 'Trash', 'Trash', '\Trash', true, true, now(), now(), id
+FROM account WHERE email = 'app@plmail.test';
 SQL
 
 printf '== starting server ==\n'
@@ -152,6 +159,58 @@ assert boxes["INBOX"]["totalEmails"]==0, boxes["INBOX"]
 assert boxes["Archive"]["totalEmails"]==1, boxes["Archive"]
 assert boxes["Archive"]["unreadEmails"]==0, boxes["Archive"]
 '; then ok "counters followed the move: INBOX 0, Archive 1 read"; else fail "counters wrong: ${moved:0:400}"; fi
+
+# Keywords: $draft is kept in the flags mirror; anything else is refused with
+# invalidProperties, and the refused patch is not applied in part.
+draft_body='{"using":["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"],"methodCalls":[["Email/set",{"accountId":"1","update":{"1":{"keywords":{"$draft":true}}}},"d1"],["Email/get",{"accountId":"1","ids":["1"]},"d2"]]}'
+draft="$(curl -s -u "app@plmail.test:${TOKEN}" -H 'Content-Type: application/json' -d "$draft_body" "${BASE}/jmap/api/")"
+printf '%s' "$draft" | grep -q '"updated":{"1"' && ok "Email/set accepted \$draft" || fail "\$draft refused: ${draft:0:300}"
+if printf '%s' "$draft" | python3 -c '
+import json,sys
+data=json.load(sys.stdin)
+kw=data["methodResponses"][1][1]["list"][0]["keywords"]
+assert kw.get("$draft") is True, kw
+assert kw.get("$seen") is True, kw
+'; then ok "Email/get reports \$draft and \$seen"; else fail "keywords wrong: ${draft:0:400}"; fi
+
+unknown_body='{"using":["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"],"methodCalls":[["Email/set",{"accountId":"1","update":{"1":{"keywords":{"$answered":true,"$flagged":false}}}},"u1"],["Email/get",{"accountId":"1","ids":["1"]},"u2"]]}'
+unknown="$(curl -s -u "app@plmail.test:${TOKEN}" -H 'Content-Type: application/json' -d "$unknown_body" "${BASE}/jmap/api/")"
+printf '%s' "$unknown" | grep -q 'invalidProperties' && ok "unknown keyword refused with invalidProperties" || fail "unknown keyword accepted: ${unknown:0:300}"
+if printf '%s' "$unknown" | python3 -c '
+import json,sys
+data=json.load(sys.stdin)
+assert "1" not in data["methodResponses"][0][1]["updated"], data["methodResponses"][0][1]
+kw=data["methodResponses"][1][1]["list"][0]["keywords"]
+assert kw.get("$flagged") is True, kw
+assert "$answered" not in kw, kw
+'; then ok "refused patch left \$flagged alone"; else fail "patch half applied: ${unknown:0:400}"; fi
+
+# Filing into Trash, then filing into Trash again: the folder the message is
+# already in must not gain a second location row.
+q() { "${COMPOSE[@]}" exec -T db psql -U app -d app -tAc "$1"; }
+trash_body='{"using":["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"],"methodCalls":[["Email/set",{"accountId":"1","update":{"1":{"mailboxIds":{"3":true}}}},"x1"],["Mailbox/get",{"accountId":"1"},"x2"]]}'
+to_trash="$(curl -s -u "app@plmail.test:${TOKEN}" -H 'Content-Type: application/json' -d "$trash_body" "${BASE}/jmap/api/")"
+printf '%s' "$to_trash" | grep -q '"updated":{"1"' && ok "Email/set filed the message into Trash" || fail "move to Trash refused: ${to_trash:0:300}"
+if printf '%s' "$to_trash" | python3 -c '
+import json,sys
+data=json.load(sys.stdin)
+boxes={b["name"]: b for b in data["methodResponses"][1][1]["list"]}
+assert boxes["INBOX"]["totalEmails"]==0, boxes["INBOX"]
+assert boxes["Archive"]["totalEmails"]==0, boxes["Archive"]
+assert boxes["Trash"]["totalEmails"]==1, boxes["Trash"]
+assert boxes["Trash"]["unreadEmails"]==0, boxes["Trash"]
+'; then ok "counters followed the move to Trash: Archive 0, Trash 1"; else fail "Trash counters wrong: ${to_trash:0:400}"; fi
+[ "$(q 'SELECT count(*) FROM message_location')" = "1" ] && ok "Trash holds one location" || fail "locations after move to Trash: $(q 'SELECT count(*) FROM message_location')"
+
+again="$(curl -s -u "app@plmail.test:${TOKEN}" -H 'Content-Type: application/json' -d "$trash_body" "${BASE}/jmap/api/")"
+printf '%s' "$again" | grep -q '"updated":{"1"' && ok "Email/set accepted a move to the folder it is already in" || fail "replayed move refused: ${again:0:300}"
+[ "$(q 'SELECT count(*) FROM message_location WHERE mailbox_id = 3')" = "1" ] && ok "one location per folder holds after the replay" || fail "duplicate location in Trash: $(q 'SELECT count(*) FROM message_location WHERE mailbox_id = 3')"
+if printf '%s' "$again" | python3 -c '
+import json,sys
+data=json.load(sys.stdin)
+boxes={b["name"]: b for b in data["methodResponses"][1][1]["list"]}
+assert boxes["Trash"]["totalEmails"]==1, boxes["Trash"]
+'; then ok "counter stayed 1 after the replay"; else fail "counter grew on replay: ${again:0:400}"; fi
 
 # Identity: the app needs a sender address before it can compose.
 id_body='{"using":["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"],"methodCalls":[["Identity/get",{"accountId":"1"},"i1"],["Identity/set",{"accountId":"1","update":{"1":{"textSignature":"-- \nApp Check"}}},"i2"],["Identity/get",{"accountId":"1"},"i3"]]}'
