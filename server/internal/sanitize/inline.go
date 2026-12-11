@@ -151,6 +151,10 @@ type declaration struct {
 }
 
 func inlineStyles(root *html.Node, css string) error {
+	// A <style> element is raw text to the HTML parser, so a generator that
+	// escapes its own stylesheet hands us CSS full of &#x9; and &#xA;. douceur's
+	// tokenizer spins on those (issue #42: 90% CPU, mailbox import stalled).
+	css = html.UnescapeString(css)
 	css = mediaSpelling.ReplaceAllString(css, "@media (")
 
 	// A mail generator can emit a truncated style block. douceur's parser does
