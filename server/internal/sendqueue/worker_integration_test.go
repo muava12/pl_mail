@@ -4,6 +4,7 @@ package sendqueue
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -24,23 +25,75 @@ func testDSN() string {
 
 // fakeSender records what the worker tried to send, and can be told to fail.
 type fakeSender struct {
-	mu      sync.Mutex
-	sent    []string
-	failAll bool
+	mu       sync.Mutex
+	sent     []string
+	failWith error
 }
 
 func (f *fakeSender) Send(_ context.Context, cfg smtp.Config, raw []byte) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.failAll {
-		return fmt.Errorf("transport refused")
+	if f.failWith != nil {
+		return f.failWith
 	}
 	f.sent = append(f.sent, cfg.From+"->"+string(raw))
 	return nil
 }
 
+// queueRow is the four columns the queue and the draft warning read.
+type queueRow struct {
+	Pending  bool    // submission_send_at is still set: the worker will try again
+	Accepted bool    // the transport took it
+	Failure  *string // the stored code, nil when nothing failed
+	FailedAt *string
+}
+
+func readRow(t *testing.T, s *store.Store, id int32) queueRow {
+	t.Helper()
+	var r queueRow
+	if err := s.DB().QueryRow(context.Background(), `
+		SELECT submission_send_at IS NOT NULL, provider_accepted_at IS NOT NULL,
+		       send_failure, send_failed_at::text
+		FROM message WHERE id = $1`, id).Scan(&r.Pending, &r.Accepted, &r.Failure, &r.FailedAt); err != nil {
+		t.Fatalf("read row %d: %v", id, err)
+	}
+	return r
+}
+
+// countMessages is how the test sees a second row: a queue that inserted one per
+// attempt would deliver the message twice.
+func countMessages(t *testing.T, s *store.Store, accountID int32) int {
+	t.Helper()
+	var n int
+	if err := s.DB().QueryRow(context.Background(),
+		`SELECT count(*) FROM message WHERE account_id = $1`, accountID).Scan(&n); err != nil {
+		t.Fatalf("count messages: %v", err)
+	}
+	return n
+}
+
+// clearQueue empties the pending queue before a fixture builds its own rows.
+//
+// The worker reads every pending row in the database, not one account's, so a
+// test that asserts on "sent", "failed" or on the password the transport was
+// handed sees whatever an earlier run left behind. Clearing the fixture namespace
+// at the start is what makes those counts a statement about this test, and the
+// LIKE keeps a run pointed at a real database from emptying its queue.
+func clearQueue(t *testing.T, s *store.Store) {
+	t.Helper()
+	tag, err := s.DB().Exec(context.Background(), `
+		UPDATE message SET submission_send_at = NULL
+		WHERE submission_send_at IS NOT NULL
+		  AND account_id IN (SELECT id FROM account WHERE email LIKE 'sendqueue-%@plmail.test')`)
+	if err != nil {
+		t.Fatalf("clear queue: %v", err)
+	}
+	t.Logf("cleared %d pending submissions left by an earlier run", tag.RowsAffected())
+}
+
 func fixture(t *testing.T, s *store.Store) (mailboxID, accountID int32) {
 	t.Helper()
+	clearQueue(t, s)
 	ctx := context.Background()
 	email := fmt.Sprintf("sendqueue-%d@plmail.test", time.Now().UnixNano())
 
@@ -143,7 +196,11 @@ func TestWorkerLeavesFailedPending(t *testing.T) {
 		t.Fatalf("mark: %v", err)
 	}
 
-	w := &Worker{Store: s, Sender: &fakeSender{failAll: true}}
+	// A rejection the transport can name. The cause is longer than the column, so
+	// a worker that stored the message would store a fragment of it (#49).
+	cause := errors.New("smtp auth: unencrypted connection is not allowed for this account")
+	broken := &fakeSender{failWith: &smtp.Failure{Code: smtp.CodeAuth, Err: cause}}
+	w := &Worker{Store: s, Sender: broken}
 	res, err := w.RunOnce(ctx)
 	if err != nil {
 		t.Fatalf("run: %v", err)
@@ -151,15 +208,126 @@ func TestWorkerLeavesFailedPending(t *testing.T) {
 	if res.Failed != 1 {
 		t.Fatalf("failed = %d, want 1", res.Failed)
 	}
+	if len(broken.sent) != 0 {
+		t.Fatalf("a failing transport recorded %d sends, want 0", len(broken.sent))
+	}
 
-	// Still pending: the next pass, with a working transport, sends it.
-	w.Sender = &fakeSender{}
+	failed := readRow(t, s, id)
+	if !failed.Pending {
+		t.Fatal("a failed send must stay pending: submission_send_at was cleared")
+	}
+	if failed.Accepted {
+		t.Fatal("a failed send must not be marked accepted")
+	}
+	if failed.Failure == nil {
+		t.Fatal("send_failure is unset, so an operator cannot see why it is stuck")
+	}
+	if *failed.Failure != "auth" {
+		t.Fatalf("send_failure = %q, want the code %q, not the cause", *failed.Failure, "auth")
+	}
+	if failed.FailedAt == nil {
+		t.Fatal("send_failed_at is unset")
+	}
+	if n := countMessages(t, s, accountID); n != 1 {
+		t.Fatalf("account holds %d messages after one failed send, want 1", n)
+	}
+
+	// Next pass with a working transport: it goes, and the failure goes with it.
+	working := &fakeSender{}
+	w.Sender = working
 	res, err = w.RunOnce(ctx)
 	if err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 	if res.Sent != 1 {
 		t.Fatalf("retry sent %d, want 1", res.Sent)
+	}
+	if len(working.sent) != 1 {
+		t.Fatalf("transport saw %d messages, want 1", len(working.sent))
+	}
+
+	sent := readRow(t, s, id)
+	if sent.Pending {
+		t.Fatal("an accepted send must leave the queue, but submission_send_at is still set")
+	}
+	if !sent.Accepted {
+		t.Fatal("provider_accepted_at is unset after a successful send")
+	}
+	if sent.Failure != nil {
+		t.Fatalf("send_failure = %q, want nil: the send that stored it succeeded", *sent.Failure)
+	}
+	if sent.FailedAt != nil {
+		t.Fatalf("send_failed_at = %q, want nil beside provider_accepted_at", *sent.FailedAt)
+	}
+	if n := countMessages(t, s, accountID); n != 1 {
+		t.Fatalf("account holds %d messages, want 1: a retry must not insert a row", n)
+	}
+
+	// And a third pass delivers nothing again.
+	res, err = w.RunOnce(ctx)
+	if err != nil {
+		t.Fatalf("third run: %v", err)
+	}
+	if res.Sent != 0 || res.Failed != 0 {
+		t.Fatalf("third pass sent=%d failed=%d, want 0 and 0", res.Sent, res.Failed)
+	}
+	if len(working.sent) != 1 {
+		t.Fatalf("transport saw %d messages after a third pass, want 1: the message went twice", len(working.sent))
+	}
+}
+
+// A credential the server cannot open is a stage, not a sentence: the stored word
+// has to point an operator at APP_ENCRYPTION_KEY.
+func TestWorkerRecordsACredentialItCannotOpen(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(ctx, testDSN())
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer s.Close()
+
+	mailbox, accountID := fixture(t, s)
+	if _, err := s.DB().Exec(ctx,
+		`UPDATE account SET smtp_password = 'enc:v1:sealed' WHERE id = $1`, accountID); err != nil {
+		t.Fatalf("set password: %v", err)
+	}
+	// This test leaves a submission pending on purpose, and the worker reads every
+	// pending row in the database: a leftover here would hand its sealed password
+	// to the next test's worker. The fixture deletes the user, not the message.
+	t.Cleanup(func() {
+		_, _ = s.DB().Exec(context.Background(), `DELETE FROM message WHERE account_id = $1`, accountID)
+	})
+	id, err := s.SaveMessage(ctx, mailbox, accountID, 1, mailparse.Parsed{
+		Subject: "Sealed", To: []string{"you@example.test"}, Text: "x", Date: time.Now(),
+	})
+	if err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	if err := s.MarkSubmission(ctx, accountID, id, 0); err != nil {
+		t.Fatalf("mark: %v", err)
+	}
+
+	sender := &fakeSender{}
+	w := &Worker{Store: s, Sender: sender, Decrypt: func(string) (string, error) {
+		return "", errors.New("cipher: message authentication failed for this key")
+	}}
+	res, err := w.RunOnce(ctx)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if res.Failed != 1 {
+		t.Fatalf("failed = %d, want 1", res.Failed)
+	}
+	if len(sender.sent) != 0 {
+		t.Fatal("a credential that will not open must not reach the transport")
+	}
+
+	row := readRow(t, s, id)
+	if !row.Pending {
+		t.Fatal("the submission must stay pending for the next pass")
+	}
+	if row.Failure == nil || *row.Failure != reasonCredential {
+		t.Fatalf("send_failure = %v, want %q", row.Failure, reasonCredential)
 	}
 }
 
