@@ -63,6 +63,11 @@ FROM mailbox m JOIN account a ON a.id = m.account_id WHERE a.email = 'app@plmail
 INSERT INTO mailbox (name, full_path, is_sync_enabled, is_idle_enabled, created_at, updated_at, account_id)
 SELECT 'Archive', 'Archive', true, true, now(), now(), id FROM account WHERE email = 'app@plmail.test';
 
+INSERT INTO inbox_category (usr_id, name, created_at, updated_at)
+SELECT id, 'Primary', now(), now() FROM "user" WHERE email = 'app@plmail.test';
+INSERT INTO inbox_category (usr_id, name, created_at, updated_at)
+SELECT id, 'Receipts', now(), now() FROM "user" WHERE email = 'app@plmail.test';
+
 -- The importer writes message_location and threading; this seed inserts rows
 -- directly, so it must create the membership row the move path looks for, and
 -- the thread the message belongs to.
@@ -189,6 +194,11 @@ esac
 imp_body="{\"using\":[\"urn:ietf:params:jmap:core\",\"urn:ietf:params:jmap:mail\"],\"methodCalls\":[[\"Email/import\",{\"accountId\":\"1\",\"emails\":{\"e1\":{\"blobId\":\"${BLOB}\",\"mailboxIds\":{\"1\":true}}}},\"r1\"]]}"
 imp="$(curl -s -u "app@plmail.test:${TOKEN}" -H 'Content-Type: application/json' -d "$imp_body" "${BASE}/jmap/api/")"
 printf '%s' "$imp" | grep -q '"created".*"e1"' && ok "Email/import created the message" || fail "import refused: ${imp:0:300}"
+
+tabs_body='{"using":["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"],"methodCalls":[["InboxTab/get",{"accountId":"1"},"t1"],["UnifiedInbox/get",{"accountId":"1"},"u1"]]}'
+tabs="$(curl -s -u "app@plmail.test:${TOKEN}" -H 'Content-Type: application/json' -d "$tabs_body" "${BASE}/jmap/api/")"
+printf '%s' "$tabs" | grep -q '"Primary"' && ok "InboxTab/get listed the tabs" || fail "no tabs: ${tabs:0:300}"
+printf '%s' "$tabs" | grep -q '"UnifiedInbox/get"' && ok "UnifiedInbox/get answered" || fail "no unified inbox: ${tabs:0:300}"
 
 printf '\n'
 if [ "$FAILED" -ne 0 ]; then printf 'APP CHECK FAILED\n'; exit 1; fi
