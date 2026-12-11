@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/muava12/pl_mail/server/internal/enc"
 	"github.com/muava12/pl_mail/server/internal/smtp"
 	"github.com/muava12/pl_mail/server/internal/store"
 )
@@ -19,6 +20,10 @@ type Worker struct {
 	Store  *store.Store
 	Sender smtp.Sender
 	Limit  int
+
+	// Decrypt opens an account's stored credential. Nil means the reference's
+	// enc:v1 format via APP_ENCRYPTION_KEY; a test can pass its own.
+	Decrypt func(string) (string, error)
 }
 
 // Result is what one pass did, so a caller can log or assert it.
@@ -52,12 +57,29 @@ func (w *Worker) RunOnce(ctx context.Context) (Result, error) {
 			continue
 		}
 
+		password := p.SMTPPass
+		if enc.HasPrefix(password) {
+			decrypt := w.Decrypt
+			if decrypt == nil {
+				decrypt = enc.Open
+			}
+			opened, derr := decrypt(password)
+			if derr != nil {
+				// A credential we cannot open must stop the send and say why: the
+				// alternative is an auth failure every 30 seconds forever.
+				_ = w.Store.MarkSubmissionFailed(ctx, p.MessageID, "cannot open credential: "+derr.Error())
+				result.Failed++
+				continue
+			}
+			password = opened
+		}
+
 		raw := BuildRaw(p)
 		cfg := smtp.Config{
 			Host:       p.SMTPHost,
 			Port:       p.SMTPPort,
 			Username:   p.SMTPUser,
-			Password:   p.SMTPPass,
+			Password:   password,
 			Encryption: p.SMTPMode,
 			From:       p.From,
 			To:         p.To,

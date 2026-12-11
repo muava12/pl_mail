@@ -162,3 +162,57 @@ func TestWorkerLeavesFailedPending(t *testing.T) {
 		t.Fatalf("retry sent %d, want 1", res.Sent)
 	}
 }
+
+func TestWorkerOpensAnEncryptedCredential(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(ctx, testDSN())
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer s.Close()
+
+	mailbox, accountID := fixture(t, s)
+	// The reference stores enc:v1:... ; this row gets a value the stub can open.
+	if _, err := s.DB().Exec(ctx,
+		`UPDATE account SET smtp_password = 'enc:v1:stub' WHERE id = $1`, accountID); err != nil {
+		t.Fatalf("set password: %v", err)
+	}
+	id, err := s.SaveMessage(ctx, mailbox, accountID, 1, mailparse.Parsed{
+		Subject: "Encrypted credential", To: []string{"you@example.test"}, Text: "x", Date: time.Now(),
+	})
+	if err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	if err := s.MarkSubmission(ctx, accountID, id); err != nil {
+		t.Fatalf("mark: %v", err)
+	}
+
+	seen := ""
+	w := &Worker{
+		Store:  s,
+		Sender: &captureSender{onSend: func(pw string) { seen = pw }},
+		Decrypt: func(v string) (string, error) {
+			if v != "enc:v1:stub" {
+				t.Fatalf("worker asked to open %q", v)
+			}
+			return "opened-password", nil
+		},
+	}
+	res, err := w.RunOnce(ctx)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if res.Sent != 1 {
+		t.Fatalf("sent = %d, want 1", res.Sent)
+	}
+	if seen != "opened-password" {
+		t.Fatalf("transport saw password %q, want the opened one", seen)
+	}
+}
+
+type captureSender struct{ onSend func(password string) }
+
+func (c *captureSender) Send(_ context.Context, cfg smtp.Config, _ []byte) error {
+	c.onSend(cfg.Password)
+	return nil
+}
