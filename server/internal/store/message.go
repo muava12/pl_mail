@@ -19,6 +19,8 @@ import (
 // plmail_message_search_vector() trigger, so search behaviour stays the
 // reference's, not a second implementation.
 func (s *Store) SaveMessage(ctx context.Context, mailboxID, accountID int32, uid uint32, p mailparse.Parsed) (int32, error) {
+	p = normalizeUTF8(p)
+
 	to, err := json.Marshal(emptyIfNil(p.To))
 	if err != nil {
 		return 0, fmt.Errorf("marshal to: %w", err)
