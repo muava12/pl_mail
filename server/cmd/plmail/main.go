@@ -25,6 +25,7 @@ import (
 	"github.com/muava12/pl_mail/server/internal/auth"
 	"github.com/muava12/pl_mail/server/internal/blob"
 	"github.com/muava12/pl_mail/server/internal/calendar"
+	"github.com/muava12/pl_mail/server/internal/contacts"
 	"github.com/muava12/pl_mail/server/internal/imap"
 	calendarjmap "github.com/muava12/pl_mail/server/internal/jmap/calendar"
 	mailjmap "github.com/muava12/pl_mail/server/internal/jmap/mail"
@@ -67,6 +68,13 @@ func main() {
 	// that disappeared as vanished instead of deleting them.
 	if len(os.Args) > 1 && os.Args[1] == "sweep" {
 		sweepMailbox(os.Args[2:])
+		return
+	}
+
+	// `plmail contacts-import` reads one CardDAV address book into the contact
+	// tables. Credentials come from the environment, never from a flag.
+	if len(os.Args) > 1 && os.Args[1] == "contacts-import" {
+		contactsImport(os.Args[2:])
 		return
 	}
 
@@ -284,6 +292,12 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 	// The mail list's search box reads its rows here, for the reason the month
 	// view does: it runs Email/query then SearchSnippet/get inside this process.
 	mux.HandleFunc("GET /api/mail/search", guard(handleMailSearch(handler, defaultAccount)))
+	// The composer's address autocomplete reads the contact tables the CardDAV
+	// importer wrote, for the reason the search box is a route of its own: the
+	// browser holds no app password, so the JMAP surface cannot be its source.
+	// The query is scoped to the signed-in person, never to the default account.
+	mux.HandleFunc("GET /api/contacts/autocomplete",
+		guard(handleContactAutocomplete(&contacts.Reader{Pool: st.DB()}, sessions, authService)))
 	mux.Handle("GET /assets/", http.StripPrefix("/assets/", ui.Assets()))
 	// Not "GET /": the JMAP library registers method-less "/jmap/api/", and Go's
 	// mux refuses a route that is more specific in method yet more general in
@@ -563,6 +577,82 @@ func sessionUser(r *http.Request, sessions *auth.Sessions, svc *auth.Service) (a
 func handleHealthz(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = w.Write([]byte("ok"))
+}
+
+// handleContactAutocomplete answers GET /api/contacts/autocomplete?q=…
+//
+// The rows are the addresses the CardDAV importer wrote, ranked in the package
+// that owns the ordering rule. The owner comes from the session cookie and not
+// from a query parameter: an address book belongs to one person, and a route that
+// took an id would let any signed-in person read another's contacts.
+func handleContactAutocomplete(reader *contacts.Reader, sessions *auth.Sessions, svc *auth.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		user, ok := sessionUser(r, sessions, svc)
+		if !ok {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Sign in first."})
+			return
+		}
+
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+
+		suggestions, err := reader.Suggest(ctx, user.ID, r.URL.Query().Get("q"))
+		if err != nil {
+			log.Printf("contacts autocomplete: %v", err)
+			writeJSON(w, http.StatusServiceUnavailable,
+				map[string]string{"error": "The address book is not answering."})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"suggestions": suggestions})
+	}
+}
+
+// contactsImport reads one CardDAV address book into the contact tables.
+//
+// Credentials arrive in CARDDAV_USER and CARDDAV_PASSWORD, never in a flag, so
+// they cannot land in shell history. The report is the importer's own answer:
+// what it added, what it left alone, and every address two contacts share.
+func contactsImport(args []string) {
+	fs := flag.NewFlagSet("contacts-import", flag.ExitOnError)
+	bookURL := fs.String("book", os.Getenv("CARDDAV_BOOK_URL"), "CardDAV collection url")
+	name := fs.String("name", "", "label for the address book")
+	userID := fs.Int("user", 0, "the user the contacts belong to")
+	_ = fs.Parse(args)
+
+	username := os.Getenv("CARDDAV_USER")
+	password := os.Getenv("CARDDAV_PASSWORD")
+	if *bookURL == "" || username == "" || password == "" || *userID == 0 {
+		log.Fatal("contacts-import: set CARDDAV_BOOK_URL, CARDDAV_USER, CARDDAV_PASSWORD and pass -user")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		log.Fatalf("contacts-import: %v", err)
+	}
+	defer st.Close()
+
+	client := &contacts.Client{BookURL: *bookURL, Username: username, Password: password}
+	resources, err := client.Book(ctx)
+	if err != nil {
+		log.Fatalf("contacts-import: %v", err)
+	}
+
+	importer := &contacts.Importer{Pool: st.DB()}
+	result, err := importer.Import(ctx, contacts.Book{
+		Owner:    int32(*userID),
+		RemoteID: *bookURL,
+		Name:     *name,
+	}, resources)
+	if err != nil {
+		log.Fatalf("contacts-import: %v", err)
+	}
+
+	out, _ := json.MarshalIndent(result, "", "  ")
+	log.Printf("contacts-import: book %d: %d added, %d updated, %d unchanged, %d duplicate address(es)\n%s",
+		result.BookID, result.Added, result.Updated, result.Unchanged, len(result.Duplicates), out)
 }
 
 // monthOccurrence is one instance as the month grid draws it. Start and End are

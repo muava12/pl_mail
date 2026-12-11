@@ -1,0 +1,8 @@
+BEGIN:VCARD
+VERSION:3.0
+UID:grace-1
+FN:Grace Hopper
+N:Hopper;Grace;Brewster;Rear Admiral;
+EMAIL;TYPE=INTERNET;TYPE=WORK;TYPE=PREF:grace@navy.example
+NOTE:a note this package does not read, with a colon: and a comma
+END:VCARD

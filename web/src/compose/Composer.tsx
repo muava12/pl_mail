@@ -16,6 +16,7 @@ import {
   type ReactNode,
 } from 'react'
 import { ApiError } from '../auth/api'
+import { AddressField } from './autocomplete'
 import { drafts, formatRecipients, parseRecipients, type Draft } from './api'
 
 type Editor = {
@@ -184,14 +185,15 @@ function Composer({ editor, setEditor, status, setStatus, error, setError, onWri
 
       <label className="composer-field">
         <span>To</span>
-        <input
-          type="text"
+        {/* The field suggests the addresses the CardDAV import wrote; the server
+            ranks them, so this is one component and no ordering rule. */}
+        <AddressField
           name="to"
-          data-testid="compose-to"
+          testId="compose-to"
           placeholder="name@example.com"
           value={editor.to}
           disabled={locked}
-          onChange={(event) => field({ to: event.target.value })}
+          onChange={(to) => field({ to })}
         />
       </label>
 

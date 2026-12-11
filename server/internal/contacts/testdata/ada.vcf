@@ -1,0 +1,11 @@
+BEGIN:VCARD
+VERSION:4.0
+UID:urn:uuid:3f1c0a2e-1b44-4b64-9c2d-1f2b7c7b1a01
+FN:Ada Lovelace
+N:Lovelace;Ada;Augusta;Countess;
+NICKNAME:Ada
+ORG:Analytical Engines Ltd;Mathematics
+TITLE:Mathematician
+EMAIL;TYPE=work;PREF=1:ada@analytical.example
+EMAIL;TYPE=home:ada@home.example
+END:VCARD
