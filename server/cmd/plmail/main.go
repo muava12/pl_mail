@@ -8,7 +8,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"flag"
 	"io"
@@ -244,7 +243,6 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 		},
 	}
 	attachments.Register(mux)
-	mux.HandleFunc("GET /healthz", handleHealthz)
 	// The browser signs in with a password and gets a sealed cookie; a mail
 	// client keeps using an app password on the JMAP surface above. Neither
 	// surface accepts the other's credential.
@@ -301,6 +299,15 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 	mux.HandleFunc("GET /api/contacts/autocomplete", guard(func(w http.ResponseWriter, r *http.Request, user auth.User) {
 		handleContactAutocomplete(&contacts.Reader{Pool: st.DB()}, user)(w, r)
 	}))
+	registerWebRoutes(mux, ui)
+	return mux, nil
+}
+
+// registerWebRoutes puts the health check, the built assets and the React shell on
+// the mux. buildMux and its test both call it, so the test drives the routes the
+// binary serves.
+func registerWebRoutes(mux *http.ServeMux, ui *webui.Handler) {
+	mux.HandleFunc("GET /healthz", handleHealthz)
 	mux.Handle("GET /assets/", http.StripPrefix("/assets/", ui.Assets()))
 	// Not "GET /": the JMAP surface registers a method-less "/jmap/" prefix, and
 	// Go's mux refuses a route that is more specific in method yet more general in
@@ -312,7 +319,6 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 		}
 		ui.Shell(w, r)
 	})
-	return mux, nil
 }
 
 // maxJMAPRequest caps the body the scoping check reads before the library reads
@@ -695,16 +701,6 @@ func refreshFlags(args []string) {
 	log.Printf("refresh-flags done: %d messages, %d seen on the server", len(uids), seen)
 }
 
-func newMux(ui *webui.Handler) *http.ServeMux {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", handleHealthz)
-	mux.HandleFunc("GET /.well-known/jmap", handleSession)
-	mux.HandleFunc("GET /jmap/session", handleSession)
-	mux.Handle("GET /assets/", http.StripPrefix("/assets/", ui.Assets()))
-	mux.HandleFunc("GET /", ui.Shell)
-	return mux
-}
-
 // mailSurface carries what a mail handler needs. A handler is built from it once
 // per request, for the accounts that request proved it owns.
 type mailSurface struct {
@@ -1052,79 +1048,8 @@ func handleCalendarMonth(reader *calendar.Reader, accountID int32) http.HandlerF
 	}
 }
 
-// jmapSession is the subset of RFC 8620 section 2 that a client reads to find
-// the API. Accounts and capabilities stay minimal until P03 fills them.
-type jmapSession struct {
-	Capabilities    map[string]any    `json:"capabilities"`
-	Accounts        map[string]any    `json:"accounts"`
-	PrimaryAccounts map[string]string `json:"primaryAccounts"`
-	Username        string            `json:"username"`
-	APIURL          string            `json:"apiUrl"`
-	DownloadURL     string            `json:"downloadUrl"`
-	UploadURL       string            `json:"uploadUrl"`
-	EventSourceURL  string            `json:"eventSourceUrl"`
-	State           string            `json:"state"`
-}
-
-func handleSession(w http.ResponseWriter, r *http.Request) {
-	if !hasAppPassword(r) {
-		w.Header().Set("WWW-Authenticate", `Basic realm="plMail JMAP"`)
-		writeProblem(w, http.StatusUnauthorized, "urn:ietf:params:jmap:error:unauthorized", "Invalid or revoked app password.")
-		return
-	}
-	session := jmapSession{
-		Capabilities: map[string]any{
-			"urn:ietf:params:jmap:core": map[string]any{
-				"maxSizeUpload":      50_000_000,
-				"maxSizeRequest":     262_144,
-				"maxConcurrentCalls": 20,
-				"maxRequestSize":     1_048_576,
-				"maxUploadSize":      50_000_000,
-			},
-		},
-		Accounts:        map[string]any{},
-		PrimaryAccounts: map[string]string{},
-		Username:        "scaffold",
-		APIURL:          "/jmap/api",
-		DownloadURL:     "/jmap/download/{accountId}/{blobId}/{name}?accept={type}",
-		UploadURL:       "/jmap/upload/{accountId}/",
-		EventSourceURL:  "/jmap/eventsource/?types={types}&closeafter={closeafter}&ping={ping}",
-		State:           "0",
-	}
-	writeJSON(w, http.StatusOK, session)
-}
-
-// hasAppPassword accepts a Bearer token or a Basic credential whose password
-// starts with plmail_, the shape of an app password. P03 verifies it against
-// the SHA-256 digest stored per user.
-func hasAppPassword(r *http.Request) bool {
-	auth := r.Header.Get("Authorization")
-	if strings.HasPrefix(auth, "Bearer ") {
-		return strings.HasPrefix(strings.TrimPrefix(auth, "Bearer "), "plmail_")
-	}
-	if strings.HasPrefix(auth, "Basic ") {
-		decoded, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(auth, "Basic "))
-		if err != nil {
-			return false
-		}
-		_, password, found := strings.Cut(string(decoded), ":")
-		return found && strings.HasPrefix(password, "plmail_")
-	}
-	return false
-}
-
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
-}
-
-func writeProblem(w http.ResponseWriter, status int, typ, detail string) {
-	w.Header().Set("Content-Type", "application/problem+json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"type":   typ,
-		"status": status,
-		"detail": detail,
-	})
 }

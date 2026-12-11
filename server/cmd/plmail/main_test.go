@@ -39,13 +39,17 @@ func fixtureWebroot(t *testing.T) string {
 	return root
 }
 
+// newTestServer serves the web routes buildMux registers, without the database
+// buildMux opens: the shell, its assets and the health check need none.
 func newTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	ui, err := webui.New(fixtureWebroot(t))
 	if err != nil {
 		t.Fatalf("webui.New: %v", err)
 	}
-	return httptest.NewServer(newMux(ui))
+	mux := http.NewServeMux()
+	registerWebRoutes(mux, ui)
+	return httptest.NewServer(mux)
 }
 
 func TestHealthz(t *testing.T) {
@@ -59,59 +63,6 @@ func TestHealthz(t *testing.T) {
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("got status %d, want 200", res.StatusCode)
-	}
-}
-
-func TestSessionRequiresAppPassword(t *testing.T) {
-	s := newTestServer(t)
-	defer s.Close()
-
-	for name, header := range map[string]string{
-		"no auth":     "",
-		"jwt bearer":  "Bearer eyJh.b25l.c3Ry",
-		"plain basic": "Basic " + base64.StdEncoding.EncodeToString([]byte("me@example.com:horse")),
-	} {
-		req, _ := http.NewRequest(http.MethodGet, s.URL+"/.well-known/jmap", nil)
-		if header != "" {
-			req.Header.Set("Authorization", header)
-		}
-		res, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		if res.StatusCode != http.StatusUnauthorized {
-			t.Fatalf("%s: got status %d, want 401", name, res.StatusCode)
-		}
-		if ctype := res.Header.Get("Content-Type"); !strings.HasPrefix(ctype, "application/problem+json") {
-			t.Fatalf("%s: got content type %q, want application/problem+json", name, ctype)
-		}
-		res.Body.Close()
-	}
-}
-
-func TestSessionWithAppPassword(t *testing.T) {
-	s := newTestServer(t)
-	defer s.Close()
-
-	req, _ := http.NewRequest(http.MethodGet, s.URL+"/.well-known/jmap", nil)
-	req.Header.Set("Authorization", "Bearer plmail_deadbeef")
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("GET session: %v", err)
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("got status %d, want 200", res.StatusCode)
-	}
-	var session jmapSession
-	if err := json.NewDecoder(res.Body).Decode(&session); err != nil {
-		t.Fatalf("decode session: %v", err)
-	}
-	if session.APIURL != "/jmap/api" {
-		t.Fatalf("got apiUrl %q, want /jmap/api", session.APIURL)
-	}
-	if _, ok := session.Capabilities["urn:ietf:params:jmap:core"]; !ok {
-		t.Fatalf("missing core capability, got %v", session.Capabilities)
 	}
 }
 
