@@ -39,8 +39,9 @@ type Source interface {
 
 // Fetched is one raw message from a Source.
 type Fetched struct {
-	UID uint32
-	Raw []byte
+	UID   uint32
+	Raw   []byte
+	Flags []string
 }
 
 // Importer drives one mailbox to a complete import.
@@ -136,6 +137,20 @@ func (im *Importer) Run(ctx context.Context, mailboxID int32) error {
 			messageID, err := im.Store.SaveMessage(ctx, mailboxID, ledger.AccountID, uid, parsed)
 			if err != nil {
 				return err
+			}
+			// The server is the source of truth for read and starred state, so the
+			// import carries those flags in rather than guessing from a header.
+			for _, f := range fetched.Flags {
+				switch f {
+				case "\\Seen":
+					if _, err := im.Store.SetSeen(ctx, ledger.AccountID, messageID, true); err != nil {
+						return fmt.Errorf("set seen uid %d: %w", uid, err)
+					}
+				case "\\Flagged":
+					if err := im.Store.SetStarred(ctx, ledger.AccountID, messageID, true); err != nil {
+						return fmt.Errorf("set starred uid %d: %w", uid, err)
+					}
+				}
 			}
 			// Sanitising is a second step for the same reason the reference does it
 			// after flush: a cid: reference needs the part id, which only exists

@@ -162,10 +162,12 @@ func (c *Client) Fetch(_ context.Context, uid uint32) (sync.Fetched, error) {
 
 	cmd := c.c.Fetch(set, &goimap.FetchOptions{
 		UID:         true,
+		Flags:       true,
 		BodySection: []*goimap.FetchItemBodySection{{}},
 	})
 
 	var raw []byte
+	var flags []string
 	seen := false
 	for {
 		msg := cmd.Next()
@@ -182,6 +184,10 @@ func (c *Client) Fetch(_ context.Context, uid uint32) (sync.Fetched, error) {
 			return sync.Fetched{}, fmt.Errorf("uid %d returned no body", uid)
 		}
 		raw = append(raw, buf.BodySection[0].Bytes...)
+		flags = flags[:0]
+		for _, f := range buf.Flags {
+			flags = append(flags, string(f))
+		}
 		seen = true
 	}
 	if err := cmd.Close(); err != nil {
@@ -190,5 +196,5 @@ func (c *Client) Fetch(_ context.Context, uid uint32) (sync.Fetched, error) {
 	if !seen {
 		return sync.Fetched{}, fmt.Errorf("uid %d not found in %s", uid, c.mailbox)
 	}
-	return sync.Fetched{UID: uid, Raw: raw}, nil
+	return sync.Fetched{UID: uid, Raw: raw, Flags: flags}, nil
 }

@@ -45,6 +45,13 @@ func main() {
 		return
 	}
 
+	// `plmail sweep` compares one mailbox with the server and marks the messages
+	// that disappeared as vanished instead of deleting them.
+	if len(os.Args) > 1 && os.Args[1] == "sweep" {
+		sweepMailbox(os.Args[2:])
+		return
+	}
+
 	// `plmail import` drives the resumable importer against a mailbox. `--fake`
 	// uses an in-memory source, which is what the kill -9 proof drives.
 	if len(os.Args) > 1 && os.Args[1] == "import" {
@@ -264,6 +271,54 @@ func imapImport(args []string) {
 		log.Fatalf("imap-import: %v", err)
 	}
 	log.Printf("imap-import done: mailbox %d top=%d messages=%d", *mailboxID, ledger.LastSeenUID, count)
+}
+
+// sweepMailbox marks messages that left the server as vanished, then refreshes
+// the folder counters.
+func sweepMailbox(args []string) {
+	fs := flag.NewFlagSet("sweep", flag.ExitOnError)
+	host := fs.String("host", envOr("IMAP_HOST", ""), "IMAP host")
+	port := fs.String("port", envOr("IMAP_PORT", "993"), "IMAP port")
+	mailboxName := fs.String("mailbox", envOr("IMAP_MAILBOX", "INBOX"), "mailbox to sweep")
+	mailboxID := fs.Int("mailbox-id", 0, "row id in the mailbox table")
+	_ = fs.Parse(args)
+
+	user := os.Getenv("IMAP_USER")
+	password := os.Getenv("IMAP_PASSWORD")
+	if *host == "" || user == "" || password == "" || *mailboxID == 0 {
+		log.Fatal("sweep: set IMAP_HOST, IMAP_USER, IMAP_PASSWORD and pass -mailbox-id")
+	}
+
+	ctx := context.Background()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		log.Fatalf("sweep: %v", err)
+	}
+	defer st.Close()
+
+	client, err := imap.DialTLS(net.JoinHostPort(*host, *port), user, password, *mailboxName)
+	if err != nil {
+		log.Fatalf("sweep: %v", err)
+	}
+	defer client.Close()
+
+	uids, err := client.UIDs(ctx, 1, ^uint32(0), 0)
+	if err != nil {
+		log.Fatalf("sweep: %v", err)
+	}
+	keep := make(map[uint32]struct{}, len(uids))
+	for _, u := range uids {
+		keep[u] = struct{}{}
+	}
+
+	marked, err := st.MarkVanished(ctx, int32(*mailboxID), keep)
+	if err != nil {
+		log.Fatalf("sweep: %v", err)
+	}
+	if err := st.RefreshMailboxCounts(ctx, int32(*mailboxID)); err != nil {
+		log.Fatalf("sweep: %v", err)
+	}
+	log.Printf("sweep done: on server %d, vanished now %d", len(uids), marked)
 }
 
 func newMux(ui *webui.Handler) *http.ServeMux {
