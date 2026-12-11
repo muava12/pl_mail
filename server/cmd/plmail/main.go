@@ -21,6 +21,8 @@ import (
 	jmapserver "github.com/yno9/go-jmapserver"
 
 	mailjmap "github.com/muava12/pl_mail/server/internal/jmap/mail"
+	"github.com/muava12/pl_mail/server/internal/sendqueue"
+	"github.com/muava12/pl_mail/server/internal/smtp"
 	"github.com/muava12/pl_mail/server/internal/store"
 	"github.com/muava12/pl_mail/server/internal/sync"
 	"github.com/muava12/pl_mail/server/internal/webui"
@@ -151,6 +153,19 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 			return jmap.ID(strconv.Itoa(int(accounts[0].ID))), true
 		},
 	}
+
+	// The queue drains behind the API: EmailSubmission/set records intent, this
+	// worker transmits it. Each pass is idempotent — an accepted row is never
+	// resent — so a crash costs a retry, not a duplicate.
+	worker := &sendqueue.Worker{Store: st, Sender: smtp.Client{}}
+	go func() {
+		for {
+			if _, werr := worker.RunOnce(context.Background()); werr != nil {
+				log.Printf("sendqueue: %v", werr)
+			}
+			time.Sleep(30 * time.Second)
+		}
+	}()
 
 	mux := jmapserver.NewMux(cfg, handler, hub)
 	mux.HandleFunc("GET /healthz", handleHealthz)
