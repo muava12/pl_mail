@@ -1,4 +1,6 @@
 import { NavLink, Route, Routes } from 'react-router-dom'
+import { AuthGate, useAuth } from './auth/AuthGate'
+import { AppPasswords } from './ui/AppPasswords'
 import { CalendarMonth } from './ui/CalendarMonth'
 import { CalendarPane } from './ui/CalendarPane'
 import { INBOX_ROWS } from './ui/fixtures'
@@ -9,6 +11,9 @@ import { ThreadView } from './ui/ThreadView'
 import { threadFixture } from './ui/thread-fixtures'
 
 function TopBar() {
+  const { user } = useAuth()
+  const initial = (user.nameFirst || user.email).slice(0, 1).toUpperCase()
+
   return (
     <header className="topbar">
       <button className="icon-btn" aria-label="Menu">
@@ -43,9 +48,9 @@ function TopBar() {
         <button className="icon-btn" aria-label="Refresh">
           <Icons.Refresh />
         </button>
-        <button className="avatar" aria-label="Account">
-          E
-        </button>
+        <NavLink className="avatar" to="/settings" aria-label={`Account: ${user.email}`}>
+          {initial}
+        </NavLink>
       </div>
     </header>
   )
@@ -66,7 +71,20 @@ function MobileChips() {
   )
 }
 
+/**
+ * The app draws only for a signed-in person. AuthGate asks the server first, so
+ * a server without an owner shows the setup form and a signed-out browser shows
+ * the login form instead of a mailbox it cannot read.
+ */
 export function App() {
+  return (
+    <AuthGate>
+      <Shell />
+    </AuthGate>
+  )
+}
+
+function Shell() {
   return (
     <div className="app">
       <TopBar />
@@ -81,7 +99,7 @@ export function App() {
             element={<ThreadView subject={threadFixture.subject} messages={threadFixture.messages} />}
           />
           <Route path="/calendar" element={<CalendarMonth />} />
-          <Route path="/settings" element={<MailList empty="Settings arrive in P14." />} />
+          <Route path="/settings" element={<AppPasswords />} />
           <Route path="*" element={<MailList empty="Nothing at this address." />} />
         </Routes>
         <CalendarPane />

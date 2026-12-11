@@ -102,3 +102,30 @@ func TestManifestWithoutEntryIsAnError(t *testing.T) {
 		t.Fatal("want an error when the manifest has no entry chunk")
 	}
 }
+
+// An API path must read 404, never the HTML shell: a JSON client that mistypes a
+// route cannot parse a page, and the shell would hand it one with status 200.
+func TestShellDoesNotAnswerAPIPaths(t *testing.T) {
+	h, err := New(fixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/api/nope", "/api/auth/session/nope", "/api/", "/jmap/nope", "/healthz/nope"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		h.Shell(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s -> %d, want 404", path, rec.Code)
+		}
+		if strings.Contains(rec.Body.String(), "<html") {
+			t.Errorf("GET %s answered the shell", path)
+		}
+	}
+
+	// A client-side route still gets the shell, or a hard reload of it breaks.
+	rec := httptest.NewRecorder()
+	h.Shell(rec, httptest.NewRequest(http.MethodGet, "/threads", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "<html") {
+		t.Errorf("GET /threads -> %d, want the shell", rec.Code)
+	}
+}
