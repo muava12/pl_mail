@@ -6,10 +6,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"flag"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -165,24 +167,9 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 		return nil, err
 	}
 
-	accounts, err := st.AccountsList(ctx)
-	if err != nil {
-		st.Close()
-		return nil, err
-	}
-	list := make([]jmapserver.Account, 0, len(accounts))
-	for _, a := range accounts {
-		list = append(list, jmapserver.Account{ID: jmap.ID(strconv.Itoa(int(a.ID))), Name: a.Email})
-	}
-
 	// A hub turns on the library's /jmap/eventsource route. Without it a client
 	// has to poll; with it the app hears about a change once.
 	hub := jmapserver.NewHub()
-
-	defaultAccount := int32(0)
-	if len(accounts) > 0 {
-		defaultAccount = accounts[0].ID
-	}
 
 	// One blob directory for both halves of the same file: a part row holds the
 	// name the store wrote, and the routes read it back. Two stores with the same
@@ -190,36 +177,40 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 	blobs := &blob.Store{Dir: envOr("PLMAIL_BLOB_DIR", "var/uploads")}
 	st.Blobs = blobs
 
-	handler := &mailjmap.Handler{
-		Store:          st,
-		AccountList:    list,
-		Notify:         hub.Notify,
-		Blobs:          blobs,
-		DefaultAccount: defaultAccount,
+	sessionKey, stable, err := auth.KeyFromEnv()
+	if err != nil {
+		st.Close()
+		return nil, err
+	}
+	if !stable {
+		log.Printf("auth: sessions live in this process only; set APP_ENCRYPTION_KEY to keep them across a restart")
+	}
+	sessions := auth.NewSessions(sessionKey)
+	authService := auth.NewService(st.DB())
+
+	// No account list is decided here. Every request reads the accounts its
+	// credential owns, so an account created after this process started answers
+	// on the next call instead of 401 forever (issue #52). A server with no
+	// account yet says so once, loudly enough to find in the log, and then keeps
+	// answering 401 until first-run setup creates one.
+	if known, err := st.AccountsList(ctx); err != nil {
+		st.Close()
+		return nil, err
+	} else if len(known) == 0 {
+		log.Printf("jmap: no mail account exists yet; every JMAP request answers 401 until one is created")
 	}
 
-	// The calendar slice answers CalendarEvent/* from the frozen calendar tables.
-	// The library takes one Handler for every method, so a router carries both
-	// packages; it forwards the blob methods too, which keeps /jmap/upload/
-	// registered.
+	// The mail and calendar handlers answer for the accounts one request proved
+	// it owns, so they are built per request rather than once at boot.
+	mail := &mailSurface{Store: st, Blobs: blobs, Notify: hub.Notify}
 	calendars := calendar.NewReader(st.DB())
-	router := &calendarjmap.Router{
-		Mail:     handler,
-		Calendar: &calendarjmap.Handler{Reader: calendars, AccountList: list},
-	}
-
-	cfg := jmapserver.Config{
-		ListenAddr: addr,
-		// The Android app and every JMAP client send an app password as a Basic
-		// credential or a Bearer token. Either way the framework hands the pair
-		// here; only the SHA-256 digest decides.
-		AuthFunc: func(username, password string) (jmap.ID, bool) {
-			account, ok := authenticate(ctx, st, accounts, username, password)
-			if !ok {
-				return "", false
-			}
-			return jmap.ID(strconv.Itoa(int(account))), true
-		},
+	surface := &jmapSurface{
+		st:        st,
+		svc:       authService,
+		mail:      mail,
+		calendars: calendars,
+		hub:       hub,
+		addr:      addr,
 	}
 
 	// The queue drains behind the API: EmailSubmission/set records intent, this
@@ -235,8 +226,13 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 		}
 	}()
 
-	mux := jmapserver.NewMux(cfg, router, hub)
-	// Attachment bytes. Registered on the same mux as the library's
+	mux := http.NewServeMux()
+	// The whole JMAP surface sits behind one handler that proves the request's
+	// credential before it reads anything: session discovery, /jmap/api/, upload,
+	// download and the event stream.
+	mux.Handle("/.well-known/jmap", surface)
+	mux.Handle("/jmap/", surface)
+	// Attachment bytes. Registered on the same mux as the JMAP surface's
 	// method-less /jmap/download/ route and more specific than it, so Go's mux
 	// sends a GET here and the library's octet-stream answer stays for every
 	// other method.
@@ -244,7 +240,7 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 		Store: st,
 		Blobs: blobs,
 		Auth: func(ctx context.Context, username, token string) (int32, bool) {
-			return authenticate(ctx, st, accounts, username, token)
+			return authenticate(ctx, st, authService, username, token)
 		},
 	}
 	attachments.Register(mux)
@@ -252,15 +248,6 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 	// The browser signs in with a password and gets a sealed cookie; a mail
 	// client keeps using an app password on the JMAP surface above. Neither
 	// surface accepts the other's credential.
-	sessionKey, stable, err := auth.KeyFromEnv()
-	if err != nil {
-		return nil, err
-	}
-	if !stable {
-		log.Printf("auth: sessions live in this process only; set APP_ENCRYPTION_KEY to keep them across a restart")
-	}
-	sessions := auth.NewSessions(sessionKey)
-	authService := auth.NewService(st.DB())
 	auth.NewHandler(authService, sessions).Register(mux)
 	// The shell paints the signed-in person's appearance from their user row, and
 	// these are the routes the settings screen saves it with.
@@ -268,17 +255,18 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 	// The composer writes a draft through the same Email/set and
 	// EmailSubmission/set the JMAP surface answers; this route is the browser's
 	// way in, and it takes the session cookie the JMAP surface refuses. The
-	// session is checked here, once, before any route can write.
+	// account comes from that session, so a signed-in person writes into the one
+	// account they own.
 	drafts := &mailjmap.Drafts{
-		Mail:    handler,
-		Account: defaultAccount,
-		Authorized: func(r *http.Request) bool {
-			cookie, err := r.Cookie(auth.CookieName)
-			if err != nil {
-				return false
+		// The routes name the account themselves, so the handler they call
+		// through carries no account list of its own.
+		Mail: mail.handler(nil),
+		Account: func(r *http.Request) (int32, bool) {
+			user, ok := sessionUser(r, sessions, authService)
+			if !ok {
+				return 0, false
 			}
-			_, err = sessions.Open(cookie.Value)
-			return err == nil
+			return viewAccount(r.Context(), authService, user)
 		},
 	}
 	drafts.Register(mux)
@@ -286,21 +274,36 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 	// the JMAP methods read. It is a read-only view route, not a second API: the
 	// browser holds no app password, so the JMAP surface cannot be its source.
 	// Both view routes read one person's mail, so both demand that person's
-	// session cookie before they read anything.
+	// session cookie and both answer only the accounts that person owns.
 	guard := requireSession(sessions, authService)
-	mux.HandleFunc("GET /api/calendar/events", guard(handleCalendarMonth(calendars, defaultAccount)))
+	mux.HandleFunc("GET /api/calendar/events", guard(func(w http.ResponseWriter, r *http.Request, user auth.User) {
+		account, ok := viewAccount(r.Context(), authService, user)
+		if !ok {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "no account to read a calendar for"})
+			return
+		}
+		handleCalendarMonth(calendars, account)(w, r)
+	}))
 	// The mail list's search box reads its rows here, for the reason the month
 	// view does: it runs Email/query then SearchSnippet/get inside this process.
-	mux.HandleFunc("GET /api/mail/search", guard(handleMailSearch(handler, defaultAccount)))
+	mux.HandleFunc("GET /api/mail/search", guard(func(w http.ResponseWriter, r *http.Request, user auth.User) {
+		accounts, err := authService.AccountsOf(r.Context(), user.ID)
+		if err != nil || len(accounts) == 0 {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "no account to read mail for"})
+			return
+		}
+		handleMailSearch(mail.handler(accounts), accounts[0].ID)(w, r)
+	}))
 	// The composer's address autocomplete reads the contact tables the CardDAV
 	// importer wrote, for the reason the search box is a route of its own: the
 	// browser holds no app password, so the JMAP surface cannot be its source.
 	// The query is scoped to the signed-in person, never to the default account.
-	mux.HandleFunc("GET /api/contacts/autocomplete",
-		guard(handleContactAutocomplete(&contacts.Reader{Pool: st.DB()}, sessions, authService)))
+	mux.HandleFunc("GET /api/contacts/autocomplete", guard(func(w http.ResponseWriter, r *http.Request, user auth.User) {
+		handleContactAutocomplete(&contacts.Reader{Pool: st.DB()}, user)(w, r)
+	}))
 	mux.Handle("GET /assets/", http.StripPrefix("/assets/", ui.Assets()))
-	// Not "GET /": the JMAP library registers method-less "/jmap/api/", and Go's
-	// mux refuses a route that is more specific in method yet more general in
+	// Not "GET /": the JMAP surface registers a method-less "/jmap/" prefix, and
+	// Go's mux refuses a route that is more specific in method yet more general in
 	// path. A method-less catch-all defers the method check to the handler.
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -310,6 +313,189 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 		ui.Shell(w, r)
 	})
 	return mux, nil
+}
+
+// maxJMAPRequest caps the body the scoping check reads before the library reads
+// the same bytes. It is the size the library advertises to a client
+// (go-jmapserver@v0.1.4 server.go:203), so a request a client was allowed to send
+// is never cut short by this check.
+const maxJMAPRequest = 10_000_000
+
+// jmapSurface answers the JMAP surface for the account a request's credential
+// proves, and for no other.
+//
+// go-jmapserver@v0.1.4 takes one Handler for the whole server, and its Handler
+// interface carries no user (server.go:58-72): the account a request proved
+// lives in a request context only the library's session route reads. A handler
+// scoped to one person therefore has to exist before the library reads the
+// request, so the library's mux is built per request from that person's
+// accounts. The cost is one small ServeMux per request; the alternative, one
+// shared handler, would have to hold mutable state and race.
+type jmapSurface struct {
+	st        *store.Store
+	svc       *auth.Service
+	mail      *mailSurface
+	calendars *calendar.Reader
+	hub       *jmapserver.Hub
+	addr      string
+}
+
+func (j *jmapSurface) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// A browser's preflight carries no credential, and the library's own CORS
+	// answer runs only after this check.
+	if r.Method == http.MethodOptions {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	username, password := credentialPair(r)
+	accounts, ok := ownedAccounts(r.Context(), j.st, j.svc, username, password)
+	if !ok {
+		// The library's own 401 shape, so a client reads one answer whether its
+		// token is wrong or its user owns no account yet.
+		w.Header().Set("WWW-Authenticate", `Bearer realm="jmap"`)
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	// A call that names an account this credential does not own is refused here,
+	// so its own type reaches the client and no handler ever sees the id. Only the
+	// method route is read: an upload carries bytes, not calls.
+	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/jmap/api/") &&
+		j.refuseForeignCalls(w, r, accounts) {
+		return
+	}
+
+	primary := jmap.ID(strconv.Itoa(int(accounts[0].ID)))
+	cfg := jmapserver.Config{
+		ListenAddr: j.addr,
+		// The pair that reaches this mux was proved for this request already.
+		// Only that exact pair passes: a second credential must not widen the
+		// scope of the answer.
+		AuthFunc: func(gotUsername, gotPassword string) (jmap.ID, bool) {
+			if gotUsername != username || gotPassword != password {
+				return "", false
+			}
+			return primary, true
+		},
+	}
+	// The calendar slice answers CalendarEvent/* from the frozen calendar tables.
+	// The library takes one Handler for every method, so a router carries both
+	// packages; it forwards the blob methods too, which keeps /jmap/upload/
+	// registered.
+	router := &calendarjmap.Router{
+		Mail:     j.mail.handler(accounts),
+		Calendar: &calendarjmap.Handler{Reader: j.calendars, AccountList: jmapAccounts(accounts)},
+	}
+	jmapserver.NewMux(cfg, router, j.hub).ServeHTTP(w, r)
+}
+
+// jmapCall is one method call as a client sent it: the method's name, the account
+// it names, and the id its response must carry.
+type jmapCall struct {
+	name      string
+	accountID string
+	callID    string
+}
+
+// refuseForeignCalls answers a request that names an account this credential
+// does not own, and reports whether it wrote that answer.
+//
+// The library sends every method error as type serverFail (server.go:245-250), so
+// accountNotFound cannot come out of a handler. The check runs before the library
+// reads the body, so a foreign id never reaches a handler at all.
+func (j *jmapSurface) refuseForeignCalls(w http.ResponseWriter, r *http.Request, accounts []auth.Account) bool {
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxJMAPRequest+1))
+	if err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return true
+	}
+	if len(body) > maxJMAPRequest {
+		// Refused rather than forwarded in part: a truncated envelope is not the
+		// request the client sent, and guessing is worse than saying so.
+		http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
+		return true
+	}
+	// The library answers from these bytes, so they go back on the request.
+	r.Body = io.NopCloser(bytes.NewReader(body))
+
+	owned := make(map[string]bool, len(accounts))
+	for _, a := range accounts {
+		owned[strconv.Itoa(int(a.ID))] = true
+	}
+
+	responses := foreignRefusal(parseCalls(body), owned)
+	if responses == nil {
+		return false
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"sessionState":    "0",
+		"methodResponses": responses,
+	})
+	return true
+}
+
+// parseCalls reads the method calls a request carries. A call this cannot read is
+// skipped: the library answers a malformed envelope itself.
+func parseCalls(body []byte) []jmapCall {
+	var req struct {
+		MethodCalls []json.RawMessage `json:"methodCalls"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		return nil
+	}
+	calls := make([]jmapCall, 0, len(req.MethodCalls))
+	for _, raw := range req.MethodCalls {
+		var call [3]json.RawMessage
+		if json.Unmarshal(raw, &call) != nil {
+			continue
+		}
+		var c jmapCall
+		_ = json.Unmarshal(call[0], &c.name)
+		_ = json.Unmarshal(call[2], &c.callID)
+		var envelope struct {
+			AccountID json.RawMessage `json:"accountId"`
+		}
+		_ = json.Unmarshal(call[1], &envelope)
+		_ = json.Unmarshal(envelope.AccountID, &c.accountID)
+		calls = append(calls, c)
+	}
+	return calls
+}
+
+// foreignRefusal is the answer for a request that names an account this credential
+// does not own, or nil when every call stays in scope. It answers one response
+// per call: the calls that named a foreign account carry accountNotFound, and the
+// rest say why they did not run.
+func foreignRefusal(calls []jmapCall, owned map[string]bool) []any {
+	foreign := false
+	for _, c := range calls {
+		if c.accountID != "" && !owned[c.accountID] {
+			foreign = true
+		}
+	}
+	if !foreign {
+		return nil
+	}
+
+	responses := make([]any, 0, len(calls))
+	for _, c := range calls {
+		if c.accountID != "" && !owned[c.accountID] {
+			responses = append(responses, []any{c.name, map[string]string{
+				"type":        mailjmap.CodeAccountNotFound,
+				"description": `No account "` + c.accountID + `" for this user.`,
+			}, c.callID})
+			continue
+		}
+		responses = append(responses, []any{c.name, map[string]string{
+			"type":        mailjmap.CodeServerFail,
+			"description": "This request names an account that is not yours.",
+		}, c.callID})
+	}
+	return responses
 }
 
 // imapImport imports one real mailbox into an existing mailbox row.
@@ -519,18 +705,105 @@ func newMux(ui *webui.Handler) *http.ServeMux {
 	return mux
 }
 
-// authenticate resolves an app password to the one account it may act on.
-//
-// The JMAP library shares this with the attachment routes, so a credential opens
-// the same account everywhere. The library's Handler interface carries no user
-// (go-jmapserver@v0.1.4), so a verified token answers as the first account;
-// scoping per user is the auth slice, and single-user is the documented state.
-func authenticate(ctx context.Context, st *store.Store, accounts []store.Account, username, password string) (int32, bool) {
-	_, ok, err := st.AuthAppPassword(ctx, username, password)
-	if err != nil || !ok || len(accounts) == 0 {
+// mailSurface carries what a mail handler needs. A handler is built from it once
+// per request, for the accounts that request proved it owns.
+type mailSurface struct {
+	Store  *store.Store
+	Blobs  *blob.Store
+	Notify func()
+}
+
+// handler answers only these accounts. A nil list answers no account at all,
+// which is what the routes that name their own account need.
+func (m *mailSurface) handler(accounts []auth.Account) *mailjmap.Handler {
+	return &mailjmap.Handler{
+		Store:          m.Store,
+		AccountList:    jmapAccounts(accounts),
+		Notify:         m.Notify,
+		Blobs:          m.Blobs,
+		DefaultAccount: firstAccountID(accounts),
+	}
+}
+
+// jmapAccounts renders the store's rows as the account objects the library
+// advertises and the handlers check a call against.
+func jmapAccounts(accounts []auth.Account) []jmapserver.Account {
+	list := make([]jmapserver.Account, 0, len(accounts))
+	for _, a := range accounts {
+		list = append(list, jmapserver.Account{ID: jmap.ID(strconv.Itoa(int(a.ID))), Name: a.Email})
+	}
+	return list
+}
+
+// firstAccountID is the account a surface reads when it names none of its own,
+// and zero when the person owns no account.
+func firstAccountID(accounts []auth.Account) int32 {
+	if len(accounts) == 0 {
+		return 0
+	}
+	return accounts[0].ID
+}
+
+// viewAccount is the account a signed-in person's view routes read.
+func viewAccount(ctx context.Context, svc *auth.Service, user auth.User) (int32, bool) {
+	accounts, err := svc.AccountsOf(ctx, user.ID)
+	if err != nil || len(accounts) == 0 {
 		return 0, false
 	}
 	return accounts[0].ID, true
+}
+
+// authenticate resolves an app password to the one account it may act on.
+//
+// The attachment routes share this with the JMAP surface, so a credential opens
+// the same account everywhere: the account the token's user owns, never the
+// first account on the server.
+func authenticate(ctx context.Context, st *store.Store, svc *auth.Service, username, password string) (int32, bool) {
+	accounts, ok := ownedAccounts(ctx, st, svc, username, password)
+	if !ok {
+		return 0, false
+	}
+	return accounts[0].ID, true
+}
+
+// ownedAccounts proves an app password and returns the accounts its user owns.
+//
+// It runs on every request rather than once at boot: an account created while the
+// server runs has to answer on the next call (issue #52), and a credential whose
+// user owns no account answers 401 rather than somebody else's mail.
+func ownedAccounts(ctx context.Context, st *store.Store, svc *auth.Service, username, token string) ([]auth.Account, bool) {
+	userID, ok, err := st.AuthAppPassword(ctx, username, token)
+	if err != nil || !ok {
+		return nil, false
+	}
+	accounts, err := svc.AccountsOf(ctx, userID)
+	if err != nil || len(accounts) == 0 {
+		return nil, false
+	}
+	return accounts, true
+}
+
+// credentialPair reads the credential pair the JMAP library reads
+// (go-jmapserver@v0.1.4 server.go:175-198): a Bearer token is either
+// "username:password" or a bare token, and Basic carries the pair on its own. A
+// bare token has no username to compare, which AuthAppPassword also accepts.
+func credentialPair(r *http.Request) (username, password string) {
+	if raw := r.Header.Get("Authorization"); strings.HasPrefix(raw, "Bearer ") {
+		return tokenPair(strings.TrimPrefix(raw, "Bearer "))
+	}
+	if username, password, ok := r.BasicAuth(); ok {
+		return username, password
+	}
+	return tokenPair(r.URL.Query().Get("access_token"))
+}
+
+// tokenPair splits "username:password" and reads a bare token as a password with
+// no username, which is what the library does with it.
+func tokenPair(token string) (username, password string) {
+	if username, password, ok := strings.Cut(token, ":"); ok {
+		return username, password
+	}
+	return "", token
 }
 
 func envOr(key, fallback string) string {
@@ -541,17 +814,19 @@ func envOr(key, fallback string) string {
 }
 
 // requireSession answers 401 for a browser with no sealed session, so a view route
-// cannot read a mailbox or a calendar for an anonymous request. The cookie is
-// opened here and by webui, and nowhere else: the JMAP surface keeps its
-// app-password auth, and neither credential opens the other surface.
-func requireSession(sessions *auth.Sessions, svc *auth.Service) func(http.HandlerFunc) http.HandlerFunc {
-	return func(next http.HandlerFunc) http.HandlerFunc {
+// cannot read a mailbox or a calendar for an anonymous request, and hands the
+// person it names to the route. The cookie is opened here and by webui, and
+// nowhere else: the JMAP surface keeps its app-password auth, and neither
+// credential opens the other surface.
+func requireSession(sessions *auth.Sessions, svc *auth.Service) func(func(http.ResponseWriter, *http.Request, auth.User)) http.HandlerFunc {
+	return func(next func(http.ResponseWriter, *http.Request, auth.User)) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			if _, ok := sessionUser(r, sessions, svc); !ok {
+			user, ok := sessionUser(r, sessions, svc)
+			if !ok {
 				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Sign in first."})
 				return
 			}
-			next(w, r)
+			next(w, r, user)
 		}
 	}
 }
@@ -585,14 +860,8 @@ func handleHealthz(w http.ResponseWriter, _ *http.Request) {
 // that owns the ordering rule. The owner comes from the session cookie and not
 // from a query parameter: an address book belongs to one person, and a route that
 // took an id would let any signed-in person read another's contacts.
-func handleContactAutocomplete(reader *contacts.Reader, sessions *auth.Sessions, svc *auth.Service) http.HandlerFunc {
+func handleContactAutocomplete(reader *contacts.Reader, user auth.User) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		user, ok := sessionUser(r, sessions, svc)
-		if !ok {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Sign in first."})
-			return
-		}
-
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 
@@ -686,9 +955,9 @@ type monthCalendar struct {
 //
 // It exists because the browser holds no app password: the JMAP surface is for
 // clients that authenticate, and this view route reads the same frozen tables
-// through the same package. It answers one account, which is the whole server
-// today.
-func handleCalendarMonth(reader *calendar.Reader, defaultAccount int32) http.HandlerFunc {
+// through the same package. It answers one account: the one the session's user
+// owns, which the route resolves before it calls this.
+func handleCalendarMonth(reader *calendar.Reader, accountID int32) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		zone := r.URL.Query().Get("tz")
 		viewer := calendar.LoadLocation(zone)
@@ -706,7 +975,7 @@ func handleCalendarMonth(reader *calendar.Reader, defaultAccount int32) http.Han
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 
-		userID, err := reader.UserOfAccount(ctx, defaultAccount)
+		userID, err := reader.UserOfAccount(ctx, accountID)
 		if err != nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "no account to read a calendar for"})
 			return

@@ -68,7 +68,9 @@ func TestContactAutocompleteRoute(t *testing.T) {
 	}
 
 	handler := requireSession(sessions, auth.NewService(pool))(
-		handleContactAutocomplete(&contacts.Reader{Pool: pool}, sessions, auth.NewService(pool)))
+		func(w http.ResponseWriter, r *http.Request, user auth.User) {
+			handleContactAutocomplete(&contacts.Reader{Pool: pool}, user)(w, r)
+		})
 
 	t.Run("signed in", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/api/contacts/autocomplete?q=ada", nil)

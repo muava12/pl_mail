@@ -82,15 +82,14 @@ type Handler struct {
 
 	// DefaultAccount is the account an upload belongs to. The library's
 	// BlobHandler carries no account (go-jmapserver@v0.1.4), and the reference
-	// scopes uploads by URL, so a single-user deployment names its account here.
+	// scopes uploads by URL, so the account the request proved it owns is named
+	// here.
 	DefaultAccount int32
 
-	// AccountList is what Accounts() advertises. The authenticated account is
-	// not passed to Handle (the framework keeps it in a request context,
-	// server.go:34), so this handler can only check that the request names an
-	// account it serves. Scoping a request to the authenticated user's
-	// accounts is the auth slice's job; until then every advertised account
-	// answers.
+	// AccountList is what Accounts() advertises, and the only accounts a call can
+	// name. A handler is built per request from the accounts that request's
+	// credential owns (cmd/plmail, jmapSurface), so a call that names another
+	// user's account is refused before it reaches this package.
 	AccountList []jmapserver.Account
 
 	// Notify wakes the EventSource stream after a change, so a client does not
