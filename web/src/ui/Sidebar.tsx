@@ -30,6 +30,12 @@ export function Sidebar({ onCompose }: { onCompose?: () => void }) {
           <Icons.ChevronRight size={14} />
           <span>More</span>
         </button>
+        {/* The operator screen. It is offered to everybody on purpose: the
+            server, not this link, decides who may read it. */}
+        <NavLink to="/admin" className={({ isActive }) => (isActive ? 'folder active' : 'folder')}>
+          <Icons.Layout size={15} />
+          <span>Operations</span>
+        </NavLink>
       </nav>
 
       <section className="side-section">

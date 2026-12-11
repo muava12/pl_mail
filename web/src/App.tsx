@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { NavLink, Route, Routes } from 'react-router-dom'
 import { AuthGate, useAuth } from './auth/AuthGate'
+import { Admin } from './admin/Admin'
 import { ComposeProvider, useCompose } from './compose/Composer'
 import { DraftsList } from './drafts/DraftsList'
 import { CalendarMonth } from './ui/CalendarMonth'
@@ -136,6 +137,10 @@ function ShellBody({ query, onQueryChange }: { query: string; onQueryChange: (va
           />
           <Route path="/calendar" element={<CalendarMonth />} />
           <Route path="/settings" element={<Settings />} />
+          {/* The operator screen. It is a route of its own so a bookmark keeps
+              working, and it decides nothing here: the server answers 403 to a
+              session that carries no ROLE_ADMIN. */}
+          <Route path="/admin" element={<Admin />} />
           <Route path="*" element={<MailList empty="Nothing at this address." query={query} />} />
         </Routes>
         <CalendarPane />
@@ -145,6 +150,7 @@ function ShellBody({ query, onQueryChange }: { query: string; onQueryChange: (va
         <NavLink to="/">Inbox</NavLink>
         <NavLink to="/threads">Threads</NavLink>
         <NavLink to="/calendar">Calendar</NavLink>
+        <NavLink to="/admin">Operations</NavLink>
         <NavLink to="/settings">Settings</NavLink>
       </nav>
     </div>

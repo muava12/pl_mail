@@ -22,6 +22,7 @@ import (
 	jmap "git.sr.ht/~rockorager/go-jmap"
 	jmapserver "github.com/yno9/go-jmapserver"
 
+	"github.com/muava12/pl_mail/server/internal/admin"
 	"github.com/muava12/pl_mail/server/internal/attach"
 	"github.com/muava12/pl_mail/server/internal/auth"
 	"github.com/muava12/pl_mail/server/internal/blob"
@@ -225,12 +226,23 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 		}
 	}()
 
+	// The operator's window on this process: the send queue, the lines the logger
+	// just wrote, and how many push clients are connected now. The ring is in
+	// memory and nothing else, so a restart empties it; the logger keeps writing
+	// to stderr beside it, so nothing that reached the process log stops reaching
+	// it (issue #32).
+	logs := admin.NewRing(admin.DefaultLogCapacity)
+	log.SetOutput(io.MultiWriter(os.Stderr, logs))
+	push := admin.NewPush()
+
 	mux := http.NewServeMux()
 	// The whole JMAP surface sits behind one handler that proves the request's
 	// credential before it reads anything: session discovery, /jmap/api/, upload,
-	// download and the event stream.
+	// download and the event stream. The push counter sits outside that handler
+	// because the event stream answers from the moment it is opened until the
+	// client goes, which is the interval an operator wants counted.
 	mux.Handle("/.well-known/jmap", surface)
-	mux.Handle("/jmap/", surface)
+	mux.Handle("/jmap/", push.Middleware(surface))
 	// Attachment bytes. Registered on the same mux as the JMAP surface's
 	// method-less /jmap/download/ route and more specific than it, so Go's mux
 	// sends a GET here and the library's octet-stream answer stays for every
@@ -299,6 +311,11 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 	mux.HandleFunc("GET /api/contacts/autocomplete", guard(func(w http.ResponseWriter, r *http.Request, user auth.User) {
 		handleContactAutocomplete(&contacts.Reader{Pool: st.DB()}, user)(w, r)
 	}))
+	// The operator screen reads what the whole instance is doing, so it asks a
+	// second question after the session: does this user carry ROLE_ADMIN? The
+	// answer comes from the "user".roles column through internal/admin, and the
+	// routes answer 401 without a session and 403 with one that is not an operator.
+	(&admin.Handler{Source: st.DB(), Sessions: sessions, Logs: logs, Push: push}).Register(mux)
 	registerWebRoutes(mux, ui)
 	return mux, nil
 }
