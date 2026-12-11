@@ -50,11 +50,7 @@ func seedMessages(t *testing.T, s *Store, mailboxID, accountID int32) []int32 {
 
 func TestQueryMessagesAgainstPostgres(t *testing.T) {
 	ctx := context.Background()
-	s, err := Open(ctx, testDSN())
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	defer s.Close()
+	s := openTestStore(t)
 
 	mailbox, accountID := fixtureMailboxWithAccount(t, s)
 	seedMessages(t, s, mailbox, accountID)
@@ -108,11 +104,7 @@ func TestQueryMessagesAgainstPostgres(t *testing.T) {
 
 func TestQueryMessagesCollapsesThreads(t *testing.T) {
 	ctx := context.Background()
-	s, err := Open(ctx, testDSN())
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	defer s.Close()
+	s := openTestStore(t)
 
 	mailbox, accountID := fixtureMailboxWithAccount(t, s)
 

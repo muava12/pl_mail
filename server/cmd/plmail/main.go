@@ -360,10 +360,12 @@ func (j *jmapSurface) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	username, password := credentialPair(r)
 	accounts, ok := ownedAccounts(r.Context(), j.st, j.svc, username, password)
 	if !ok {
-		// The library's own 401 shape, so a client reads one answer whether its
-		// token is wrong or its user owns no account yet.
+		// RFC 8620 has every JMAP error come back as a problem document; a bare
+		// text/plain 401 is what the library answers, and no JMAP client can read
+		// it (#58). The challenge stays the one a JMAP client expects.
 		w.Header().Set("WWW-Authenticate", `Bearer realm="jmap"`)
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		writeProblem(w, http.StatusUnauthorized,
+			"urn:ietf:params:jmap:error:unauthorized", "Invalid or revoked app password.")
 		return
 	}
 
@@ -1052,4 +1054,16 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// writeProblem answers with the problem document RFC 8620 asks for: a JMAP
+// client parses the type and the detail, and cannot parse a text/plain body.
+func writeProblem(w http.ResponseWriter, status int, typ, detail string) {
+	w.Header().Set("Content-Type", "application/problem+json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"type":   typ,
+		"status": status,
+		"detail": detail,
+	})
 }

@@ -52,11 +52,7 @@ func counters(t *testing.T, s *Store, accountID, mailboxID int32) (total, unread
 // has no UID.
 func TestMoveMessageFilesIntoAnyFolder(t *testing.T) {
 	ctx := context.Background()
-	s, err := Open(ctx, testDSN())
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	defer s.Close()
+	s := openTestStore(t)
 
 	inbox, accountID := fixtureMailboxWithAccount(t, s)
 	trash := trashMailbox(t, s, accountID)
@@ -131,11 +127,7 @@ func TestMoveMessageFilesIntoAnyFolder(t *testing.T) {
 // collapse, so one message is in one folder once even when the table is dirty.
 func TestMoveMessageCollapsesDuplicateLocations(t *testing.T) {
 	ctx := context.Background()
-	s, err := Open(ctx, testDSN())
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	defer s.Close()
+	s := openTestStore(t)
 
 	inbox, accountID := fixtureMailboxWithAccount(t, s)
 	archive := trashMailbox(t, s, accountID)
@@ -173,11 +165,7 @@ func TestMoveMessageCollapsesDuplicateLocations(t *testing.T) {
 // Filing into another account's folder would hand that account the message.
 func TestMoveMessageRefusesAnotherAccountsMailbox(t *testing.T) {
 	ctx := context.Background()
-	s, err := Open(ctx, testDSN())
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	defer s.Close()
+	s := openTestStore(t)
 
 	inbox, accountID := fixtureMailboxWithAccount(t, s)
 	foreign, _ := fixtureMailboxWithAccount(t, s)
@@ -206,11 +194,7 @@ func TestMoveMessageRefusesAnotherAccountsMailbox(t *testing.T) {
 // and a repeated write must not leave it in twice.
 func TestSetDraftWritesTheFlagsMirror(t *testing.T) {
 	ctx := context.Background()
-	s, err := Open(ctx, testDSN())
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	defer s.Close()
+	s := openTestStore(t)
 
 	inbox, accountID := fixtureMailboxWithAccount(t, s)
 
@@ -257,11 +241,7 @@ func TestSetDraftWritesTheFlagsMirror(t *testing.T) {
 // that tells the two apart is the account on the row.
 func TestMessageExistsIsScopedToTheAccount(t *testing.T) {
 	ctx := context.Background()
-	s, err := Open(ctx, testDSN())
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	defer s.Close()
+	s := openTestStore(t)
 
 	inbox, accountID := fixtureMailboxWithAccount(t, s)
 	_, otherAccount := fixtureMailboxWithAccount(t, s)

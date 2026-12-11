@@ -11,8 +11,10 @@ set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 
-COMPOSE=(docker compose -f compose.go-port.yaml)
-PORT="${APP_CHECK_PORT:-18203}"
+# shellcheck source=server/scripts/lib-stack.sh
+source "$(pwd)/server/scripts/lib-stack.sh"
+# The app server gets its own port too, so two runs cannot answer for each other.
+PORT="${APP_CHECK_PORT:-$(stack_free_port)}"
 BASE="http://127.0.0.1:${PORT}"
 TOKEN="plmail_appcheck_token"
 HASH="$(printf '%s' "$TOKEN" | sha256sum | cut -d' ' -f1)"
@@ -28,21 +30,16 @@ ok()   { printf 'ok: %s\n' "$1"; }
 
 cleanup() {
   [ -n "${SERVER_PID:-}" ] && kill "$SERVER_PID" 2>/dev/null || true
-  "${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
+  # Only this run's compose project: the shared playground stack on 54329 belongs
+  # to whoever is using it, and #55 is the ticket where that was learned.
+  stack_stop
   rm -rf "$(dirname "$BIN")"
 }
 trap cleanup EXIT
 
 printf '== database + schema ==\n'
-"${COMPOSE[@]}" up -d db >/dev/null
-for _ in $(seq 1 60); do
-  "${COMPOSE[@]}" exec -T db psql -U app -d app -tAc 'SELECT 1' >/dev/null 2>&1 && break
-  sleep 1
-done
-tables="$("${COMPOSE[@]}" exec -T db psql -U app -d app -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'" | tr -d '[:space:]')"
-if [ "${tables:-0}" -lt 90 ]; then
-  "${COMPOSE[@]}" exec -T db psql -U app -d app -v ON_ERROR_STOP=1 -q < server/db/schema.sql > /dev/null
-fi
+stack_start "$(pwd)"
+printf '   compose project %s on port %s\n' "$STACK_PROJECT" "$STACK_PORT"
 
 printf '== seeding a user, an account, an app password and two messages ==\n'
 "${COMPOSE[@]}" exec -T db psql -U app -d app -q -v ON_ERROR_STOP=1 <<SQL > /dev/null
@@ -95,7 +92,7 @@ SQL
 
 printf '== starting server ==\n'
 (cd server && go build -o "$BIN" ./cmd/plmail)
-DATABASE_URL="postgres://app:app@127.0.0.1:54329/app?sslmode=disable" \
+DATABASE_URL="$STACK_DSN" \
   PLMAIL_ADDR="127.0.0.1:${PORT}" PLMAIL_WEBROOT="$(cd web/dist && pwd)" \
   PLMAIL_BLOB_DIR="${BLOBDIR}" \
   "$BIN" >/tmp/app-check-server.log 2>&1 &
@@ -192,7 +189,7 @@ assert "$answered" not in kw, kw
 
 # Filing into Trash, then filing into Trash again: the folder the message is
 # already in must not gain a second location row.
-q() { "${COMPOSE[@]}" exec -T db psql -U app -d app -tAc "$1"; }
+q() { stack_psql "$1"; }
 trash_body='{"using":["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"],"methodCalls":[["Email/set",{"accountId":"1","update":{"1":{"mailboxIds":{"3":true}}}},"x1"],["Mailbox/get",{"accountId":"1"},"x2"]]}'
 to_trash="$(curl -s -u "app@plmail.test:${TOKEN}" -H 'Content-Type: application/json' -d "$trash_body" "${BASE}/jmap/api/")"
 printf '%s' "$to_trash" | grep -q '"updated":{"1"' && ok "Email/set filed the message into Trash" || fail "move to Trash refused: ${to_trash:0:300}"

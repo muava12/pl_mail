@@ -6,10 +6,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -31,11 +29,7 @@ func accountOfMailbox(t *testing.T, s *Store, mailboxID int32) int32 {
 // file exists and storage_path names it.
 func TestSaveMessageStoresPartBytes(t *testing.T) {
 	ctx := context.Background()
-	s, err := Open(ctx, testDSN())
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	defer s.Close()
+	s := openTestStore(t)
 
 	s.Blobs = &blob.Store{Dir: t.TempDir()}
 	mailbox, _ := fixture(t, s)
@@ -127,7 +121,7 @@ func TestSaveMessageStoresPartBytes(t *testing.T) {
 func secondAccount(t *testing.T, s *Store) int32 {
 	t.Helper()
 	ctx := context.Background()
-	email := fmt.Sprintf("second-%d@plmail.test", time.Now().UnixNano())
+	email := fixtureEmail("second")
 	var userID, accountID int32
 	if err := s.DB().QueryRow(ctx, `
 		INSERT INTO "user" (email, roles, password, name_first, name_last, created_at, updated_at)
@@ -135,9 +129,7 @@ func secondAccount(t *testing.T, s *Store) int32 {
 		email).Scan(&userID); err != nil {
 		t.Fatalf("insert second user: %v", err)
 	}
-	t.Cleanup(func() {
-		_, _ = s.DB().Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID)
-	})
+	cleanupUser(t, s, userID)
 	if err := s.DB().QueryRow(ctx, `
 		INSERT INTO account (username, auth_type, created_at, updated_at, usr_id, is_primary,
 		                     graph_delta_links, incoming_protocol)

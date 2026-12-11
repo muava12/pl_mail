@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,12 +21,58 @@ func testDSN() string {
 	return "postgres://app:app@127.0.0.1:54329/app"
 }
 
+// openTestStore opens the pool for one test and registers the close with
+// t.Cleanup, never with defer. A deferred Close runs before any t.Cleanup, so a
+// fixture that cleaned its rows up in t.Cleanup found a closed pool and deleted
+// nothing. t.Cleanup runs last-registered-first, so the deletes registered after
+// this one run before the pool goes away.
+func openTestStore(t *testing.T) *Store {
+	t.Helper()
+	s, err := Open(context.Background(), testDSN())
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(s.Close)
+	return s
+}
+
+// fixtureSeq keeps two fixtures in one process apart, so a run cannot collide
+// with itself. The timestamp keeps separate runs apart, so a run cannot collide
+// with one that leaked rows before this fix.
+var fixtureSeq atomic.Int64
+
+func fixtureEmail(prefix string) string {
+	return fmt.Sprintf("%s-%d-%d@plmail.test", prefix, time.Now().UnixNano(), fixtureSeq.Add(1))
+}
+
+// cleanupUser removes a fixture user and everything the test wrote under it.
+//
+// The order matters. account.usr_id is a plain foreign key, not ON DELETE
+// CASCADE, so deleting the user first fails and leaves every row behind. The
+// account goes first, the schema cascades from it to mailboxes, messages, parts,
+// locations and threads, then the user row goes. Errors are reported, not
+// dropped: a cleanup that fails must fail the test, not leak silently.
+func cleanupUser(t *testing.T, s *Store, userID int32) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx := context.Background()
+		if _, err := s.pool.Exec(ctx, `DELETE FROM account WHERE usr_id = $1`, userID); err != nil {
+			t.Errorf("cleanup: delete account of user %d: %v", userID, err)
+			return
+		}
+		if _, err := s.pool.Exec(ctx, `DELETE FROM "user" WHERE id = $1`, userID); err != nil {
+			t.Errorf("cleanup: delete user %d: %v", userID, err)
+		}
+	})
+}
+
 // fixture creates a user, an account and two mailboxes in the frozen schema and
-// returns the mailbox ids. Cleanup removes the user, which cascades.
+// returns the mailbox ids. Cleanup removes the user, which cascades to its
+// account, mailboxes, messages and locations.
 func fixture(t *testing.T, s *Store) (mailboxA, mailboxB int32) {
 	t.Helper()
 	ctx := context.Background()
-	email := fmt.Sprintf("store-test-%d@plmail.test", time.Now().UnixNano())
+	email := fixtureEmail("store-test")
 
 	var userID int32
 	err := s.pool.QueryRow(ctx, `
@@ -35,9 +82,7 @@ func fixture(t *testing.T, s *Store) (mailboxA, mailboxB int32) {
 	if err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
-	t.Cleanup(func() {
-		_, _ = s.pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID)
-	})
+	cleanupUser(t, s, userID)
 
 	var accountID int32
 	err = s.pool.QueryRow(ctx, `
@@ -66,7 +111,7 @@ func fixture(t *testing.T, s *Store) (mailboxA, mailboxB int32) {
 func fixtureMailboxWithAccount(t *testing.T, s *Store) (mailboxID, accountID int32) {
 	t.Helper()
 	ctx := context.Background()
-	email := fmt.Sprintf("thread-test-%d@plmail.test", time.Now().UnixNano())
+	email := fixtureEmail("thread-test")
 
 	var userID int32
 	if err := s.pool.QueryRow(ctx, `
@@ -75,9 +120,7 @@ func fixtureMailboxWithAccount(t *testing.T, s *Store) (mailboxID, accountID int
 		RETURNING id`, email).Scan(&userID); err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
-	t.Cleanup(func() {
-		_, _ = s.pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID)
-	})
+	cleanupUser(t, s, userID)
 	if err := s.pool.QueryRow(ctx, `
 		INSERT INTO account (username, auth_type, created_at, updated_at, usr_id, is_primary,
 		                     graph_delta_links, incoming_protocol)
@@ -97,11 +140,7 @@ func fixtureMailboxWithAccount(t *testing.T, s *Store) (mailboxID, accountID int
 
 func TestLedgerRoundTrip(t *testing.T) {
 	ctx := context.Background()
-	s, err := Open(ctx, testDSN())
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	defer s.Close()
+	s := openTestStore(t)
 
 	a, _ := fixture(t, s)
 
@@ -146,11 +185,7 @@ func TestLedgerRoundTrip(t *testing.T) {
 
 func TestClaimExcludesSecondWorker(t *testing.T) {
 	ctx := context.Background()
-	s, err := Open(ctx, testDSN())
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	defer s.Close()
+	s := openTestStore(t)
 
 	a, b := fixture(t, s)
 
@@ -179,11 +214,7 @@ func TestClaimExcludesSecondWorker(t *testing.T) {
 
 func TestSchemaFacts(t *testing.T) {
 	ctx := context.Background()
-	s, err := Open(ctx, testDSN())
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	defer s.Close()
+	s := openTestStore(t)
 
 	f, err := s.SchemaFacts(ctx)
 	if err != nil {
@@ -222,11 +253,7 @@ func TestNormalizeSubject(t *testing.T) {
 
 func TestThreadingByReferencesAndSubject(t *testing.T) {
 	ctx := context.Background()
-	s, err := Open(ctx, testDSN())
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	defer s.Close()
+	s := openTestStore(t)
 
 	mailbox, accountID := fixtureMailboxWithAccount(t, s)
 
