@@ -257,6 +257,23 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 	// The shell paints the signed-in person's appearance from their user row, and
 	// these are the routes the settings screen saves it with.
 	ui.SetAppearance(st.DB(), sessions).Register(mux)
+	// The composer writes a draft through the same Email/set and
+	// EmailSubmission/set the JMAP surface answers; this route is the browser's
+	// way in, and it takes the session cookie the JMAP surface refuses. The
+	// session is checked here, once, before any route can write.
+	drafts := &mailjmap.Drafts{
+		Mail:    handler,
+		Account: defaultAccount,
+		Authorized: func(r *http.Request) bool {
+			cookie, err := r.Cookie(auth.CookieName)
+			if err != nil {
+				return false
+			}
+			_, err = sessions.Open(cookie.Value)
+			return err == nil
+		},
+	}
+	drafts.Register(mux)
 	// The month view reads its month in one request, from the same frozen tables
 	// the JMAP methods read. It is a read-only view route, not a second API: the
 	// browser holds no app password, so the JMAP surface cannot be its source.

@@ -92,10 +92,10 @@ func TestWorkerSendsPendingAndNeverResends(t *testing.T) {
 	if err != nil {
 		t.Fatalf("save cancelled: %v", err)
 	}
-	if err := s.MarkSubmission(ctx, accountID, queued); err != nil {
+	if err := s.MarkSubmission(ctx, accountID, queued, 0); err != nil {
 		t.Fatalf("mark queued: %v", err)
 	}
-	if err := s.MarkSubmission(ctx, accountID, cancelled); err != nil {
+	if err := s.MarkSubmission(ctx, accountID, cancelled, 0); err != nil {
 		t.Fatalf("mark cancelled: %v", err)
 	}
 	if err := s.CancelSubmission(ctx, accountID, cancelled); err != nil {
@@ -139,7 +139,7 @@ func TestWorkerLeavesFailedPending(t *testing.T) {
 	if err != nil {
 		t.Fatalf("save: %v", err)
 	}
-	if err := s.MarkSubmission(ctx, accountID, id); err != nil {
+	if err := s.MarkSubmission(ctx, accountID, id, 0); err != nil {
 		t.Fatalf("mark: %v", err)
 	}
 
@@ -183,7 +183,7 @@ func TestWorkerOpensAnEncryptedCredential(t *testing.T) {
 	if err != nil {
 		t.Fatalf("save: %v", err)
 	}
-	if err := s.MarkSubmission(ctx, accountID, id); err != nil {
+	if err := s.MarkSubmission(ctx, accountID, id, 0); err != nil {
 		t.Fatalf("mark: %v", err)
 	}
 

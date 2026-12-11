@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { NavLink, Route, Routes } from 'react-router-dom'
 import { AuthGate, useAuth } from './auth/AuthGate'
+import { ComposeProvider, useCompose } from './compose/Composer'
+import { DraftsList } from './drafts/DraftsList'
 import { CalendarMonth } from './ui/CalendarMonth'
 import { CalendarPane } from './ui/CalendarPane'
 import { INBOX_ROWS } from './ui/fixtures'
@@ -107,13 +109,26 @@ function Shell() {
   const [query, setQuery] = useState('')
 
   return (
+    <ComposeProvider>
+      <ShellBody query={query} onQueryChange={setQuery} />
+    </ComposeProvider>
+  )
+}
+
+// The dock and the screens share one compose state, so a row in Drafts and the
+// Compose button open the same editor.
+function ShellBody({ query, onQueryChange }: { query: string; onQueryChange: (value: string) => void }) {
+  const { openBlank } = useCompose()
+
+  return (
     <div className="app">
-      <TopBar query={query} onQueryChange={setQuery} />
+      <TopBar query={query} onQueryChange={onQueryChange} />
       <MobileChips />
       <div className="body">
-        <Sidebar />
+        <Sidebar onCompose={openBlank} />
         <Routes>
           <Route path="/" element={<MailList rows={INBOX_ROWS} query={query} />} />
+          <Route path="/drafts" element={<DraftsList />} />
           <Route path="/threads" element={<MailList empty="No threads yet." query={query} />} />
           <Route
             path="/threads/:id"
@@ -126,6 +141,7 @@ function Shell() {
         <CalendarPane />
       </div>
       <nav className="sr-only" aria-label="Main">
+        <NavLink to="/drafts">Drafts</NavLink>
         <NavLink to="/">Inbox</NavLink>
         <NavLink to="/threads">Threads</NavLink>
         <NavLink to="/calendar">Calendar</NavLink>

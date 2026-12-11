@@ -11,10 +11,10 @@ const nav = [
 // Layout and labels come from the PHP sidebar (templates/_partials/sidebar):
 // Compose, four fixed folders, More, then LABELS and ACCOUNTS sections that stay
 // visible when empty.
-export function Sidebar() {
+export function Sidebar({ onCompose }: { onCompose?: () => void }) {
   return (
     <aside className="sidebar">
-      <button className="compose">
+      <button className="compose" type="button" data-testid="compose-open" onClick={onCompose}>
         <Icons.Plus size={15} />
         <span>Compose</span>
       </button>

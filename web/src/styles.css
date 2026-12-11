@@ -1601,3 +1601,157 @@ button:active,
     flex: 1 1 auto;
   }
 }
+
+/*
+ * The compose dock. It floats above the list on a phone and sits in the corner
+ * on a desktop, which is where every webmail puts the one surface a person
+ * reaches for while reading. Radix owns no styling, so every pixel here is ours
+ * (docs/adr/0003-radix-not-shadcn.md).
+ */
+.composer {
+  position: fixed;
+  z-index: 40;
+  right: 18px;
+  bottom: 18px;
+  display: grid;
+  gap: 10px;
+  width: min(420px, calc(100vw - 24px));
+  padding: 14px 16px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-raise);
+}
+
+.composer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.composer-head h2 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.composer-field {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.composer-field input,
+.composer-field textarea {
+  width: 100%;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 13.5px;
+  color: var(--ink);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+}
+
+.composer-field textarea {
+  resize: vertical;
+  min-height: 96px;
+}
+
+.composer-field input:focus-visible,
+.composer-field textarea:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+.composer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.composer-note {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+
+.composer-error {
+  margin: 0;
+  font-size: 12.5px;
+  color: #a3341f;
+}
+
+/* The undo window reads as a strip, not a dialog: it is a deadline, and the
+ * countdown has to be visible while the person decides. */
+.undo-window {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  color: var(--ink);
+  background: var(--surface-3);
+  border-radius: var(--radius-xs);
+}
+
+/* The Drafts folder: one row per saved draft, addressed like the composer wrote
+ * it, so an unsent reply reads as the message it will become. */
+.list-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.draft-row {
+  border-bottom: 1px solid var(--border);
+}
+
+.draft-open {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 10px 14px;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.draft-open:hover {
+  background: var(--surface-2);
+}
+
+.draft-to {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.draft-subject {
+  font-size: 13.5px;
+  color: var(--ink);
+}
+
+.draft-preview {
+  font-size: 12.5px;
+  color: var(--ink-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .composer {
+    right: 8px;
+    left: 8px;
+    bottom: 8px;
+    width: auto;
+  }
+}

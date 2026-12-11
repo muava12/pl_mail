@@ -372,11 +372,19 @@ func (h *Handler) emailImport(ctx context.Context, accountID int32, args json.Ra
 // submissionSet records a send request. Delivery itself is the transport slice:
 // this answers the protocol honestly — the intent is stored, and nothing claims
 // it left the building.
+//
+// The row is due after UndoWindow, so a client that offers undo has something
+// real to cancel. The cancel is this method's own update: undoStatus "canceled"
+// withdraws the request, and a request that already left is refused rather than
+// answered with a cancellation that did not happen.
 func (h *Handler) submissionSet(ctx context.Context, accountID int32, args json.RawMessage) (any, error) {
 	var req struct {
 		Create map[string]struct {
 			EmailID json.RawMessage `json:"emailId"`
 		} `json:"create"`
+		Update map[string]struct {
+			UndoStatus string `json:"undoStatus"`
+		} `json:"update"`
 		OnSuccessDestroyEmail []string `json:"onSuccessDestroyEmail"`
 	}
 	if err := json.Unmarshal(args, &req); err != nil {
@@ -385,9 +393,12 @@ func (h *Handler) submissionSet(ctx context.Context, accountID int32, args json.
 
 	created := map[string]any{}
 	notCreated := map[string]any{}
+	updated := map[string]any{}
+	notUpdated := map[string]any{}
 	_ = req.OnSuccessDestroyEmail
 
-	for tempID, patch := range req.Create {
+	for _, tempID := range sortedKeys(req.Create) {
+		patch := req.Create[tempID]
 		var emailID string
 		if err := json.Unmarshal(patch.EmailID, &emailID); err != nil || emailID == "" {
 			notCreated[tempID] = map[string]any{"type": CodeInvalidArguments, "description": "emailId is required."}
@@ -398,21 +409,68 @@ func (h *Handler) submissionSet(ctx context.Context, accountID int32, args json.
 			notCreated[tempID] = map[string]any{"type": "invalidProperties", "description": "emailId is not an id."}
 			continue
 		}
-		if err := h.Store.MarkSubmission(ctx, accountID, int32(id)); err != nil {
+		if err := h.Store.MarkSubmission(ctx, accountID, int32(id), UndoWindow); err != nil {
 			notCreated[tempID] = map[string]any{"type": "invalidEmail", "description": err.Error()}
 			continue
 		}
-		created[tempID] = map[string]any{"id": "s" + emailID}
+		created[tempID] = map[string]any{"id": submissionID(int32(id)), "undoStatus": "pending"}
 	}
 
-	if len(created) > 0 && h.Notify != nil {
+	for _, rawID := range sortedKeys(req.Update) {
+		patch := req.Update[rawID]
+		messageID, ok := parseSubmissionID(rawID)
+		if !ok {
+			notUpdated[rawID] = map[string]any{"type": "notFound"}
+			continue
+		}
+		if patch.UndoStatus != "canceled" {
+			notUpdated[rawID] = map[string]any{
+				"type":        "invalidProperties",
+				"description": "Only undoStatus \"canceled\" can be set on a submission.",
+			}
+			continue
+		}
+		if err := h.Store.CancelSubmission(ctx, accountID, messageID); err != nil {
+			if errors.Is(err, store.ErrNotPending) {
+				notUpdated[rawID] = map[string]any{
+					"type":        "cannotUnsend",
+					"description": "This message is not waiting to be sent, so it cannot be taken back.",
+				}
+				continue
+			}
+			notUpdated[rawID] = errorObject(unexpected("EmailSubmission/set", err))
+			continue
+		}
+		updated[rawID] = map[string]any{"undoStatus": "canceled"}
+	}
+
+	if (len(created) > 0 || len(updated) > 0) && h.Notify != nil {
 		h.Notify()
 	}
 	return map[string]any{
 		"accountId":  strconv.Itoa(int(accountID)),
 		"created":    created,
 		"notCreated": notCreated,
+		"updated":    updated,
+		"notUpdated": notUpdated,
 	}, nil
+}
+
+// submissionID names one submission on the wire. The frozen schema records a
+// send request on the message row, so the message id is the whole identity.
+func submissionID(messageID int32) string { return "s" + strconv.Itoa(int(messageID)) }
+
+// parseSubmissionID reads the id submissionSet minted. Anything else names no
+// submission this server has.
+func parseSubmissionID(raw string) (int32, bool) {
+	if len(raw) < 2 || raw[0] != 's' {
+		return 0, false
+	}
+	number, err := strconv.Atoi(raw[1:])
+	if err != nil {
+		return 0, false
+	}
+	return int32(number), true
 }
 
 // submissionGet lists the recorded send requests.
@@ -573,28 +631,47 @@ func (h *Handler) identitySet(ctx context.Context, accountID int32, args json.Ra
 	}, nil
 }
 
-// emailSet answers the part of Email/set a client needs to keep a list live:
-// the keywords it can store, and filing a message into any mailbox, Trash
-// included.
+// emailSet answers the part of Email/set the port can honour: creating a draft,
+// editing one, the keywords it can store, and filing a message into any mailbox,
+// Trash included.
 //
 // A request is checked whole before anything is written: a keyword or a mailbox
 // the port cannot store refuses the message with invalidProperties and leaves it
-// as it was.
+// as it was. The only message a create can make is a draft, because every other
+// message arrives from a server this port reads.
 func (h *Handler) emailSet(ctx context.Context, accountID int32, args json.RawMessage) (any, error) {
 	var req struct {
-		Update map[string]struct {
-			Keywords   map[string]bool `json:"keywords"`
-			MailboxIDs map[string]bool `json:"mailboxIds"`
-		} `json:"update"`
+		Create map[string]json.RawMessage `json:"create"`
+		Update map[string]json.RawMessage `json:"update"`
 	}
 	if err := json.Unmarshal(args, &req); err != nil {
-		return nil, &MethodError{Type: CodeInvalidArguments, Description: "update must be an object."}
+		return nil, &MethodError{Type: CodeInvalidArguments, Description: "create and update must be objects."}
 	}
 
+	created := map[string]any{}
+	notCreated := map[string]any{}
 	updated := map[string]any{}
 	notUpdated := map[string]any{}
 
-	for rawID, patch := range req.Update {
+	for _, tempID := range sortedKeys(req.Create) {
+		props, fields, parseErr := draftFromCreate(req.Create[tempID])
+		if parseErr != nil {
+			notCreated[tempID] = errorObject(parseErr)
+			continue
+		}
+		h.createDraft(ctx, accountID, props, fields, created, notCreated, tempID)
+	}
+
+	for _, rawID := range sortedKeys(req.Update) {
+		var patch struct {
+			Keywords   map[string]bool `json:"keywords"`
+			MailboxIDs map[string]bool `json:"mailboxIds"`
+		}
+		if err := json.Unmarshal(req.Update[rawID], &patch); err != nil {
+			notUpdated[rawID] = map[string]any{"type": CodeInvalidArguments, "description": "Each update must be an object."}
+			continue
+		}
+
 		number, err := strconv.Atoi(rawID)
 		if err != nil {
 			notUpdated[rawID] = map[string]any{"type": "notFound"}
@@ -606,6 +683,11 @@ func (h *Handler) emailSet(ctx context.Context, accountID int32, args json.RawMe
 		ops, keyErr := keywordOps(patch.Keywords)
 		if keyErr != nil {
 			notUpdated[rawID] = errorObject(keyErr)
+			continue
+		}
+		fields, fieldErr := draftFieldsFromPatch(req.Update[rawID])
+		if fieldErr != nil {
+			notUpdated[rawID] = errorObject(fieldErr)
 			continue
 		}
 		hasMove := patch.MailboxIDs != nil
@@ -623,6 +705,15 @@ func (h *Handler) emailSet(ctx context.Context, accountID int32, args json.RawMe
 		if !found {
 			notUpdated[rawID] = map[string]any{"type": "notFound"}
 			continue
+		}
+
+		// The draft edit runs first: it is the half that can refuse the patch, and a
+		// refusal after a move would be a half-written update.
+		if fields.touched() {
+			if draftErr := h.updateDraft(ctx, accountID, id, fields); draftErr != nil {
+				notUpdated[rawID] = errorObject(draftErr)
+				continue
+			}
 		}
 
 		if hasMove {
@@ -652,9 +743,22 @@ func (h *Handler) emailSet(ctx context.Context, accountID int32, args json.RawMe
 
 	return map[string]any{
 		"accountId":  strconv.Itoa(int(accountID)),
+		"created":    created,
+		"notCreated": notCreated,
 		"updated":    updated,
 		"notUpdated": notUpdated,
 	}, nil
+}
+
+// sortedKeys is the ids of a JMAP set object in a fixed order. A map has none,
+// and a request that writes several messages must write them the same way twice.
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for key := range m {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 // keywordOp is one keyword write: the name a client sends and the value it sets.
