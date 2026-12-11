@@ -53,3 +53,19 @@ func (s *Store) MarkVanished(ctx context.Context, mailboxID int32, keep map[uint
 	}
 	return len(ids), nil
 }
+
+// SetSeenByUID records the server's read state for one message of the mailbox.
+// The sweep and refresh need this by IMAP uid, which is what the server speaks.
+func (s *Store) SetSeenByUID(ctx context.Context, mailboxID int32, uid uint32, seen bool) error {
+	var err error
+	if seen {
+		_, err = s.pool.Exec(ctx, `
+			UPDATE message SET seen_at = now()
+			WHERE mailbox_id = $1 AND imap_uid = $2 AND seen_at IS NULL`, mailboxID, uid)
+	} else {
+		_, err = s.pool.Exec(ctx, `
+			UPDATE message SET seen_at = NULL
+			WHERE mailbox_id = $1 AND imap_uid = $2 AND seen_at IS NOT NULL`, mailboxID, uid)
+	}
+	return err
+}
