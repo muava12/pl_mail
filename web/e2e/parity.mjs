@@ -68,12 +68,24 @@ function mismatch(a, b) {
 
 await mkdir(shots, { recursive: true })
 
-// Signed-in state for the reference, written by web/e2e/seed-php.mjs.
+// Signed-in state for both sides, written by web/e2e/seed-php.mjs and
+// web/e2e/seed-go.mjs. Without the Go state the right-hand screenshot would be a
+// login form, and the comparison would measure the login form, not the inbox.
+const fs = await import('node:fs')
 const phpState = join(shots, 'php-state.json')
-const useState = await import('node:fs').then((fs) => fs.existsSync(phpState))
+const goState = join(shots, 'go-state.json')
+const useState = fs.existsSync(phpState)
+const useGoState = fs.existsSync(goState)
 
 const browser = await chromium.launch()
-const report = { phpBase: PHP, goBase: GO, phpSignedIn: useState, generatedAt: new Date().toISOString(), rows: [] }
+const report = {
+  phpBase: PHP,
+  goBase: GO,
+  phpSignedIn: useState,
+  goSignedIn: useGoState,
+  generatedAt: new Date().toISOString(),
+  rows: [],
+}
 
 for (const [vpName, viewport] of Object.entries(viewports)) {
   const phpContext = await browser.newContext({
@@ -81,7 +93,11 @@ for (const [vpName, viewport] of Object.entries(viewports)) {
     ignoreHTTPSErrors: true,
     ...(useState ? { storageState: phpState } : {}),
   })
-  const goContext = await browser.newContext({ viewport, ignoreHTTPSErrors: true })
+  const goContext = await browser.newContext({
+    viewport,
+    ignoreHTTPSErrors: true,
+    ...(useGoState ? { storageState: goState } : {}),
+  })
   for (const pair of pairs) {
     const shotsFor = {}
     const facts = {}
