@@ -22,19 +22,31 @@ const (
 	highlightEnd   = "\x03"
 )
 
-// Snippets returns the rows for the given ids, highlighting the words of query.
-// ShortWord=0 is required: without it Postgres drops short words and a subject
-// like "Quarterly" loses its mark while the body keeps it.
+// headlineOptions asks ts_headline for the reference's sentinels and keeps short
+// words: without ShortWord=0 Postgres drops words under three characters, so a
+// subject like "Quarterly" can lose its mark while the body keeps it.
+var headlineOptions = "StartSel=" + highlightStart + ",StopSel=" + highlightEnd + ",ShortWord=0,MaxWords=12,MinWords=3"
+
+// Snippets returns the rows for the given ids, highlighting the words of query
+// in both the subject and the body window.
+//
+// Both fields go through ts_headline over the same search_vector the query ran
+// on, which is what the reference does (MessageJmapRepository.php:151-157).
+// Highlighting only the subject left the preview plain, so a message that
+// matched inside its body came back as a row with nothing marked in it. The
+// body headlined is body_html_text first: an HTML-only message has an empty
+// body_text and the search matched the text of its HTML part.
 func (s *Store) Snippets(ctx context.Context, accountID int32, ids []int32, query string) ([]Snippet, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id,
 		       ts_headline('english', COALESCE(subject, ''),
-		           websearch_to_tsquery('english', $2),
-		           'StartSel=' || E'\x02' || ',StopSel=' || E'\x03' || ',ShortWord=0,MaxWords=12,MinWords=3'),
-		       left(COALESCE(NULLIF(body_text, ''), NULLIF(body_text, ''), ''), 200)
+		           websearch_to_tsquery('english', $2), $4),
+		       ts_headline('english',
+		           COALESCE(NULLIF(body_html_text, ''), NULLIF(body_text, ''), ''),
+		           websearch_to_tsquery('english', $2), $4)
 		FROM message
 		WHERE account_id = $1 AND id = ANY($3)
-		ORDER BY id`, accountID, query, ids)
+		ORDER BY id`, accountID, query, ids, headlineOptions)
 	if err != nil {
 		return nil, fmt.Errorf("snippets: %w", err)
 	}

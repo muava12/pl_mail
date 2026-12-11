@@ -256,6 +256,9 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 	// the JMAP methods read. It is a read-only view route, not a second API: the
 	// browser holds no app password, so the JMAP surface cannot be its source.
 	mux.HandleFunc("GET /api/calendar/events", handleCalendarMonth(calendars, defaultAccount))
+	// The mail list's search box reads its rows here, for the reason the month
+	// view does: it runs Email/query then SearchSnippet/get inside this process.
+	mux.HandleFunc("GET /api/mail/search", handleMailSearch(handler, defaultAccount))
 	mux.Handle("GET /assets/", http.StripPrefix("/assets/", ui.Assets()))
 	// Not "GET /": the JMAP library registers method-less "/jmap/api/", and Go's
 	// mux refuses a route that is more specific in method yet more general in

@@ -575,6 +575,26 @@ button {
   color: var(--ink);
 }
 
+/* ---------- search results ---------- */
+
+/* A matched word, from the sentinels SearchSnippet/get wraps it in. The
+   reference draws it as <mark> too, with the ordinary mark colour
+   (_thread_row.html.twig:298-304); both tokens follow the theme, so the mark
+   reads in all three. */
+.search-rows mark {
+  padding: 0 1px;
+  border-radius: 3px;
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+
+/* A result has no sender column and no date: SearchSnippet/get carries the
+   subject and the body window only. The content takes the room they leave. */
+.search-rows .row-content {
+  flex: 1;
+  min-width: 0;
+}
+
 .row-count {
   margin-left: 4px;
   font-size: 12px;
