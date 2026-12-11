@@ -22,6 +22,8 @@ import (
 	jmap "git.sr.ht/~rockorager/go-jmap"
 	jmapserver "github.com/yno9/go-jmapserver"
 
+	"github.com/muava12/pl_mail/server/internal/blob"
+	"github.com/muava12/pl_mail/server/internal/mailparse"
 	"github.com/muava12/pl_mail/server/internal/store"
 )
 
@@ -71,6 +73,15 @@ type Handler struct {
 	// Store reads the frozen schema.
 	Store *store.Store
 
+	// Blobs keeps uploaded message bytes on disk. Left nil, upload and import are
+	// refused rather than half-working.
+	Blobs *blob.Store
+
+	// DefaultAccount is the account an upload belongs to. The library's
+	// BlobHandler carries no account (go-jmapserver@v0.1.4), and the reference
+	// scopes uploads by URL, so a single-user deployment names its account here.
+	DefaultAccount int32
+
 	// AccountList is what Accounts() advertises. The authenticated account is
 	// not passed to Handle (the framework keeps it in a request context,
 	// server.go:34), so this handler can only check that the request names an
@@ -103,7 +114,7 @@ func (h *Handler) Handle(method string, args json.RawMessage) (any, error) {
 	switch method {
 	case "Email/query", "Email/get", "Mailbox/get", "Thread/get", "Email/changes", "Email/set",
 		"Identity/get", "Identity/set", "SearchSnippet/get",
-		"EmailSubmission/set", "EmailSubmission/get":
+		"EmailSubmission/set", "EmailSubmission/get", "Email/import":
 	default:
 		return nil, &MethodError{Type: CodeUnknownMethod}
 	}
@@ -134,11 +145,135 @@ func (h *Handler) Handle(method string, args json.RawMessage) (any, error) {
 		return h.submissionSet(ctx, number, args)
 	case "EmailSubmission/get":
 		return h.submissionGet(ctx, number)
+	case "Email/import":
+		return h.emailImport(ctx, number, args)
 	case "Thread/get":
 		return h.threadGet(ctx, number, args)
 	default:
 		return h.emailChanges(ctx, number, args)
 	}
+}
+
+// UploadBlob stores an uploaded file and returns its id as a string, which is the
+// blobId a client then uses in Email/import.
+func (h *Handler) UploadBlob(contentType string, data []byte) string {
+	if h.Blobs == nil {
+		return ""
+	}
+	path, err := h.Blobs.Save(data)
+	if err != nil {
+		return ""
+	}
+	id, err := h.Store.SaveUploadedBlob(context.Background(), h.DefaultAccount, path, contentType, len(data))
+	if err != nil {
+		return ""
+	}
+	return strconv.Itoa(int(id))
+}
+
+// DownloadBlob returns the bytes behind a blob id.
+func (h *Handler) DownloadBlob(blobID string) ([]byte, bool) {
+	if h.Blobs == nil {
+		return nil, false
+	}
+	id, err := strconv.Atoi(blobID)
+	if err != nil {
+		return nil, false
+	}
+	path, _, _, err := h.Store.UploadedBlob(context.Background(), int32(id))
+	if err != nil {
+		return nil, false
+	}
+	data, err := h.Blobs.Read(path)
+	if err != nil {
+		return nil, false
+	}
+	return data, true
+}
+
+// emailImport turns an uploaded RFC 5322 blob into a stored message.
+func (h *Handler) emailImport(ctx context.Context, accountID int32, args json.RawMessage) (any, error) {
+	var req struct {
+		Emails map[string]struct {
+			BlobID     string          `json:"blobId"`
+			MailboxIDs map[string]bool `json:"mailboxIds"`
+			Keywords   map[string]bool `json:"keywords"`
+		} `json:"emails"`
+	}
+	if err := json.Unmarshal(args, &req); err != nil || len(req.Emails) == 0 {
+		return nil, &MethodError{Type: CodeInvalidArguments, Description: `A non-empty "emails" is required.`}
+	}
+	if h.Blobs == nil {
+		return nil, &MethodError{Type: "serverUnavailable", Description: "blob upload is not configured on this server."}
+	}
+
+	created := map[string]any{}
+	notCreated := map[string]any{}
+
+	uid := uint32(0)
+	for tempID, item := range req.Emails {
+		blobID, convErr := strconv.Atoi(item.BlobID)
+		if convErr != nil {
+			notCreated[tempID] = map[string]any{"type": "invalidProperties", "description": "blobId is not an id."}
+			continue
+		}
+		path, _, _, dbErr := h.Store.UploadedBlob(ctx, int32(blobID))
+		if dbErr != nil {
+			notCreated[tempID] = map[string]any{"type": "invalidProperties", "description": "blobId not found."}
+			continue
+		}
+		data, readErr := h.Blobs.Read(path)
+		if readErr != nil {
+			notCreated[tempID] = map[string]any{"type": CodeServerFail, "description": "blob unreadable."}
+			continue
+		}
+
+		mailboxID := int32(0)
+		for raw, on := range item.MailboxIDs {
+			if !on {
+				continue
+			}
+			id, convErr := strconv.Atoi(raw)
+			if convErr == nil {
+				mailboxID = int32(id)
+			}
+		}
+		if mailboxID == 0 {
+			notCreated[tempID] = map[string]any{"type": "invalidProperties", "description": "mailboxIds must name one mailbox."}
+			continue
+		}
+
+		parsed, parseErr := mailparse.Parse(data)
+		if parseErr != nil {
+			// An unreadable message is refused here rather than stored blank: an
+			// import is a deliberate act and the client can fix it.
+			notCreated[tempID] = map[string]any{"type": "invalidEmail", "description": "message could not be parsed."}
+			continue
+		}
+		uid++
+		id, saveErr := h.Store.SaveMessage(ctx, mailboxID, accountID, uid, parsed)
+		if saveErr != nil {
+			notCreated[tempID] = map[string]any{"type": CodeServerFail, "description": saveErr.Error()}
+			continue
+		}
+		if err := h.Store.ThreadMessage(ctx, id); err != nil {
+			notCreated[tempID] = map[string]any{"type": CodeServerFail, "description": err.Error()}
+			continue
+		}
+		created[tempID] = map[string]any{
+			"id":     strconv.Itoa(int(id)),
+			"blobId": item.BlobID,
+		}
+	}
+
+	if h.Notify != nil && len(created) > 0 {
+		h.Notify()
+	}
+	return map[string]any{
+		"accountId":  strconv.Itoa(int(accountID)),
+		"created":    created,
+		"notCreated": notCreated,
+	}, nil
 }
 
 // submissionSet records a send request. Delivery itself is the transport slice:

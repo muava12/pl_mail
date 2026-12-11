@@ -173,6 +173,23 @@ send="$(curl -s -u "app@plmail.test:${TOKEN}" -H 'Content-Type: application/json
 printf '%s' "$send" | grep -q '"created".*"k1"' && ok "EmailSubmission/set recorded the send" || fail "submission refused: ${send:0:300}"
 printf '%s' "$send" | grep -q '"emailId":"1"' && ok "EmailSubmission/get lists it as pending" || fail "submission missing: ${send:0:400}"
 
+# Import: upload raw RFC 5322 bytes, then turn the blob into a message.
+RAW='From: imported@example.test
+To: app@plmail.test
+Subject: Imported message
+Message-Id: <imported-1@test>
+
+imported body
+'
+BLOB="$(curl -s -u "app@plmail.test:${TOKEN}" -H 'Content-Type: message/rfc822' --data-binary "$RAW" "${BASE}/jmap/upload/?accountId=1" | python3 -c 'import json,sys;print(json.load(sys.stdin)["blobId"])' 2>/dev/null || true)"
+case "$BLOB" in
+  ''|*[!0-9]*) fail "upload did not return a numeric blob id: ${BLOB:-empty}" ;;
+  *) ok "upload returned blob id ${BLOB}" ;;
+esac
+imp_body="{\"using\":[\"urn:ietf:params:jmap:core\",\"urn:ietf:params:jmap:mail\"],\"methodCalls\":[[\"Email/import\",{\"accountId\":\"1\",\"emails\":{\"e1\":{\"blobId\":\"${BLOB}\",\"mailboxIds\":{\"1\":true}}}},\"r1\"]]}"
+imp="$(curl -s -u "app@plmail.test:${TOKEN}" -H 'Content-Type: application/json' -d "$imp_body" "${BASE}/jmap/api/")"
+printf '%s' "$imp" | grep -q '"created".*"e1"' && ok "Email/import created the message" || fail "import refused: ${imp:0:300}"
+
 printf '\n'
 if [ "$FAILED" -ne 0 ]; then printf 'APP CHECK FAILED\n'; exit 1; fi
 printf 'APP CHECK PASSED\n'

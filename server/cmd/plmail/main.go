@@ -20,6 +20,7 @@ import (
 	jmap "git.sr.ht/~rockorager/go-jmap"
 	jmapserver "github.com/yno9/go-jmapserver"
 
+	"github.com/muava12/pl_mail/server/internal/blob"
 	mailjmap "github.com/muava12/pl_mail/server/internal/jmap/mail"
 	"github.com/muava12/pl_mail/server/internal/sendqueue"
 	"github.com/muava12/pl_mail/server/internal/smtp"
@@ -135,7 +136,18 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 	// has to poll; with it the app hears about a change once.
 	hub := jmapserver.NewHub()
 
-	handler := &mailjmap.Handler{Store: st, AccountList: list, Notify: hub.Notify}
+	defaultAccount := int32(0)
+	if len(accounts) > 0 {
+		defaultAccount = accounts[0].ID
+	}
+
+	handler := &mailjmap.Handler{
+		Store:          st,
+		AccountList:    list,
+		Notify:         hub.Notify,
+		Blobs:          &blob.Store{Dir: envOr("PLMAIL_BLOB_DIR", "var/uploads")},
+		DefaultAccount: defaultAccount,
+	}
 
 	cfg := jmapserver.Config{
 		ListenAddr: addr,
