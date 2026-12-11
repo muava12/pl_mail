@@ -4,8 +4,10 @@
 //   node web/e2e/search.mjs
 //
 // Env:
-//   GO_BASE      default http://127.0.0.1:18099   (the Go server)
-//   SEARCH_QUERY default "quarterly"              (a word the seeded rows hold)
+//   GO_BASE        default http://127.0.0.1:18099   (the Go server)
+//   SEARCH_QUERY   default "quarterly"              (a word the seeded rows hold)
+//   LOGIN_EMAIL    default t08-owner@plmail.test     (the playground owner)
+//   LOGIN_PASSWORD default t08-playground-only       (that owner's password)
 //
 // It needs a running Go server with one account and messages whose subject or
 // body holds SEARCH_QUERY; the search route reads the frozen tables, so without
@@ -22,6 +24,8 @@ const shots = join(here, '..', '..', 'docs', 'port', 'shots')
 
 const GO = process.env.GO_BASE ?? 'http://127.0.0.1:18099'
 const QUERY = process.env.SEARCH_QUERY ?? 'quarterly'
+const EMAIL = process.env.LOGIN_EMAIL ?? 't08-owner@plmail.test'
+const PASSWORD = process.env.LOGIN_PASSWORD ?? 't08-playground-only'
 
 const problems = []
 function check(name, ok, detail) {
@@ -35,6 +39,16 @@ const page = await context.newPage()
 page.on('pageerror', (error) => console.log('  [pageerror]', String(error).slice(0, 160)))
 
 await page.goto(GO + '/', { waitUntil: 'networkidle' })
+
+// The app draws for a signed-in person only (AuthGate), so sign in first. The
+// form is absent when the browser already holds a session.
+if (await page.locator('form.auth-form input[name="email"]').count() > 0) {
+  await page.locator('form.auth-form input[name="email"]').fill(EMAIL)
+  await page.locator('form.auth-form input[name="password"]').fill(PASSWORD)
+  await page.locator('form.auth-form button[type="submit"]').click()
+  await page.waitForSelector('input[aria-label="Search mail"]', { timeout: 15000 })
+  console.log(`signed in as ${EMAIL}`)
+}
 
 const box = page.locator('input[aria-label="Search mail"]')
 await box.fill(QUERY)
