@@ -1,5 +1,7 @@
 import { NavLink, Route, Routes } from 'react-router-dom'
 import { AuthGate, useAuth } from './auth/AuthGate'
+import { ComposeProvider, useCompose } from './compose/Composer'
+import { DraftsList } from './drafts/DraftsList'
 import { AppPasswords } from './ui/AppPasswords'
 import { CalendarMonth } from './ui/CalendarMonth'
 import { CalendarPane } from './ui/CalendarPane'
@@ -86,13 +88,26 @@ export function App() {
 
 function Shell() {
   return (
+    <ComposeProvider>
+      <ShellBody />
+    </ComposeProvider>
+  )
+}
+
+// The dock and the screens share one compose state, so a row in Drafts and the
+// Compose button open the same editor.
+function ShellBody() {
+  const { openBlank } = useCompose()
+
+  return (
     <div className="app">
       <TopBar />
       <MobileChips />
       <div className="body">
-        <Sidebar />
+        <Sidebar onCompose={openBlank} />
         <Routes>
           <Route path="/" element={<MailList rows={INBOX_ROWS} />} />
+          <Route path="/drafts" element={<DraftsList />} />
           <Route path="/threads" element={<MailList empty="No threads yet." />} />
           <Route
             path="/threads/:id"
@@ -105,6 +120,7 @@ function Shell() {
         <CalendarPane />
       </div>
       <nav className="sr-only" aria-label="Main">
+        <NavLink to="/drafts">Drafts</NavLink>
         <NavLink to="/">Inbox</NavLink>
         <NavLink to="/threads">Threads</NavLink>
         <NavLink to="/calendar">Calendar</NavLink>

@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"time"
 )
 
 // Submission is one queued send. The frozen schema has no submission table: the
@@ -17,11 +19,14 @@ type Submission struct {
 	Cancelled bool
 }
 
-// MarkSubmission records a send request for one message.
-func (s *Store) MarkSubmission(ctx context.Context, accountID, messageID int32) error {
+// MarkSubmission records a send request for one message, due after window. A
+// window of zero is due at once, which is what a test and a retry want; the
+// composer passes UndoWindow so a person can still take the message back.
+func (s *Store) MarkSubmission(ctx context.Context, accountID, messageID int32, window time.Duration) error {
 	tag, err := s.pool.Exec(ctx, `
-		UPDATE message SET submission_send_at = now(), submission_cancelled_at = NULL, updated_at = now()
-		WHERE account_id = $1 AND id = $2`, accountID, messageID)
+		UPDATE message SET submission_send_at = date_trunc('second', now()) + $3::interval,
+		                   submission_cancelled_at = NULL, updated_at = now()
+		WHERE account_id = $1 AND id = $2`, accountID, messageID, window.String())
 	if err != nil {
 		return fmt.Errorf("mark submission: %w", err)
 	}
@@ -31,14 +36,22 @@ func (s *Store) MarkSubmission(ctx context.Context, accountID, messageID int32) 
 	return nil
 }
 
+// ErrNotPending means there is nothing to cancel: no send request, or one that
+// already left. A client that is told the send was cancelled and was not is the
+// failure this error exists to prevent.
+var ErrNotPending = errors.New("no pending submission")
+
 // CancelSubmission withdraws a send request that has not left yet.
 func (s *Store) CancelSubmission(ctx context.Context, accountID, messageID int32) error {
-	_, err := s.pool.Exec(ctx, `
+	tag, err := s.pool.Exec(ctx, `
 		UPDATE message SET submission_cancelled_at = now(), updated_at = now()
 		WHERE account_id = $1 AND id = $2 AND submission_send_at IS NOT NULL
 		  AND submission_cancelled_at IS NULL`, accountID, messageID)
 	if err != nil {
 		return fmt.Errorf("cancel submission: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotPending
 	}
 	return nil
 }
@@ -83,9 +96,9 @@ type PendingSubmission struct {
 	SMTPMode  string
 }
 
-// PendingSubmissions lists send requests nobody has accepted yet. Cancelled ones
-// are excluded here, not filtered by the caller: a cancelled send must never reach
-// a transport.
+// PendingSubmissions lists send requests nobody has accepted yet and whose undo
+// window has passed. Cancelled ones are excluded here, not filtered by the
+// caller: a cancelled send must never reach a transport.
 func (s *Store) PendingSubmissions(ctx context.Context, limit int) ([]PendingSubmission, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT m.id, m.account_id, COALESCE(a.email, a.username),
@@ -96,6 +109,7 @@ func (s *Store) PendingSubmissions(ctx context.Context, limit int) ([]PendingSub
 		       COALESCE(a.smtp_encryption, '')
 		FROM message m JOIN account a ON a.id = m.account_id
 		WHERE m.submission_send_at IS NOT NULL
+		  AND m.submission_send_at <= now()
 		  AND m.submission_cancelled_at IS NULL
 		  AND m.provider_accepted_at IS NULL
 		ORDER BY m.submission_send_at, m.id
