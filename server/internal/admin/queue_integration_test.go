@@ -1,0 +1,249 @@
+//go:build integration
+
+package admin
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/muava12/pl_mail/server/internal/auth"
+	"github.com/muava12/pl_mail/server/internal/mailparse"
+	"github.com/muava12/pl_mail/server/internal/store"
+)
+
+// The queue view is a statement about the real rows, so this test builds rows the
+// way the server builds them (SaveMessage, then the submission columns) and reads
+// the count back through the route. Against a real database rather than a fake,
+// because the two things that can be wrong here are a predicate that disagrees
+// with the worker's and a count that disagrees with the rows it lists.
+
+func testDSN() string {
+	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
+		return dsn
+	}
+	return "postgres://app:app@127.0.0.1:54329/app?sslmode=disable"
+}
+
+// clearLeftovers removes rows an interrupted earlier run of this file left in the
+// queue. It is scoped to this file's fixture namespace, so a database that also
+// serves other tests keeps its own rows.
+func clearLeftovers(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	tag, err := pool.Exec(context.Background(), `
+		DELETE FROM message
+		WHERE account_id IN (SELECT id FROM account WHERE email LIKE 'admin-view-%@plmail.test')`)
+	if err != nil {
+		t.Fatalf("clear leftovers: %v", err)
+	}
+	t.Logf("removed %d rows from an earlier run", tag.RowsAffected())
+}
+
+// operator is one user and the account the queue rows hang off.
+type operator struct {
+	userID    int32
+	accountID int32
+	mailboxID int32
+}
+
+func newOperator(t *testing.T, pool *pgxpool.Pool, roles string) operator {
+	t.Helper()
+	ctx := context.Background()
+	email := fmt.Sprintf("admin-view-%d@plmail.test", time.Now().UnixNano())
+
+	var op operator
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO "user" (email, roles, password, name_first, name_last, created_at, updated_at)
+		VALUES ($1, $2::json, 'x', 'Operator', 'Test', now(), now()) RETURNING id`,
+		email, roles).Scan(&op.userID); err != nil {
+		t.Fatalf("user: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, op.userID)
+	})
+
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO account (username, email, auth_type, created_at, updated_at, usr_id, is_primary,
+		                     graph_delta_links, incoming_protocol)
+		VALUES ($1, $1, 'password', now(), now(), $2, true, '{}', 'imap') RETURNING id`,
+		email, op.userID).Scan(&op.accountID); err != nil {
+		t.Fatalf("account: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM account WHERE id = $1`, op.accountID)
+	})
+
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO mailbox (name, full_path, is_sync_enabled, is_idle_enabled, created_at, updated_at, account_id)
+		VALUES ('INBOX', 'INBOX', true, true, now(), now(), $1) RETURNING id`,
+		op.accountID).Scan(&op.mailboxID); err != nil {
+		t.Fatalf("mailbox: %v", err)
+	}
+	return op
+}
+
+// queued writes one row that is due now, then backdates it, so the row is at the
+// head of the queue whatever an earlier run left pending in the same database.
+func queued(t *testing.T, s *store.Store, op operator, uid uint32, subject, failure string) int32 {
+	t.Helper()
+	ctx := context.Background()
+	id, err := s.SaveMessage(ctx, op.mailboxID, op.accountID, uid, mailparse.Parsed{
+		Subject: subject, To: []string{"you@example.test"}, Text: "body", Date: time.Now(),
+	})
+	if err != nil {
+		t.Fatalf("save %q: %v", subject, err)
+	}
+	t.Cleanup(func() {
+		_, _ = s.DB().Exec(context.Background(), `DELETE FROM message WHERE id = $1`, id)
+	})
+	if err := s.MarkSubmission(ctx, op.accountID, id, 0); err != nil {
+		t.Fatalf("mark submission %q: %v", subject, err)
+	}
+	if failure != "" {
+		if err := s.MarkSubmissionFailed(ctx, id, failure); err != nil {
+			t.Fatalf("mark failed %q: %v", subject, err)
+		}
+	}
+	// Each fixture row gets an age of its own, so the order in the queue is a
+	// fact of the fixture and not of the clock: a larger uid means an older row.
+	if _, err := s.DB().Exec(ctx,
+		`UPDATE message SET submission_send_at = now() - make_interval(hours => $2) WHERE id = $1`,
+		id, uid*12); err != nil {
+		t.Fatalf("backdate %q: %v", subject, err)
+	}
+	return id
+}
+
+// indexOf finds one fixture row among the listed rows, or -1.
+func indexOf(rows []QueueRow, subject string) int {
+	for i, row := range rows {
+		if row.Subject == subject {
+			return i
+		}
+	}
+	return -1
+}
+
+func TestTheQueueViewCountsTheRowsTheWorkerWouldTake(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(ctx, testDSN())
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer s.Close()
+
+	clearLeftovers(t, s.DB())
+	op := newOperator(t, s.DB(), `["ROLE_USER","ROLE_ADMIN"]`)
+
+	before, err := LoadQueue(ctx, s.DB())
+	if err != nil {
+		t.Fatalf("queue before: %v", err)
+	}
+
+	// Both rows carry the one code a live worker can write for them: the account
+	// has no SMTP host, so a worker pass stores no_server and leaves the row
+	// pending. A test that stored another word would be asserting against a race
+	// with that worker, which is not what the screen's numbers mean.
+	queued(t, s, op, 1, "Admin view -- waiting", ReasonNoServer)
+	queued(t, s, op, 2, "Admin view -- failed", ReasonNoServer)
+	// A cancelled request is not in the queue: the worker must never take it.
+	cancelled := queued(t, s, op, 3, "Admin view -- cancelled", "")
+	if err := s.CancelSubmission(ctx, op.accountID, cancelled); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+
+	after, err := LoadQueue(ctx, s.DB())
+	if err != nil {
+		t.Fatalf("queue after: %v", err)
+	}
+	if got, want := after.Pending, before.Pending+2; got != want {
+		t.Fatalf("pending %d, want %d (the cancelled row must not count)", got, want)
+	}
+	if got, want := after.Failed, before.Failed+2; got != want {
+		t.Fatalf("failed %d, want %d", got, want)
+	}
+	if after.OldestPendingSeconds < before.OldestPendingSeconds {
+		t.Fatalf("oldest age fell from %d to %d", before.OldestPendingSeconds, after.OldestPendingSeconds)
+	}
+
+	// Both fixture rows are listed, oldest first, with the short code an operator
+	// acts on. They are found by subject rather than by position: the database is
+	// shared, so another test may hold rows that are older still.
+	failed, waiting := indexOf(after.Rows, "Admin view -- failed"), indexOf(after.Rows, "Admin view -- waiting")
+	if failed < 0 || waiting < 0 {
+		t.Fatalf("the listed rows are %+v, want both fixture rows", after.Rows)
+	}
+	if failed > waiting {
+		t.Fatalf("the older row is listed after the newer one: %+v", after.Rows)
+	}
+	for _, i := range []int{failed, waiting} {
+		if after.Rows[i].SendFailure != ReasonNoServer {
+			t.Fatalf("row %+v, want the stored code %q", after.Rows[i], ReasonNoServer)
+		}
+	}
+}
+
+// The screen's promise is that the numbers it shows are the rows the server
+// holds, so the route is driven with a real session cookie rather than called
+// directly: a person without ROLE_ADMIN must not read the same numbers.
+func TestTheRouteAnswersTheQueueToAnOperatorAndRefusesEveryoneElse(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(ctx, testDSN())
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer s.Close()
+
+	clearLeftovers(t, s.DB())
+	op := newOperator(t, s.DB(), `["ROLE_USER","ROLE_ADMIN"]`)
+	plain := newOperator(t, s.DB(), `["ROLE_USER"]`)
+	queued(t, s, op, 1, "Admin route -- failed", ReasonNoServer)
+
+	sessions := auth.NewSessions([32]byte{7, 7, 7})
+	mux := http.NewServeMux()
+	(&Handler{Source: s.DB(), Sessions: sessions, Logs: NewRing(10), Push: NewPush()}).Register(mux)
+
+	fetch := func(cookie *http.Cookie) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/api/admin/queue", nil)
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+
+	if rec := fetch(nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("no session answered %d, want 401", rec.Code)
+	}
+	if rec := fetch(sessionCookie(t, sessions, plain.userID)); rec.Code != http.StatusForbidden {
+		t.Fatalf("a person without ROLE_ADMIN answered %d, want 403", rec.Code)
+	}
+
+	rec := fetch(sessionCookie(t, sessions, op.userID))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("an operator answered %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	}
+
+	var answer Queue
+	if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil {
+		t.Fatalf("decode queue: %v", err)
+	}
+	direct, err := LoadQueue(ctx, s.DB())
+	if err != nil {
+		t.Fatalf("queue: %v", err)
+	}
+	if answer.Pending != direct.Pending || answer.Failed != direct.Failed || len(answer.Rows) != len(direct.Rows) {
+		t.Fatalf("route answered %+v, the table holds %+v", answer, direct)
+	}
+	if i := indexOf(answer.Rows, "Admin route -- failed"); i < 0 || answer.Rows[i].SendFailure != ReasonNoServer {
+		t.Fatalf("the listed rows are %+v, want the fixture row with its code", answer.Rows)
+	}
+}
