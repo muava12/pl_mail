@@ -40,9 +40,11 @@ func (s *Store) AuthAppPassword(ctx context.Context, username, token string) (in
 	return userID, true, nil
 }
 
-// AccountsList is every connected account, for the session object's account map.
-// Scoping this to the authenticated user is the auth slice; until then the port
-// is a single-user deployment and this is documented in docs/port.
+// AccountsList is every connected account, whatever user owns it. buildMux reads
+// it once at boot, only to warn when no account exists yet, so every JMAP request
+// answers 401 until first-run setup creates one. The accounts a request may act
+// on come from auth.Service.AccountsOf, which scopes them to the token's user
+// (issue #30).
 func (s *Store) AccountsList(ctx context.Context) ([]Account, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, COALESCE(email, username) FROM account ORDER BY id`)
