@@ -135,10 +135,16 @@ func (s *Store) PendingSubmissions(ctx context.Context, limit int) ([]PendingSub
 
 // MarkSubmissionAccepted records that the transport took the message, so a second
 // pass never sends it again.
+//
+// The failure it may have carried is cleared in the same statement: a failure
+// left beside provider_accepted_at reads as "delivered, but broken", which is
+// what #49 found an operator staring at. The condition keeps a repeated call from
+// moving provider_accepted_at forward, so the moment of delivery stays true.
 func (s *Store) MarkSubmissionAccepted(ctx context.Context, messageID int32) error {
 	_, err := s.pool.Exec(ctx, `
-		UPDATE message SET provider_accepted_at = now(), submission_send_at = NULL, updated_at = now()
-		WHERE id = $1`, messageID)
+		UPDATE message SET provider_accepted_at = now(), submission_send_at = NULL,
+		                   send_failure = NULL, send_failed_at = NULL, updated_at = now()
+		WHERE id = $1 AND provider_accepted_at IS NULL`, messageID)
 	if err != nil {
 		return fmt.Errorf("mark accepted: %w", err)
 	}
@@ -146,7 +152,10 @@ func (s *Store) MarkSubmissionAccepted(ctx context.Context, messageID int32) err
 }
 
 // MarkSubmissionFailed leaves the row pending but records why, which is what an
-// operator needs before retrying.
+// operator needs before retrying. reason must be a short stable code: the column
+// is varchar(20) and the schema is frozen, so a whole error message arrives as
+// its first twenty characters. truncateB stays as the last guard at the database
+// boundary, not as the plan.
 func (s *Store) MarkSubmissionFailed(ctx context.Context, messageID int32, reason string) error {
 	_, err := s.pool.Exec(ctx, `
 		UPDATE message SET send_failure = $2, send_failed_at = now(), updated_at = now()
