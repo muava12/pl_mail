@@ -130,7 +130,11 @@ func collectStyleText(root *html.Node) string {
 
 // mediaSpelling rewrites the minified @media(foo) a mail generator emits, which
 // no CSS parser accepts, into @media foo (Html5CssInliner.php:52-90).
-var mediaSpelling = regexp.MustCompile(`(?i)@media\s*\(([^)]*)\)`)
+// Only the spelling where the parenthesis follows @media directly. A query such
+// as `@media screen and (max-width: 600px)` keeps its (…) untouched: rewriting
+// that one produces `@media screen and @media max-width: 600px`, which is not
+// CSS and made the parser below spin forever (issue #42).
+var mediaSpelling = regexp.MustCompile(`(?i)@media\s*\(`)
 
 type rule struct {
 	sel    cascadia.Sel
@@ -147,7 +151,15 @@ type declaration struct {
 }
 
 func inlineStyles(root *html.Node, css string) error {
-	css = mediaSpelling.ReplaceAllString(css, "@media $1")
+	css = mediaSpelling.ReplaceAllString(css, "@media (")
+
+	// A mail generator can emit a truncated style block. douceur's parser does
+	// not return on unbalanced braces, it spins (issue #42: a real newsletter
+	// stalled a whole mailbox import at 90% CPU). Nothing is lost by skipping the
+	// inline pass: the reference drops the <style> block afterwards anyway.
+	if !balanced(css) {
+		return nil
+	}
 
 	sheet, err := parser.Parse(css)
 	if err != nil {
@@ -200,6 +212,46 @@ func inlineStyles(root *html.Node, css string) error {
 	}
 	walk(root)
 	return nil
+}
+
+// balanced reports whether the braces in a stylesheet pair up, ignoring strings
+// and comments.
+func balanced(css string) bool {
+	depth, i := 0, 0
+	for i < len(css) {
+		switch c := css[i]; c {
+		case '/':
+			if i+1 < len(css) && css[i+1] == '*' {
+				end := strings.Index(css[i+2:], "*/")
+				if end < 0 {
+					return false
+				}
+				i += end + 4
+				continue
+			}
+		case '\\':
+			i += 2
+			continue
+		case '"', '\'':
+			quote := c
+			i++
+			for i < len(css) && css[i] != quote {
+				if css[i] == '\\' {
+					i++
+				}
+				i++
+			}
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth < 0 {
+				return false
+			}
+		}
+		i++
+	}
+	return depth == 0
 }
 
 func toDeclarations(in []*douceurcss.Declaration) []declaration {
