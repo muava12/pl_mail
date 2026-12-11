@@ -1,4 +1,5 @@
 import { NavLink, Route, Routes } from 'react-router-dom'
+import { CalendarMonth } from './ui/CalendarMonth'
 import { CalendarPane } from './ui/CalendarPane'
 import { INBOX_ROWS } from './ui/fixtures'
 import { Icons } from './ui/icons'
@@ -57,10 +58,10 @@ function MobileChips() {
         <Icons.Inbox />
         <span>Mail list</span>
       </button>
-      <button className="chip chip-wide">
+      <NavLink className="chip chip-wide" to="/calendar">
         <Icons.Calendar />
         <span>Calendar</span>
-      </button>
+      </NavLink>
     </div>
   )
 }
@@ -79,6 +80,7 @@ export function App() {
             path="/threads/:id"
             element={<ThreadView subject={threadFixture.subject} messages={threadFixture.messages} />}
           />
+          <Route path="/calendar" element={<CalendarMonth />} />
           <Route path="/settings" element={<MailList empty="Settings arrive in P14." />} />
           <Route path="*" element={<MailList empty="Nothing at this address." />} />
         </Routes>
@@ -87,6 +89,7 @@ export function App() {
       <nav className="sr-only" aria-label="Main">
         <NavLink to="/">Inbox</NavLink>
         <NavLink to="/threads">Threads</NavLink>
+        <NavLink to="/calendar">Calendar</NavLink>
         <NavLink to="/settings">Settings</NavLink>
       </nav>
     </div>

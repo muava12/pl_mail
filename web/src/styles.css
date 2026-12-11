@@ -1062,3 +1062,189 @@ button:active,
     border-color: var(--ink);
   }
 }
+
+/* ---------- calendar month ---------- */
+
+/*
+ * The month view is a full route, so it takes the two columns the list and the
+ * docked pane occupy on desktop. Its grid is drawn from the tokens above: one
+ * border colour, one accent for today, and a dot per calendar in that calendar's
+ * own colour, which the server sends with every occurrence.
+ */
+.cal-month {
+  grid-column: span 2;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.cal-month-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.cal-month-title {
+  margin: 0 4px 0 2px;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.cal-status {
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+
+.cal-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+
+.cal-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.cal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.cal-weekdays span {
+  padding: 6px 8px;
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+}
+
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-auto-rows: minmax(96px, 1fr);
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.cal-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+
+.cal-cell:nth-child(7n) {
+  border-right: 0;
+}
+
+.cal-cell-outside {
+  background: var(--surface-2);
+  color: var(--ink-faint);
+}
+
+.cal-cell-today {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.cal-cell-num {
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+
+.cal-cell-today .cal-cell-num {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.cal-cell-events {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cal-event {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 4px;
+  border-radius: var(--radius-xs);
+  background: var(--row-unread);
+  font-size: 12px;
+  min-width: 0;
+}
+
+.cal-event-time {
+  color: var(--ink-muted);
+  flex: none;
+}
+
+.cal-event-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cal-more {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  padding-left: 12px;
+}
+
+.cal-empty {
+  margin: 0;
+  padding: 12px 10px;
+  font-size: 13px;
+  color: var(--ink-muted);
+  border-top: 1px solid var(--border);
+}
+
+.cal-error {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border-bottom: 1px solid var(--border);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.cal-error p {
+  margin: 0;
+}
+
+@media (max-width: 900px) {
+  .cal-month {
+    grid-column: span 1;
+  }
+
+  .cal-cell {
+    padding: 4px;
+  }
+
+  .cal-event-time {
+    display: none;
+  }
+}
