@@ -68,7 +68,7 @@ page.on('response', async (response) => {
   }
 })
 
-await page.goto(`${BASE}/settings`, { waitUntil: 'networkidle' })
+await page.goto(`${BASE}/settings/appearance`, { waitUntil: 'networkidle' })
 if (await page.getByRole('heading', { name: 'Appearance' }).count()) {
   ok('the settings page carries the appearance section')
 } else {
@@ -77,7 +77,7 @@ if (await page.getByRole('heading', { name: 'Appearance' }).count()) {
 
 const before = served.at(-1)
 const beforeTheme = /data-theme="([^"]+)"/.exec(before?.html ?? '')?.[1]
-console.log(`served /settings with data-theme=${beforeTheme} before any script ran`)
+console.log(`served /settings/appearance with data-theme=${beforeTheme} before any script ran`)
 
 // Change all three, one click each: the screen has no save button.
 const put = page.waitForResponse(
@@ -132,7 +132,7 @@ if (await page.getByRole('radio', { name: 'Dark' }).isChecked()) {
 const second = await browser.newContext({ viewport: { width: 390, height: 844 } })
 await signIn(second)
 const phone = await second.newPage()
-await phone.goto(`${BASE}/settings`, { waitUntil: 'networkidle' })
+await phone.goto(`${BASE}/settings/appearance`, { waitUntil: 'networkidle' })
 const onPhone = await phone.evaluate(() => document.documentElement.dataset.theme)
 if (onPhone === 'dark') {
   ok('a fresh browser signing in as the same person paints the stored theme')

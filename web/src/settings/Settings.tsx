@@ -1,31 +1,75 @@
+// Settings (#123): the tree on the left, the page it points at on the right.
+//
+// ── What changed ──────────────────────────────────────────────────────────
+// This screen used to draw every card it had, in one column, and that column was
+// whatever had been built so far. Now it draws the whole reference tree (see
+// sections.ts) and exactly one page: the one the address names. A page whose
+// feature exists keeps the screen it already had, unchanged — Accounts, Filters,
+// the vacation responder, Integrations, Appearance, Signatures, App passwords.
+// A page whose feature does not exist yet is ComingSoon.tsx. Neither is ever
+// blank, and no entry in the tree leads to nothing.
+//
+// ── Where the address comes from ──────────────────────────────────────────
+// The server answers every /settings/* address with the shell, so the tree is the
+// only thing that decides what a slug means (router.ts) — the same decision the
+// reference makes in SettingsController::page(). An address the tree does not
+// have is sent to the default page, which is what a stale bookmark gets there
+// too.
+//
+// Saved by a button, per keystroke, or both: each page below decides for itself,
+// as it already did. This screen adds navigation, not behaviour.
+
+import { Navigate, useLocation } from 'react-router-dom'
 import { AppPasswords } from '../ui/AppPasswords'
 import { Accounts } from './Accounts'
 import { Appearance } from './Appearance'
+import { ComingSoon } from './ComingSoon'
 import { Filters } from './Filters'
 import { Integrations } from './Integrations'
+import { DEFAULT_SECTION, resolveSettingsPath, sectionPath } from './sections'
+import { SettingsNav } from './SettingsNav'
 import { Signature } from './Signature'
 import { Vacation } from './Vacation'
+import './settings.css'
 
 /**
- * Settings. The accounts first: an account with no mail server has nothing to show
- * before its form is filled in, and a second mailbox is added here (#93, #83). Then
- * the two things that act on mail as it arrives (#89): the filters that file it,
- * and the vacation responder that answers it. The integrations are the server's own
- * OAuth clients, one provider at a time (#94): a card that says what is still
- * missing is cheaper than a connect button that fails at Google. Appearance next,
- * then the signature the composer shows, then the app passwords a person mints for
- * a mail client.
+ * The screen a live page draws. Keyed by slug rather than listed in the router,
+ * so adding a screen is one entry here and one status change in sections.ts.
  */
+const LIVE: Record<string, () => React.ReactNode> = {
+  accounts: Accounts,
+  filters: Filters,
+  vacation: Vacation,
+  integrations: Integrations,
+  appearance: Appearance,
+  signature: Signature,
+  'app-passwords': AppPasswords,
+}
+
 export function Settings() {
+  const { pathname } = useLocation()
+  const route = resolveSettingsPath(pathname)
+
+  if (route.kind === 'unknown') {
+    return <Navigate to={sectionPath(DEFAULT_SECTION)} replace />
+  }
+
+  const { section } = route
+  const Live = LIVE[section.slug]
+
+  // A page marked live with no screen behind it would be the one blank page this
+  // change exists to prevent, so it says so in the console at development time
+  // and falls back to the page's own placeholder instead of drawing nothing.
+  if (route.kind === 'live' && Live === undefined) {
+    console.warn(`settings: "${section.slug}" is marked live but has no screen`)
+  }
+
   return (
-    <div className="settings">
-      <Accounts />
-      <Filters />
-      <Vacation />
-      <Integrations />
-      <Appearance />
-      <Signature />
-      <AppPasswords />
+    <div className="settings-screen">
+      <SettingsNav current={section.slug} />
+      <div className="settings-page-body">
+        {route.kind === 'live' && Live !== undefined ? <Live /> : <ComingSoon section={section} />}
+      </div>
     </div>
   )
 }
