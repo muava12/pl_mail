@@ -76,6 +76,13 @@ export type DraftFields = {
   to?: Recipient[]
   cc?: Recipient[]
   body?: string
+  /**
+   * The message a reply answers, as the seed named it. The server turns it into
+   * the draft's in_reply_to and thread_references, which is what the queue
+   * writes In-Reply-To and References from. A draft that answers nothing leaves
+   * it out and both columns stay null.
+   */
+  messageId?: string
 }
 
 export const drafts = {

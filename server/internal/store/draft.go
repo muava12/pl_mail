@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/muava12/pl_mail/server/internal/mailparse"
 )
@@ -133,6 +134,88 @@ func (s *Store) UpdateDraft(ctx context.Context, accountID, messageID int32, d D
 		return ErrNoDraft
 	}
 	return nil
+}
+
+// ReplyChainOf reads what a reply to this message continues: the message's own
+// Message-ID, which In-Reply-To names, and the chain it sits in, oldest first.
+//
+// A message that carries no Message-ID continues nothing, and the two empty
+// answers say so: a reply to it can only be filed by subject, the same way the
+// reference files one.
+func (s *Store) ReplyChainOf(ctx context.Context, accountID, messageID int32) ([]string, []string, error) {
+	var own *string
+	var refsJSON, inReplyJSON []byte
+	err := s.pool.QueryRow(ctx, `
+		SELECT message_id, thread_references, in_reply_to
+		  FROM message
+		 WHERE account_id = $1 AND id = $2`, accountID, messageID).
+		Scan(&own, &refsJSON, &inReplyJSON)
+	if err != nil {
+		if isNoRows(err) {
+			return nil, nil, ErrNoMessage
+		}
+		return nil, nil, fmt.Errorf("read threading of message %d: %w", messageID, err)
+	}
+
+	answered := ""
+	if own != nil {
+		answered = strings.TrimSpace(strings.Trim(*own, "<>"))
+	}
+	if answered == "" {
+		return nil, nil, nil
+	}
+
+	// The chain is what this message already names, then the message itself: the
+	// References a reply to it carries. An id is kept once, so a parent named in
+	// both In-Reply-To and References does not appear twice.
+	chain := append(append(idsOf(refsJSON), idsOf(inReplyJSON)...), answered)
+	return []string{answered}, uniqueIDs(chain), nil
+}
+
+// SetDraftThreading writes the two columns a reply carries onto the draft row:
+// in_reply_to names the message it answers, thread_references the chain up to it.
+// The queue assembles In-Reply-To and References from these two (#91), which is
+// what keeps a reply written in the browser in the same conversation (#97).
+//
+// A row that is not a draft of this account is ErrNoDraft, so a reply can never
+// rewrite the threading of a message that arrived from a server.
+func (s *Store) SetDraftThreading(ctx context.Context, accountID, messageID int32, inReplyTo, references []string) error {
+	inReply, err := json.Marshal(inReplyTo)
+	if err != nil {
+		return fmt.Errorf("marshal in-reply-to: %w", err)
+	}
+	refs, err := json.Marshal(references)
+	if err != nil {
+		return fmt.Errorf("marshal references: %w", err)
+	}
+
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE message SET in_reply_to = $3, thread_references = $4, updated_at = now()
+		 WHERE account_id = $1 AND id = $2
+		   AND flags::jsonb @> '["\\Draft"]'::jsonb`,
+		accountID, messageID, inReply, refs)
+	if err != nil {
+		return fmt.Errorf("store threading of draft %d: %w", messageID, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNoDraft
+	}
+	return nil
+}
+
+// uniqueIDs keeps the first mention of each id, so a chain that named an
+// ancestor twice is written once.
+func uniqueIDs(ids []string) []string {
+	out := make([]string, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
 }
 
 // Draft reads one draft, body included: the composer reopens with the text the
