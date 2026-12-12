@@ -27,6 +27,7 @@ import (
 	jmapserver "github.com/yno9/go-jmapserver"
 
 	"github.com/muava12/pl_mail/server/internal/admin"
+	"github.com/muava12/pl_mail/server/internal/ai"
 	"github.com/muava12/pl_mail/server/internal/attach"
 	"github.com/muava12/pl_mail/server/internal/auth"
 	"github.com/muava12/pl_mail/server/internal/blob"
@@ -302,6 +303,11 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 	// redirect URI the screen prints is built from the origin this server answers
 	// on, the same one the JMAP session document names.
 	(&webui.Integrations{Store: st, Sessions: sessions, BaseURL: requestBaseURL}).Register(mux)
+	// Settings → Assistant (#38): the model endpoint, its token and the two feature
+	// switches, plus the summary and search-by-meaning routes the same card calls.
+	// The same session cookie as the settings routes above; the write route refuses
+	// everybody but the operator on its own, and the token is never read back.
+	(&ai.Handler{Repo: ai.Store{Src: st.DB()}, Sessions: sessions}).Register(mux)
 	// The composer writes a draft through the same Email/set and
 	// EmailSubmission/set the JMAP surface answers; this route is the browser's
 	// way in, and it takes the session cookie the JMAP surface refuses. The
