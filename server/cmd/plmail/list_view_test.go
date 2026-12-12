@@ -294,3 +294,56 @@ func TestThreadUnknownIsNotFound(t *testing.T) {
 		t.Fatalf("found=%v err=%v, want not found", found, err)
 	}
 }
+
+// TestFolderListReadsTheNamedMailbox is the folder tree's list (#88): ?mailbox=
+// names one folder of the account, and the rows are the messages filed in it,
+// with the other folders as their pills.
+func TestFolderListReadsTheNamedMailbox(t *testing.T) {
+	mail := &fakeListMail{answers: map[string]any{
+		"Mailbox/get": boxes(),
+		"Email/query": map[string]any{"ids": []string{"9", "7", "5"}, "total": 3},
+		"Email/get": map[string]any{"list": []map[string]any{
+			{"id": "5", "mailboxIds": map[string]bool{}, "keywords": map[string]bool{}, "subject": "Elsewhere"},
+			{"id": "7", "mailboxIds": map[string]bool{}, "keywords": map[string]bool{}, "subject": "Hotels"},
+			{"id": "9", "mailboxIds": map[string]bool{}, "keywords": map[string]bool{}, "subject": "Bookshelf"},
+		}},
+	}}
+	folders := &fakeFolders{byMessage: map[int32][]string{5: {"1"}, 7: {"3"}, 9: {"1"}}}
+
+	answer, err := runMailbox(context.Background(), mail, folders, 1, "3", inboxPageLimit)
+	if err != nil {
+		t.Fatalf("runMailbox: %v", err)
+	}
+
+	if answer.Mailbox.ID != "3" || answer.Mailbox.Name != "Travel" {
+		t.Fatalf("mailbox = %+v, want the folder named Travel", answer.Mailbox)
+	}
+	if answer.Mailbox.Total != 1 || answer.Mailbox.Unread != 0 {
+		t.Fatalf("counters = %d/%d, want the stored 1/0", answer.Mailbox.Total, answer.Mailbox.Unread)
+	}
+	if len(answer.Emails) != 1 || answer.Emails[0].ID != "7" {
+		t.Fatalf("emails = %+v, want the one message filed in Travel", answer.Emails)
+	}
+	// The pills name the folders a message also sits in, never the folder the
+	// reader is standing in.
+	if len(answer.Emails[0].Labels) != 0 {
+		t.Fatalf("labels = %v, want none: the message sits in Travel only", answer.Emails[0].Labels)
+	}
+}
+
+// TestFolderListRefusesAnUnknownFolder keeps one account's folders out of another
+// account's view: an id that names no folder of this account answers no rows.
+func TestFolderListRefusesAnUnknownFolder(t *testing.T) {
+	mail := &fakeListMail{answers: map[string]any{"Mailbox/get": boxes()}}
+
+	answer, err := runMailbox(context.Background(), mail, &fakeFolders{}, 1, "42", inboxPageLimit)
+	if err != nil {
+		t.Fatalf("runMailbox: %v", err)
+	}
+	if len(answer.Emails) != 0 || answer.Mailbox.ID != "" {
+		t.Fatalf("answer = %+v, want no rows and no mailbox", answer)
+	}
+	if len(mail.calls) != 1 || mail.calls[0] != "Mailbox/get" {
+		t.Fatalf("calls = %v, want Mailbox/get alone", mail.calls)
+	}
+}

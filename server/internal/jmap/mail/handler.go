@@ -114,7 +114,7 @@ func (h *Handler) Handle(method string, args json.RawMessage) (any, error) {
 	// (JmapProcessor.php:47-53). The framework always writes a description
 	// key, so it is empty here.
 	switch method {
-	case "Email/query", "Email/get", "Mailbox/get", "Thread/get", "Email/changes", "Email/set",
+	case "Email/query", "Email/get", "Mailbox/get", "Mailbox/set", "Thread/get", "Email/changes", "Email/set",
 		"Identity/get", "Identity/set", "SearchSnippet/get",
 		"EmailSubmission/set", "EmailSubmission/get", "Email/import",
 		"InboxTab/get", "InboxTab/changes", "UnifiedInbox/get":
@@ -136,6 +136,8 @@ func (h *Handler) Handle(method string, args json.RawMessage) (any, error) {
 		return h.emailGet(ctx, account, number, args)
 	case "Mailbox/get":
 		return h.mailboxGet(ctx, number)
+	case "Mailbox/set":
+		return h.mailboxSet(ctx, number, args)
 	case "Email/set":
 		return h.emailSet(ctx, number, args)
 	case "Identity/get":
@@ -852,11 +854,14 @@ func errorObject(err error) map[string]any {
 
 // mailboxGet answers Mailbox/get: the account's mailboxes with their stored
 // counters (MailboxGetMethod.php returns the row counters, not a recount).
+// parentId comes from the paths, because the frozen schema has no parent column
+// (mailbox_set.go:196-215).
 func (h *Handler) mailboxGet(ctx context.Context, accountID int32) (any, error) {
 	boxes, err := h.Store.Mailboxes(ctx, accountID)
 	if err != nil {
 		return nil, &MethodError{Type: CodeServerFail, Description: err.Error(), cause: err}
 	}
+	parents := mailboxParents(boxes)
 	list := make([]map[string]any, 0, len(boxes))
 	for _, b := range boxes {
 		row := map[string]any{
@@ -869,7 +874,9 @@ func (h *Handler) mailboxGet(ctx context.Context, accountID int32) (any, error) 
 		if b.Role != "" {
 			row["role"] = strings.TrimPrefix(b.Role, "\\")
 		}
-		if b.ParentID != 0 {
+		if parent, ok := parents[b.ID]; ok {
+			row["parentId"] = strconv.Itoa(int(parent))
+		} else if b.ParentID != 0 {
 			row["parentId"] = strconv.Itoa(int(b.ParentID))
 		}
 		list = append(list, row)

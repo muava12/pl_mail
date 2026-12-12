@@ -13,6 +13,14 @@ type MailboxRow struct {
 	Total    int
 	Unread   int
 	ParentID int32 // 0 when the mailbox has no parent
+
+	// Path is full_path, the folder's place in the tree: "Work/Invoices". The
+	// frozen schema has no parent_id, so a tree is built from this and the
+	// delimiter (mailbox_write.go:15-19).
+	Path string
+	// Delimiter is the separator Path uses. A folder the importer read keeps the
+	// one the IMAP server named; a folder made here gets MailboxDelimiter.
+	Delimiter string
 }
 
 // Mailboxes lists an account's mailboxes. Counters are the stored ones: the
@@ -20,7 +28,8 @@ type MailboxRow struct {
 func (s *Store) Mailboxes(ctx context.Context, accountID int32) ([]MailboxRow, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, name, COALESCE(special_use, ''), COALESCE(total_messages, 0),
-		       COALESCE(unread_messages, 0)
+		       COALESCE(unread_messages, 0), COALESCE(full_path, ''),
+		       COALESCE(delimiter, '')
 		FROM mailbox WHERE account_id = $1 ORDER BY id`, accountID)
 	if err != nil {
 		return nil, fmt.Errorf("list mailboxes: %w", err)
@@ -30,7 +39,7 @@ func (s *Store) Mailboxes(ctx context.Context, accountID int32) ([]MailboxRow, e
 	var out []MailboxRow
 	for rows.Next() {
 		var m MailboxRow
-		if err := rows.Scan(&m.ID, &m.Name, &m.Role, &m.Total, &m.Unread); err != nil {
+		if err := rows.Scan(&m.ID, &m.Name, &m.Role, &m.Total, &m.Unread, &m.Path, &m.Delimiter); err != nil {
 			return nil, err
 		}
 		out = append(out, m)

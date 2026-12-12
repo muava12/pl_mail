@@ -93,6 +93,10 @@ export const Icons = {
   // fa-solid fa-ellipsis-vertical — the row's More menu
   // (templates/_partials/_list_toolbar.html.twig:345).
   Ellipsis: (p?: IconProps) => solid(<><circle cx="12" cy="5.2" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="12" cy="18.8" r="1.6" /></>, p),
+  // fa-regular fa-folder — a folder row of the tree (#88). The reference has no
+  // such row (its sidebar draws fixed folders only), so the glyph is the drawn
+  // folder: a tab on the left and a body.
+  Folder: (p?: IconProps) => svg(<><path d="M3.5 6.8a1.6 1.6 0 011.6-1.6h4l2 2.4h6.8a1.6 1.6 0 011.6 1.6v8a1.6 1.6 0 01-1.6 1.6H5.1a1.6 1.6 0 01-1.6-1.6z" /></>, p),
   // fa-regular fa-calendar — the Calendar row
   // (templates/_partials/_sidebar.html.twig:763).
   Calendar: (p?: IconProps) => svg(<><rect x="3" y="5.5" width="18" height="15" rx="2" /><path d="M8 3v4" /><path d="M16 3v4" /><path d="M3 10h18" /></>, p),

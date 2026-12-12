@@ -67,6 +67,15 @@ export function listInbox(signal?: AbortSignal): Promise<InboxAnswer> {
   return read<InboxAnswer>('/api/mail/list', signal)
 }
 
+/**
+ * The newest page of one folder of the account (#88). The folder tree links to
+ * the list of each folder, and the route answers the same shape the inbox does,
+ * with that folder's own counters.
+ */
+export function listFolder(folderId: string, signal?: AbortSignal): Promise<InboxAnswer> {
+  return read<InboxAnswer>(`/api/mail/list?mailbox=${encodeURIComponent(folderId)}`, signal)
+}
+
 /** One thread's headers. Bodies are not ported yet, so the view draws none. */
 export function readThread(threadId: string, signal?: AbortSignal): Promise<ThreadAnswer> {
   return read<ThreadAnswer>(`/api/mail/thread?threadId=${encodeURIComponent(threadId)}`, signal)
@@ -95,6 +104,52 @@ async function send<T>(path: string, method: string, body: unknown): Promise<T> 
   }
 
   return answer as T
+}
+
+/**
+ * One folder as GET /api/mail/folders answers it: the counters the mailbox row
+ * already stores, and the id of the folder that holds it. The tree is arranged
+ * from these in ui/folderTree.ts.
+ */
+export type MailFolder = {
+  id: string
+  name: string
+  parentId?: string
+  role?: string
+  total: number
+  unread: number
+}
+
+/** The account's folders, flat. The sidebar builds the tree from this. */
+export function listFolders(signal?: AbortSignal): Promise<{ folders: MailFolder[] }> {
+  return read<{ folders: MailFolder[] }>('/api/mail/folders', signal)
+}
+
+/**
+ * createFolder makes one, inside parentId when it is given. renameFolder gives
+ * one another name and its whole subtree follows. deleteFolder removes one, and
+ * `empty` is the person's confirmation that the messages in it may go: without
+ * it the server refuses a folder that still holds any.
+ */
+export function createFolder(name: string, parentId?: string): Promise<{ folder: MailFolder }> {
+  return send<{ folder: MailFolder }>('/api/mail/folders', 'POST', { name, parentId: parentId ?? '' })
+}
+
+export function renameFolder(id: string, name: string): Promise<{ folder: MailFolder }> {
+  return send<{ folder: MailFolder }>(`/api/mail/folders/${encodeURIComponent(id)}`, 'PUT', { name })
+}
+
+export function deleteFolder(id: string, empty: boolean): Promise<{ destroyed: string }> {
+  const query = empty ? '?empty=1' : ''
+  return send<{ destroyed: string }>(`/api/mail/folders/${encodeURIComponent(id)}${query}`, 'DELETE', {})
+}
+
+/**
+ * moveMessage files one message into one folder, which may be any folder of the
+ * account including a nested one: the same Email/set a mail client makes.
+ */
+export function moveMessage(emailId: string, mailboxId: string): Promise<{ emailId: string; mailboxId: string }> {
+  return send<{ emailId: string; mailboxId: string }>('/api/mail/move', 'POST', { emailId, mailboxId })
 }
 
 /**

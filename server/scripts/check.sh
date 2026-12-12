@@ -147,7 +147,7 @@ fi
 # 5. the view routes read one person's mail, so they refuse an anonymous request.
 # The account and the session cookie are the auth slice's; the calendar and the
 # search box are the only routes that would otherwise answer without one.
-for path in "/api/calendar/events" "/api/mail/search?q=invoice"; do
+for path in "/api/calendar/events" "/api/mail/search?q=invoice" "/api/mail/folders"; do
   code="$(curl -s -o /tmp/check_view.$$ -w '%{http_code}' "${BASE}${path}" || true)"
   body="$(cat /tmp/check_view.$$ 2>/dev/null || true)"
   rm -f /tmp/check_view.$$
@@ -155,6 +155,23 @@ for path in "/api/calendar/events" "/api/mail/search?q=invoice"; do
     ok "GET ${path%%\?*} without a session -> 401 JSON"
   else
     fail "GET ${path} without a session -> ${code} ${body:0:120}"
+  fi
+done
+
+# 5b. The folder writes are the browser's half of Mailbox/set (#88), so they
+# refuse an anonymous request before they read anything. A POST and a DELETE
+# name the two that would otherwise write.
+for pair in "POST /api/mail/folders" "PUT /api/mail/folders/1" "DELETE /api/mail/folders/1"; do
+  method="${pair%% *}"
+  path="${pair#* }"
+  code="$(curl -s -o /tmp/check_folders.$$ -w '%{http_code}' -X "$method" "${BASE}${path}" \
+    -H 'Content-Type: application/json' -d '{"name":"Nope"}' || true)"
+  body="$(cat /tmp/check_folders.$$ 2>/dev/null || true)"
+  rm -f /tmp/check_folders.$$
+  if [ "$code" = "401" ] && printf '%s' "$body" | grep -q '"error"'; then
+    ok "${method} ${path} without a session -> 401 JSON"
+  else
+    fail "${method} ${path} without a session -> ${code} ${body:0:120}"
   fi
 done
 

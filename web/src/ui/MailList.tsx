@@ -1,3 +1,9 @@
+import { useMemo, useState } from 'react'
+
+import { ApiError } from '../auth/api'
+import { moveMessage } from '../mail/api'
+import { buildFolderTree, flattenTree, treeFolders } from './folderTree'
+import { announceFolders, useFolders } from './FolderTree'
 import { Icons } from './icons'
 import { MailRow, type MailRowData } from './MailRow'
 import { SearchResults } from './SearchResults'
@@ -15,11 +21,33 @@ type Props = {
    *  results instead of the rows, and the box keeps the focus it has: nothing
    *  in the results is focused or re-keyed on the way in. */
   query?: string
+  /** onMoved reports that a message was filed into another folder, so the list
+   *  that owns the rows can take it out. Given, every row carries a move control
+   *  that offers the account's folders, nested ones included (#88). */
+  onMoved?: (emailId: string, folderId: string) => void
 }
 
 // The list card: toolbar on top (select, chevron, envelope, card view), then the
 // rows. Empty state is the same string the reference prints.
-export function MailList({ rows = [], empty = 'No messages in this tab.', now, hour12, query = '' }: Props) {
+export function MailList({ rows = [], empty = 'No messages in this tab.', now, hour12, query = '', onMoved }: Props) {
+  // The folders are read once here rather than once per row, in the order the
+  // move menu draws them. A list with no move control reads none.
+  const { folders } = useFolders(onMoved !== undefined)
+  const moveTargets = useMemo(() => flattenTree(buildFolderTree(treeFolders(folders))), [folders])
+  const [notice, setNotice] = useState('')
+
+  const move = async (emailId: string, folderId: string) => {
+    setNotice('')
+    try {
+      await moveMessage(emailId, folderId)
+    } catch (cause) {
+      setNotice(cause instanceof ApiError ? cause.message : 'The message could not be moved.')
+      return
+    }
+    announceFolders()
+    onMoved?.(emailId, folderId)
+  }
+
   return (
     <section className="list" aria-label="Mail list">
       <div className="list-toolbar">
@@ -30,6 +58,11 @@ export function MailList({ rows = [], empty = 'No messages in this tab.', now, h
         <button className="icon-btn small" aria-label="Mark read">
           <Icons.Mail size={15} />
         </button>
+        {notice !== '' ? (
+          <span className="move-notice" role="status">
+            {notice}
+          </span>
+        ) : null}
         <div className="spacer" />
         <button className="icon-btn small" aria-label="Card view">
           <Icons.Cards size={15} />
@@ -46,7 +79,14 @@ export function MailList({ rows = [], empty = 'No messages in this tab.', now, h
         ) : (
           <ul className="list-rows">
             {rows.map((row) => (
-              <MailRow key={row.id} row={row} now={now} hour12={hour12} />
+              <MailRow
+                key={row.id}
+                row={row}
+                now={now}
+                hour12={hour12}
+                moveTargets={onMoved === undefined ? undefined : moveTargets}
+                onMove={onMoved === undefined ? undefined : (folderId) => void move(row.id, folderId)}
+              />
             ))}
           </ul>
         )}

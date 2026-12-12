@@ -1,4 +1,5 @@
 import { NavLink } from 'react-router-dom'
+import { FolderTree } from './FolderTree'
 import { Icons } from './icons'
 
 const nav = [
@@ -37,6 +38,10 @@ export function Sidebar({ onCompose }: { onCompose?: () => void }) {
           <span>Operations</span>
         </NavLink>
       </nav>
+
+      {/* The account's own folders, and the three writes on them (#88). The
+          four fixed rows above keep their place and their size. */}
+      <FolderTree />
 
       <section className="side-section">
         <header>

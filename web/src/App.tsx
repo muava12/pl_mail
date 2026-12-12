@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { NavLink, Route, Routes } from 'react-router-dom'
+import { NavLink, Route, Routes, useParams } from 'react-router-dom'
 import { AuthGate, useAuth } from './auth/AuthGate'
 import { Admin } from './admin/Admin'
 import { ComposeProvider, useCompose } from './compose/Composer'
@@ -76,6 +76,13 @@ function TopBar({ query, onQueryChange }: { query: string; onQueryChange: (value
   )
 }
 
+/** FolderRoute reads the folder id out of the address and hands the list the
+ *  same props the root gives it. */
+function FolderRoute({ query }: { query: string }) {
+  const { id } = useParams()
+  return <InboxList query={query} mailbox={id} />
+}
+
 function MobileChips() {
   return (
     <div className="mobile-chips">
@@ -135,6 +142,10 @@ function ShellBody({ query, onQueryChange }: { query: string; onQueryChange: (va
           {/* The root draws the signed-in person's own rows, from the server.
               Nothing on this screen comes from the bundle. */}
           <Route path="/" element={<InboxList query={query} />} />
+          {/* One folder of the account, listed by the same view the root draws
+              (#88). The id comes from the tree, and the server answers only the
+              folders of the signed-in person's account. */}
+          <Route path="/folders/:id" element={<FolderRoute query={query} />} />
           <Route path="/drafts" element={<DraftsList />} />
           <Route path="/threads" element={<MailList empty="No threads yet." query={query} />} />
           <Route path="/threads/:id" element={<ThreadRoute />} />
