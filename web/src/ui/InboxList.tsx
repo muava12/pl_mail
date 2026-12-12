@@ -17,7 +17,7 @@
 import { useEffect, useState } from 'react'
 import { NavLink } from 'react-router-dom'
 import { ApiError } from '../auth/api'
-import { listInbox, readMailServer, type InboxRow } from '../mail/api'
+import { listFolder, listInbox, readMailServer, type InboxRow } from '../mail/api'
 import { MailList } from './MailList'
 import { MAIL_SERVER_PROMPT, MAIL_SERVER_ROUTE, needsMailServer } from './mailServerPrompt'
 import type { MailRowData } from './MailRow'
@@ -40,9 +40,12 @@ export function rowData(row: InboxRow): MailRowData {
 type Props = {
   /** What the search box holds. While it is not empty the list shows results. */
   query?: string
+  /** One folder of the account to list instead of the Inbox (#88). The tree's
+   *  rows link here; the root route leaves it out and draws the Inbox. */
+  mailbox?: string
 }
 
-export function InboxList({ query = '' }: Props) {
+export function InboxList({ query = '', mailbox }: Props) {
   const [rows, setRows] = useState<MailRowData[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -67,7 +70,7 @@ export function InboxList({ query = '' }: Props) {
       }
 
       try {
-        const answer = await listInbox(controller.signal)
+        const answer = mailbox === undefined ? await listInbox(controller.signal) : await listFolder(mailbox, controller.signal)
         if (controller.signal.aborted) return
         setRows(answer.emails.map(rowData))
         setError('')
@@ -81,7 +84,7 @@ export function InboxList({ query = '' }: Props) {
     })()
 
     return () => controller.abort()
-  }, [])
+  }, [mailbox])
 
   // The prompt takes the list's place, so no empty state stands beside it.
   if (noMailServer) return <MailServerPrompt />
@@ -90,7 +93,11 @@ export function InboxList({ query = '' }: Props) {
   // the chrome stay, and only the body says what state the folder is in.
   const empty = loading ? 'Loading…' : error !== '' ? error : 'No messages in this tab.'
 
-  return <MailList rows={rows} empty={empty} query={query} />
+  // A message that moved out of this folder leaves the page: the list draws
+  // what the folder holds now, and the counters came from announceFolders.
+  const onMoved = (emailId: string) => setRows((current) => current.filter((row) => row.id !== emailId))
+
+  return <MailList rows={rows} empty={empty} query={query} onMoved={onMoved} />
 }
 
 /**

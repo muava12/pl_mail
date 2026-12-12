@@ -306,6 +306,21 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 	// Reply, forward, the identity's signature and the files a draft carries: the
 	// same browser surface, because it is the same window.
 	drafts.RegisterCompose(mux)
+	// The folder tree, its three writes and filing a message into a folder reach
+	// the browser the same way and for the same reason (#88): the routes call
+	// Mailbox/get, Mailbox/set and Email/set, and the account comes from the
+	// session cookie rather than from a parameter.
+	folders := &mailjmap.Folders{
+		Mail: drafts.Mail,
+		Account: func(r *http.Request) (int32, bool) {
+			user, ok := sessionUser(r, sessions, authService)
+			if !ok {
+				return 0, false
+			}
+			return viewAccount(r.Context(), authService, user)
+		},
+	}
+	folders.Register(mux)
 	// The month view reads its month in one request, from the same frozen tables
 	// the JMAP methods read. It is a read-only view route, not a second API: the
 	// browser holds no app password, so the JMAP surface cannot be its source.

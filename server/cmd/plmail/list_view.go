@@ -52,6 +52,19 @@ type listRow struct {
 // listMailbox is the box the rows came from, with the counters the row carries
 // on the mailbox (MailboxGetMethod.php returns the stored counters).
 type listMailbox struct {
+	ID   string  `json:"id"`
+	Name string  `json:"name"`
+	Role *string `json:"role"`
+	// Mailbox/get names the two counters totalEmails and unreadEmails
+	// (handler.go, mailboxGet). They are read under those names and answered
+	// under the list's own two, which is why both tags are here.
+	Total  int `json:"totalEmails"`
+	Unread int `json:"unreadEmails"`
+}
+
+// mailboxAnswer is one folder as the list answers it: the two counters under the
+// short names the browser reads.
+type mailboxAnswer struct {
 	ID     string  `json:"id"`
 	Name   string  `json:"name"`
 	Role   *string `json:"role"`
@@ -62,9 +75,9 @@ type listMailbox struct {
 // listAnswer is the whole response. Total is the query's total, not the page
 // length, so the empty state can say "no messages" without a second request.
 type listAnswer struct {
-	Mailbox listMailbox `json:"mailbox"`
-	Total   int         `json:"total"`
-	Emails  []listRow   `json:"emails"`
+	Mailbox mailboxAnswer `json:"mailbox"`
+	Total   int           `json:"total"`
+	Emails  []listRow     `json:"emails"`
 }
 
 // folderReader is the one read this route needs beside the JMAP methods: which
@@ -85,7 +98,12 @@ func handleMailList(mail methodCaller, folders folderReader, accountID int32) ht
 			}
 		}
 
-		answer, err := runInbox(r.Context(), mail, folders, accountID, limit)
+		// ?mailbox= names one folder of this account: the folder tree links to
+		// the list of each of them (#88). Without it the view reads the Inbox,
+		// which is the route the shell's root draws.
+		mailboxID := strings.TrimSpace(r.URL.Query().Get("mailbox"))
+
+		answer, err := runMailbox(r.Context(), mail, folders, accountID, mailboxID, limit)
 		if err != nil {
 			writeJSON(w, statusForSearchError(err), map[string]string{"error": err.Error()})
 			return
@@ -94,10 +112,17 @@ func handleMailList(mail methodCaller, folders folderReader, accountID int32) ht
 	}
 }
 
-// runInbox is Mailbox/get, then Email/query, then Email/get, in that order. An
-// account with no Inbox mailbox, and one whose Inbox holds nothing, both answer
-// with no rows: the list draws its empty state, never a sample row.
+// runInbox is the list of the account's Inbox.
 func runInbox(ctx context.Context, c methodCaller, folders folderReader, accountID int32, limit int) (listAnswer, error) {
+	return runMailbox(ctx, c, folders, accountID, "", limit)
+}
+
+// runMailbox is Mailbox/get, then Email/query, then Email/get, in that order, for
+// the folder named by mailboxID or for the Inbox when it is empty. An account
+// with no Inbox mailbox, one whose folder holds nothing, and an id that names no
+// folder of this account all answer with no rows: the list draws its empty
+// state, never a sample row.
+func runMailbox(ctx context.Context, c methodCaller, folders folderReader, accountID int32, mailboxID string, limit int) (listAnswer, error) {
 	account := strconv.Itoa(int(accountID))
 	answer := listAnswer{Emails: []listRow{}}
 	if accountID == 0 {
@@ -108,11 +133,17 @@ func runInbox(ctx context.Context, c methodCaller, folders folderReader, account
 	if err != nil {
 		return answer, err
 	}
-	inbox, ok := inboxOf(boxes)
+	var inbox listMailbox
+	var ok bool
+	if mailboxID == "" {
+		inbox, ok = inboxOf(boxes)
+	} else {
+		inbox, ok = mailboxOf(boxes, mailboxID)
+	}
 	if !ok {
 		return answer, nil
 	}
-	answer.Mailbox = listMailbox{ID: inbox.ID, Name: inbox.Name, Total: inbox.Total, Unread: inbox.Unread}
+	answer.Mailbox = mailboxAnswer{ID: inbox.ID, Name: inbox.Name, Total: inbox.Total, Unread: inbox.Unread}
 
 	window := limit * 4
 	if window < inboxQueryWindow {
@@ -247,6 +278,18 @@ func runMailboxGet(c methodCaller, account string) ([]listMailbox, error) {
 		return nil, err
 	}
 	return answer.List, nil
+}
+
+// mailboxOf finds one folder of the account by id. An id that names no folder of
+// this account answers none, so another account's folder cannot be read by
+// naming it in the query string.
+func mailboxOf(boxes []listMailbox, id string) (listMailbox, bool) {
+	for _, box := range boxes {
+		if box.ID == id {
+			return box, true
+		}
+	}
+	return listMailbox{}, false
 }
 
 // inboxOf picks the box a reader calls the Inbox: the one whose role says so,

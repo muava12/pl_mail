@@ -8,7 +8,10 @@
  * inbox.png): avatar, sender, subject, snippet, label pills, attachment mark and
  * the smart date. Nothing interactive yet, so nothing here posts anything.
  */
+import { useEffect, useRef, useState } from 'react'
 import type { JSX } from 'react'
+
+import type { FolderNode } from './folderTree'
 
 /** One row of the list. The reference names these fields across ThreadRow and
  *  TemplateRow for the thread row (`sender`, `subjectLine`, `snippet`, `date`). */
@@ -162,12 +165,43 @@ type Props = {
   now?: Date
   /** 12- or 24-hour clock, the user's setting (ClockFormat.php:16-19). */
   hour12?: boolean
+  /** The folders this message can be filed into, in drawing order, indented by
+   *  depth (#88). Absent leaves the row without a move control: a list that
+   *  cannot move a message must not offer to. */
+  moveTargets?: FolderNode[]
+  /** onMove files the row's message into one folder. The caller does the write
+   *  and answers whether it landed. */
+  onMove?: (folderId: string) => void
 }
 
-export function MailRow({ row, now = new Date(), hour12 = true }: Props) {
+export function MailRow({ row, now = new Date(), hour12 = true, moveTargets, onMove }: Props) {
   const unread = row.unread === true
   const count = row.count ?? 1
   const labels = row.labels ?? []
+
+  // The move menu is open for one row at a time, and it closes on Escape or on
+  // a click anywhere else: a menu that outlives its row is how a message ends up
+  // in the wrong folder.
+  const [menu, setMenu] = useState(false)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+  const canMove = onMove !== undefined && moveTargets !== undefined && moveTargets.length > 0
+
+  useEffect(() => {
+    if (!menu) return
+    const close = (event: Event) => {
+      if (menuRef.current !== null && event.target instanceof Node && menuRef.current.contains(event.target)) return
+      setMenu(false)
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenu(false)
+    }
+    document.addEventListener('mousedown', close)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', close)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [menu])
 
   return (
     <li className={unread ? 'mail-row is-unread' : 'mail-row'}>
@@ -216,8 +250,44 @@ export function MailRow({ row, now = new Date(), hour12 = true }: Props) {
       </div>
 
       {/* Meta column: the paperclip and the date, both on the row's trailing
-          edge (thread_row.html.twig:925-975). */}
+          edge (thread_row.html.twig:925-975), and the move control when the
+          caller can move a message (#88). */}
       <div className="row-meta">
+        {canMove ? (
+          <div className="row-move-wrap" ref={menuRef}>
+            <button
+              className="row-move"
+              type="button"
+              aria-label={`Move ${row.subject || 'message'} to a folder`}
+              aria-expanded={menu}
+              onClick={() => setMenu((open) => !open)}
+            >
+              <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} aria-hidden="true">
+                <path d="M3.5 7.5a1.6 1.6 0 011.6-1.6h4l2 2.4h6.8a1.6 1.6 0 011.6 1.6v7.6a1.6 1.6 0 01-1.6 1.6H5.1a1.6 1.6 0 01-1.6-1.6z" />
+              </svg>
+            </button>
+            {menu ? (
+              <ul className="move-menu" role="menu" aria-label="Move to folder">
+                {moveTargets.map((folder) => (
+                  <li key={folder.id}>
+                    <button
+                      className="move-item"
+                      type="button"
+                      role="menuitem"
+                      style={{ paddingLeft: `${10 + folder.depth * 12}px` }}
+                      onClick={() => {
+                        setMenu(false)
+                        onMove(folder.id)
+                      }}
+                    >
+                      {folder.name}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        ) : null}
         {row.hasAttachment === true ? (
           <span className="row-clip">
             <Paperclip />
