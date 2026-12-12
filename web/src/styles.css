@@ -1504,6 +1504,31 @@ button:active,
   padding: 20px 18px;
 }
 
+/* The card a screen that threw leaves in place of itself (#104): the address
+   that broke, what it said, and the one button that helps. */
+.route-error {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  align-content: start;
+  padding: 28px 20px;
+  max-width: 46ch;
+}
+
+.route-error-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.route-error-route,
+.route-error-message {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-muted, #6b6459);
+  overflow-wrap: anywhere;
+}
+
 /* Two cards on one route: appearance on top, the credentials below it. */
 .settings {
   display: grid;
