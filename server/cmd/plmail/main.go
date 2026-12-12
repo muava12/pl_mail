@@ -3,6 +3,10 @@
 // This is the P00 scaffold: it answers /healthz, the JMAP session discovery
 // routes, the React shell and the built assets. It serves no JMAP methods yet
 // and does not touch Postgres yet; both arrive in P01 to P03.
+//
+// CI covers this tree with gofmt, go vet and go test, and runs the
+// //go:build integration suites against a real Postgres with pgvector
+// (.github/workflows/ci.yaml).
 package main
 
 import (
