@@ -1497,6 +1497,13 @@ button:active,
   cursor: pointer;
 }
 
+/* Settings → Integrations (#94): Connect stays unpressable until the provider has
+   its credentials, so its cursor says "not yet" instead of the progress spinner a
+   disabled Save promises. */
+.integration-connect[disabled] {
+  cursor: not-allowed;
+}
+
 .settings-pane {
   display: grid;
   gap: 14px;

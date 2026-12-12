@@ -5,6 +5,7 @@
 // are the servers this person reads and sends mail through, and their passwords
 // are sealed server side: no call here can read one back (#93).
 import { ApiError } from '../auth/api'
+import type { IntegrationProvider } from './integrations'
 
 export type Appearance = {
   theme: string
@@ -257,5 +258,26 @@ export const vacationApi = {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(next),
+    }),
+}
+
+/**
+ * Settings → Integrations (#94): an external service's OAuth client, as this
+ * server holds it. The secret is never part of an answer: hasClientSecret is what
+ * the field masks with, and an empty field on a save keeps the stored one.
+ */
+export type IntegrationSave = { clientId: string; clientSecret: string }
+
+/** One answer shape for the read and the save, so the screen never merges two. */
+export type IntegrationsBody = { providers: IntegrationProvider[] }
+
+export const integrationsApi = {
+  read: () => call<IntegrationsBody>('/api/integrations'),
+
+  save: (provider: string, body: IntegrationSave) =>
+    call<IntegrationsBody>(`/api/integrations/${provider}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
     }),
 }

@@ -280,24 +280,8 @@ func (m *MailSettings) writeVacation(w http.ResponseWriter, r *http.Request) {
 // session resolves the cookie and the account both screens write to. A signed-out
 // request or a person with no account gets false, and the handler says which.
 func (m *MailSettings) session(r *http.Request) (auth.Session, int32, bool) {
-	if m.Sessions == nil || m.Store == nil {
-		return auth.Session{}, 0, false
-	}
-	c, err := r.Cookie(auth.CookieName)
-	if err != nil {
-		return auth.Session{}, 0, false
-	}
-	sess, err := m.Sessions.Open(c.Value)
-	if err != nil {
-		return auth.Session{}, 0, false
-	}
-	// The cookie is only a session while the password it was minted for is still
-	// the row's, which is what a reset changes.
-	hash, err := m.Store.PasswordHash(r.Context(), sess.UserID)
-	if err != nil {
-		return auth.Session{}, 0, false
-	}
-	if !m.Sessions.Match(sess, hash) {
+	sess, ok := sessionOf(m.Store, m.Sessions, r)
+	if !ok {
 		return auth.Session{}, 0, false
 	}
 	account, err := m.Store.PrimaryAccount(r.Context(), sess.UserID)
