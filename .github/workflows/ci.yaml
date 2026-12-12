@@ -1,0 +1,189 @@
+name: CI
+
+# The gate every pull request and every push to main goes through (#71).
+#
+# Until now nothing ran here: no pull request had a check run, and the local
+# scripts were the only gate. This file is that gate, in CI, in the order the
+# checks fail cheapest first.
+#
+#  - `go`          format, vet, and the unit tests. No database. Seconds.
+#  - `integration` the `//go:build integration` suites against a real Postgres
+#                  with pgvector, loaded from the frozen schema. This is
+#                  server/scripts/db-check.sh without the compose build.
+#  - `web`         npm ci, typecheck, and the Vite build of web/.
+#  - `checks`      server/scripts/check.sh end to end — the script the project
+#                  already trusts, unchanged, including its own compose-built
+#                  database and the live assertions on a listening server.
+#
+# WHY `checks` RUNS THE SCRIPT INSTEAD OF COPYING ITS STEPS. The script is the
+# contract, and a copy in YAML drifts from it silently. It builds its own
+# database image from docker/postgres (Postgres 18 Alpine plus pgvector, the
+# same image the reference stack runs), so this job is the slow one: it pays a
+# cold docker build on every run. It runs beside the other three, not after
+# them, so the wall clock is this job and not the sum.
+#
+# NOT IN THIS FILE, on purpose: e2e.yml (the browser suite) and docker.yml (the
+# image) have their own triggers and their own cost. Nothing here deploys.
+
+on:
+    pull_request:
+    push:
+        branches: [main]
+
+# Read-only, because a check that can write to the repository is a check that
+# can be made to write to the repository by the code it is checking.
+permissions:
+    contents: read
+
+concurrency:
+    # A newer push makes the older run's answer worthless. `pull_request` and
+    # `push` run on different refs, so the two do not cancel each other.
+    group: ci-${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: true
+
+jobs:
+    go:
+        name: Go (format, vet, unit)
+        runs-on: ubuntu-latest
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+
+            - name: Set up Go
+              uses: actions/setup-go@v7
+              with:
+                  go-version-file: server/go.mod
+                  cache-dependency-path: server/go.sum
+
+            # The same first step check.sh runs: an unformatted file fails here
+            # rather than in review.
+            - name: gofmt
+              working-directory: server
+              run: |
+                  unformatted="$(gofmt -l .)"
+                  if [ -n "$unformatted" ]; then
+                    printf 'gofmt needed on:\n%s\n' "$unformatted"
+                    exit 1
+                  fi
+
+            - name: go vet
+              working-directory: server
+              run: go vet ./...
+
+            # No tag, so the integration suites compile out and this job needs
+            # no database.
+            - name: go test
+              working-directory: server
+              run: go test ./...
+
+    integration:
+        name: Go integration (Postgres, pgvector)
+        runs-on: ubuntu-latest
+        # 0.8.6-pg18 and not `pg18`: the repository's own image pins pgvector
+        # v0.8.6 for the reason docker/postgres/Dockerfile gives (0.8.3 and
+        # 0.8.4 fixed index corruption), so the extension under test here is
+        # the extension that ships. Debian rather than the Alpine build is
+        # fine for a database that is created and thrown away in one job.
+        services:
+            db:
+                image: pgvector/pgvector:0.8.6-pg18
+                env:
+                    POSTGRES_USER: app
+                    POSTGRES_PASSWORD: app
+                    POSTGRES_DB: app
+                ports:
+                    - 5432:5432
+                options: >-
+                    --health-cmd "pg_isready -U app -d app"
+                    --health-interval 5s
+                    --health-timeout 5s
+                    --health-retries 30
+        env:
+            # The suite reads DATABASE_URL and skips itself when it is empty,
+            # which is what keeps `go test ./...` in the job above database-
+            # free. Here it is set, so a skip is a failure to notice.
+            DATABASE_URL: postgres://app:app@127.0.0.1:5432/app?sslmode=disable
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+
+            - name: Set up Go
+              uses: actions/setup-go@v7
+              with:
+                  go-version-file: server/go.mod
+                  cache-dependency-path: server/go.sum
+
+            # server/db/schema.sql is a pg_dump 18 output and uses psql 18
+            # meta-commands, so it is loaded by the service container's own
+            # psql rather than by whatever client the runner happens to carry.
+            - name: Load the frozen schema
+              run: |
+                  docker exec -i "${{ job.services.db.id }}" \
+                    psql -U app -d app -v ON_ERROR_STOP=1 -q < server/db/schema.sql
+
+            - name: Prove pgvector loaded
+              run: |
+                  docker exec -i "${{ job.services.db.id }}" \
+                    psql -U app -d app -tAc "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
+
+            - name: Integration tests
+              working-directory: server
+              run: go test -tags integration -count=1 ./...
+
+    web:
+        name: Web (typecheck, build)
+        runs-on: ubuntu-latest
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+
+            - name: Set up Node
+              uses: actions/setup-node@v7
+              with:
+                  # vite 7 needs 20.19 or newer; 22 is the LTS line this has
+                  # been built on locally.
+                  node-version: 22
+                  cache: npm
+                  cache-dependency-path: web/package-lock.json
+
+            - name: Install
+              working-directory: web
+              run: npm ci --no-audit --no-fund
+
+            - name: Typecheck
+              working-directory: web
+              run: npm run typecheck
+
+            - name: Build
+              working-directory: web
+              run: npm run build
+
+    checks:
+        name: server/scripts/check.sh
+        runs-on: ubuntu-latest
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+
+            - name: Set up Go
+              uses: actions/setup-go@v7
+              with:
+                  go-version-file: server/go.mod
+                  cache-dependency-path: server/go.sum
+
+            - name: Set up Node
+              uses: actions/setup-node@v7
+              with:
+                  node-version: 22
+                  cache: npm
+                  cache-dependency-path: web/package-lock.json
+
+            # check.sh installs web/ itself only when node_modules is absent,
+            # and it installs with `npm install`. Doing it here first keeps the
+            # lockfile authoritative and skips that step inside the script.
+            - name: Install web dependencies
+              working-directory: web
+              run: npm ci --no-audit --no-fund
+
+            - name: check.sh
+              run: server/scripts/check.sh
