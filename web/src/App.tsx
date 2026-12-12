@@ -7,6 +7,7 @@ import { DraftsList } from './drafts/DraftsList'
 import { CalendarMonth } from './ui/CalendarMonth'
 import { CalendarPane } from './ui/CalendarPane'
 import { Icons } from './ui/icons'
+import { ImportStatus } from './ui/ImportStatus'
 import { InboxList } from './ui/InboxList'
 import { MailList } from './ui/MailList'
 import { Sidebar } from './ui/Sidebar'
@@ -124,6 +125,9 @@ function ShellBody({ query, onQueryChange }: { query: string; onQueryChange: (va
     <div className="app">
       <TopBar query={query} onQueryChange={onQueryChange} />
       <MobileChips />
+      {/* Setup starts the first import on the server (#75). The strip says what it
+          is doing, and draws nothing once the ledger has closed. */}
+      <ImportStatus />
       <div className="body">
         <Sidebar onCompose={openBlank} />
         <Routes>
