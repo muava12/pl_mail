@@ -155,8 +155,8 @@ func (s *Store) AccountAddress(ctx context.Context, accountID int32) (string, er
 // since a moment, read from the autoreplies themselves.
 //
 // The marker is Auto-Submitted: a reply the responder queued stores it in
-// message.headers (auto_replied.go writes it), and a message that carries the
-// header is an autoresponse by definition. A reply to somebody else is not this
+// message.headers (QueueVacationReply below writes it), and a message that carries
+// the header is an autoresponse by definition. A reply to somebody else is not this
 // sender, so the recipient column is matched too, in either shape the port stores
 // it (bare strings from an import, {"address":…} objects from the composer).
 func (s *Store) AutoRepliedToSince(ctx context.Context, accountID int32, sender string, since time.Time) (bool, error) {
@@ -190,10 +190,10 @@ type QueuedReply struct {
 // (internal/sendqueue) is the only thing that speaks SMTP, and it finds the row
 // through submission_send_at.
 //
-// The subject is the template's, or the arriving subject with a prefix when the
-// template left it empty. Auto-Submitted is stored because it is both what the
-// wire message must carry and what tells the next message from this sender that
-// it has been answered.
+// The subject and the body are the screen's: the caller decides the words, and
+// this only writes them. Auto-Submitted is stored because it is both what the wire
+// message must carry (RFC 3834) and what tells the next message from this sender
+// that it has been answered.
 func (s *Store) QueueVacationReply(ctx context.Context, accountID int32, to, subject, body string) (QueuedReply, error) {
 	if to == "" {
 		return QueuedReply{}, errors.New("a vacation reply needs a recipient")
