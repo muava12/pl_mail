@@ -166,3 +166,101 @@
   font-weight: 600;
   text-underline-offset: 2px;
 }
+
+/*
+ * Settings → Security (#121): the second step at sign-in.
+ *
+ * Three blocks, top to bottom, in the order the person needs them: what the
+ * screen knows, the enrolment it just staged, and the way out. The recovery codes
+ * are the loudest thing on the page while they are there, because the panel is
+ * the only copy that will ever exist.
+ */
+.two-factor {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+
+.two-factor-status {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.two-factor-state {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.two-factor-enrolment {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+}
+
+.two-factor-steps {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-muted);
+}
+
+/* The QR is a PNG data URI from the server and stays one: a missing image is
+   visible, where a decoder that quietly ate the secret is not. */
+.two-factor-qr {
+  width: 180px;
+  height: 180px;
+  padding: 8px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  image-rendering: pixelated;
+}
+
+.two-factor-key summary {
+  font-size: 13px;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.two-factor-key code {
+  display: block;
+  margin-top: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  user-select: all;
+}
+
+.two-factor-disable {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.two-factor-disable .pane-note {
+  max-width: 52ch;
+}
+
+/* The codes: two columns where there is room, one on a phone. Monospace so a
+   handwritten copy can be checked against it character by character. */
+.recovery-codes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 18px;
+  margin: 0;
+  padding: 0 0 0 20px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+}
+
+@media (max-width: 599px) {
+  .recovery-codes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

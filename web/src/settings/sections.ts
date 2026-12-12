@@ -109,14 +109,10 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     summary: 'Your name, the address people see, and the picture beside it.',
     ticket: PORT_TRACKER,
   },
-  {
-    slug: 'security',
-    area: 'account',
-    label: 'Security',
-    status: 'coming-soon',
-    summary: 'Change your password and switch on a second step at sign-in.',
-    ticket: 121,
-  },
+  // The second step at sign-in (#121). The placeholder said "Change your password
+  // and switch on a second step"; the password half has no route here yet, so the
+  // screen that took its place is the enrolment and nothing else (Security.tsx).
+  { slug: 'security', area: 'account', label: 'Security', status: 'live' },
   { slug: 'app-passwords', area: 'account', label: 'App passwords', status: 'live' },
   {
     slug: 'encryption',
