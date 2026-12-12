@@ -104,7 +104,14 @@ func (m *MailSettings) readFilters(w http.ResponseWriter, r *http.Request) {
 		writeAppearanceError(w, http.StatusInternalServerError, "The server could not read your filters.")
 		return
 	}
-	out := filtersBody{Rules: make([]filterView, 0, len(rows))}
+	// Every list in the body is an array even when it is empty. A nil slice
+	// marshals as null, and the screen maps over it: a person with no labels and
+	// no folders got a blank page instead of their settings (#104).
+	out := filtersBody{
+		Rules:     make([]filterView, 0, len(rows)),
+		Mailboxes: make([]folderView, 0),
+		Labels:    make([]labelView, 0),
+	}
 	for _, row := range rows {
 		out.Rules = append(out.Rules, filterView{
 			ID: row.ID, Name: row.Name, AccountID: row.AccountID, Enabled: row.IsEnabled,

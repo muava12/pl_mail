@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Navigate, NavLink, Route, Routes, useParams } from 'react-router-dom'
+import { Navigate, NavLink, Route, Routes, useLocation, useParams } from 'react-router-dom'
 import { AuthGate, useAuth } from './auth/AuthGate'
 import { Admin } from './admin/Admin'
 import { SelfTest } from './admin/SelfTest'
@@ -11,6 +11,7 @@ import { Icons } from './ui/icons'
 import { ImportStatus } from './ui/ImportStatus'
 import { InboxList } from './ui/InboxList'
 import { MailList } from './ui/MailList'
+import { RouteBoundary } from './ui/RouteBoundary'
 import { Sidebar } from './ui/Sidebar'
 import { ThreadRoute } from './ui/ThreadRoute'
 import { Settings } from './settings/Settings'
@@ -128,6 +129,9 @@ function Shell() {
 // Compose button open the same editor.
 function ShellBody({ query, onQueryChange }: { query: string; onQueryChange: (value: string) => void }) {
   const { openBlank } = useCompose()
+  // The boundary below is keyed by this, so one broken screen does not follow a
+  // person to the next one: a navigation remounts it and the new screen draws.
+  const { pathname } = useLocation()
 
   return (
     <div className="app">
@@ -138,35 +142,39 @@ function ShellBody({ query, onQueryChange }: { query: string; onQueryChange: (va
       <ImportStatus />
       <div className="body">
         <Sidebar onCompose={openBlank} />
-        <Routes>
-          {/* The root draws the signed-in person's own rows, from the server.
-              Nothing on this screen comes from the bundle. */}
-          <Route path="/" element={<InboxList query={query} />} />
-          {/* One folder of the account, listed by the same view the root draws
-              (#88). The id comes from the tree, and the server answers only the
-              folders of the signed-in person's account. */}
-          <Route path="/folders/:id" element={<FolderRoute query={query} />} />
-          <Route path="/drafts" element={<DraftsList />} />
-          <Route path="/threads" element={<MailList empty="No threads yet." query={query} />} />
-          <Route path="/threads/:id" element={<ThreadRoute />} />
-          <Route path="/calendar" element={<CalendarMonth />} />
-          <Route path="/settings" element={<Settings />} />
-          {/* The accounts are the first card of Settings and a route of their own
-              (#93), so a link from the inbox prompt lands on the list.
-              /settings/imap was the IMAP screen's address before the accounts
-              screen took it over: a bookmark still lands somewhere real (#83). */}
-          <Route path="/settings/accounts" element={<Settings />} />
-          <Route path="/settings/imap" element={<Navigate to="/settings/accounts" replace />} />
-          {/* The operator screen. It is a route of its own so a bookmark keeps
-              working, and it decides nothing here: the server answers 403 to a
-              session that carries no ROLE_ADMIN. */}
-          <Route path="/admin" element={<Admin />} />
-          {/* The self test is a route of its own for the same reason: it is a
-              bookmark an operator keeps, and the run it starts costs each mail
-              server one connection (#95). */}
-          <Route path="/admin/self-test" element={<SelfTest />} />
-          <Route path="*" element={<MailList empty="Nothing at this address." query={query} />} />
-        </Routes>
+        {/* A screen that throws keeps the shell and says so (#104), instead of
+            unmounting the page and leaving a blank one behind. */}
+        <RouteBoundary key={pathname} route={pathname}>
+          <Routes>
+            {/* The root draws the signed-in person's own rows, from the server.
+                Nothing on this screen comes from the bundle. */}
+            <Route path="/" element={<InboxList query={query} />} />
+            {/* One folder of the account, listed by the same view the root draws
+                (#88). The id comes from the tree, and the server answers only the
+                folders of the signed-in person's account. */}
+            <Route path="/folders/:id" element={<FolderRoute query={query} />} />
+            <Route path="/drafts" element={<DraftsList />} />
+            <Route path="/threads" element={<MailList empty="No threads yet." query={query} />} />
+            <Route path="/threads/:id" element={<ThreadRoute />} />
+            <Route path="/calendar" element={<CalendarMonth />} />
+            <Route path="/settings" element={<Settings />} />
+            {/* The accounts are the first card of Settings and a route of their own
+                (#93), so a link from the inbox prompt lands on the list.
+                /settings/imap was the IMAP screen's address before the accounts
+                screen took it over: a bookmark still lands somewhere real (#83). */}
+            <Route path="/settings/accounts" element={<Settings />} />
+            <Route path="/settings/imap" element={<Navigate to="/settings/accounts" replace />} />
+            {/* The operator screen. It is a route of its own so a bookmark keeps
+                working, and it decides nothing here: the server answers 403 to a
+                session that carries no ROLE_ADMIN. */}
+            <Route path="/admin" element={<Admin />} />
+            {/* The self test is a route of its own for the same reason: it is a
+                bookmark an operator keeps, and the run it starts costs each mail
+                server one connection (#95). */}
+            <Route path="/admin/self-test" element={<SelfTest />} />
+            <Route path="*" element={<MailList empty="Nothing at this address." query={query} />} />
+          </Routes>
+        </RouteBoundary>
         <CalendarPane />
       </div>
       <nav className="sr-only" aria-label="Main">

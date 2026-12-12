@@ -111,7 +111,14 @@ export function Filters() {
       try {
         const stored = await filtersApi.read()
         if (cancelled) return
-        setData(stored)
+        // The body promises three lists. A list the server left out arrives as
+        // null, and the first render maps over it, so the screen goes with it
+        // (#104): an absent list is an empty one here.
+        setData({
+          rules: stored.rules ?? [],
+          mailboxes: stored.mailboxes ?? [],
+          labels: stored.labels ?? [],
+        })
       } catch (err) {
         if (!cancelled) setError(messageOf(err))
       } finally {
