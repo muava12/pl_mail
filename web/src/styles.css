@@ -1683,6 +1683,105 @@ button:active,
   grid-row: 1 / span 2;
 }
 
+.pane-subtitle {
+  margin: 0;
+  font-size: 15px;
+}
+
+/* The accounts list (#93). One row per account: what it is called, the address it
+   reads, the two servers, and the two things a person does to it. */
+.account-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.account-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px 12px;
+  align-items: start;
+  padding: 10px 12px;
+  border: 1px solid var(--line, #ddd7cc);
+  border-radius: 10px;
+}
+
+.account-who {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.account-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.account-badge {
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-muted, #6b6459);
+  border: 1px solid var(--line, #ddd7cc);
+  border-radius: 6px;
+}
+
+.account-address,
+.account-servers {
+  font-size: 12px;
+  color: var(--ink-muted, #6b6459);
+  overflow-wrap: anywhere;
+}
+
+.account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.account-row > .account-confirm {
+  grid-column: 1 / -1;
+}
+
+.account-confirm {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+
+.account-confirm > p {
+  margin: 0;
+  font-size: 13px;
+}
+
+/* The two answers under Test connection. Each names its own server, so a refused
+   password never reads as a closed port. */
+.account-check {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.account-check > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.account-ok {
+  color: var(--accent, #7d6b4f);
+}
+
+.account-fail {
+  color: #a3341f;
+}
+
 @media (max-width: 480px) {
   .auth-row {
     flex-direction: column;

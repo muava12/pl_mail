@@ -88,12 +88,12 @@ func dialFailure(err error) *Failure {
 // Client is the real transport.
 type Client struct{}
 
-// Send dials, authenticates when a username is set, and hands over the message.
-// STARTTLS is required when Encryption says so: a plaintext credential on a
-// submission port is worse than a failed send.
-func (Client) Send(ctx context.Context, cfg Config, raw []byte) error {
+// Connect opens the socket and negotiates TLS. It is shared by Send and Verify so
+// the Test connection button dials, upgrades and authenticates exactly what the
+// queue will, instead of a second implementation that agrees until one changes.
+func connect(ctx context.Context, cfg Config) (*smtp.Client, error) {
 	if cfg.Host == "" || cfg.Port == 0 {
-		return &Failure{Code: CodeConnect, Err: errors.New("smtp: no host or port for the account")}
+		return nil, &Failure{Code: CodeConnect, Err: errors.New("smtp: no host or port for the account")}
 	}
 	addr := net.JoinHostPort(cfg.Host, fmt.Sprintf("%d", cfg.Port))
 
@@ -105,42 +105,94 @@ func (Client) Send(ctx context.Context, cfg Config, raw []byte) error {
 		// port answers refused, and only a handshake that fails answers tls.
 		var raw net.Conn
 		if raw, err = dialer.DialContext(ctx, "tcp", addr); err != nil {
-			return dialFailure(err)
+			return nil, dialFailure(err)
 		}
 		tlsConn := tls.Client(raw, &tls.Config{ServerName: cfg.Host})
 		if err := tlsConn.HandshakeContext(ctx); err != nil {
 			_ = raw.Close()
-			return &Failure{Code: CodeTLS, Err: err}
+			return nil, &Failure{Code: CodeTLS, Err: err}
 		}
 		conn = tlsConn
 	} else {
 		if conn, err = dialer.DialContext(ctx, "tcp", addr); err != nil {
-			return dialFailure(err)
+			return nil, dialFailure(err)
 		}
 	}
 
 	c, err := smtp.NewClient(conn, cfg.Host)
 	if err != nil {
 		_ = conn.Close()
-		return &Failure{Code: CodeConnect, Err: err}
+		return nil, &Failure{Code: CodeConnect, Err: err}
 	}
-	defer func() { _ = c.Close() }()
 
 	if strings.EqualFold(cfg.Encryption, "starttls") {
 		if ok, _ := c.Extension("STARTTLS"); !ok {
-			return &Failure{Code: CodeTLS, Err: errors.New("smtp: server does not offer STARTTLS")}
+			_ = c.Close()
+			return nil, &Failure{Code: CodeTLS, Err: errors.New("smtp: server does not offer STARTTLS")}
 		}
 		if err := c.StartTLS(&tls.Config{ServerName: cfg.Host}); err != nil {
-			return &Failure{Code: CodeTLS, Err: err}
+			_ = c.Close()
+			return nil, &Failure{Code: CodeTLS, Err: err}
 		}
 	}
+	return c, nil
+}
+
+// authenticate is the login half, shared for the same reason: a Test connection
+// button that proved a different credential than the queue uses would be worse
+// than none.
+func authenticate(c *smtp.Client, cfg Config) error {
+	if cfg.Username == "" {
+		return nil
+	}
+	if ok, _ := c.Extension("AUTH"); !ok {
+		return nil
+	}
+	if err := c.Auth(smtp.PlainAuth("", cfg.Username, cfg.Password, cfg.Host)); err != nil {
+		return &Failure{Code: CodeAuth, Err: err}
+	}
+	return nil
+}
+
+// Verify proves the credential and sends nothing: one dial, the same TLS
+// negotiation Send makes, one AUTH and one NOOP. A server that offers no AUTH is
+// a failure here when a username was typed, because the question this answers is
+// whether that login works.
+func (Client) Verify(ctx context.Context, cfg Config) error {
+	c, err := connect(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = c.Close() }()
 
 	if cfg.Username != "" {
-		if ok, _ := c.Extension("AUTH"); ok {
-			if err := c.Auth(smtp.PlainAuth("", cfg.Username, cfg.Password, cfg.Host)); err != nil {
-				return &Failure{Code: CodeAuth, Err: err}
-			}
+		if ok, _ := c.Extension("AUTH"); !ok {
+			return &Failure{Code: CodeAuth, Err: errors.New("smtp: server does not offer AUTH")}
 		}
+	}
+	if err := authenticate(c, cfg); err != nil {
+		return err
+	}
+	if err := c.Noop(); err != nil {
+		return &Failure{Code: CodeSend, Err: err}
+	}
+	// A failing QUIT is not a failed login.
+	_ = c.Quit()
+	return nil
+}
+
+// Send dials, authenticates when a username is set, and hands over the message.
+// STARTTLS is required when Encryption says so: a plaintext credential on a
+// submission port is worse than a failed send.
+func (Client) Send(ctx context.Context, cfg Config, raw []byte) error {
+	c, err := connect(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = c.Close() }()
+
+	if err := authenticate(c, cfg); err != nil {
+		return err
 	}
 
 	if err := c.Mail(cfg.From); err != nil {

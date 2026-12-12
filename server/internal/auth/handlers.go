@@ -22,8 +22,11 @@ type Console interface {
 	AppPasswords(ctx context.Context, userID int32) ([]AppPassword, error)
 	MintAppPassword(ctx context.Context, userID int32, name string) (AppPassword, string, error)
 	RevokeAppPassword(ctx context.Context, userID, id int32) error
-	MailServer(ctx context.Context, userID int32) (MailServer, error)
-	SaveMailServer(ctx context.Context, userID int32, in MailServerInput) (MailServer, error)
+	Accounts(ctx context.Context, userID int32) ([]AccountSettings, error)
+	CreateAccount(ctx context.Context, userID int32, in AccountInput) (AccountSettings, error)
+	UpdateAccount(ctx context.Context, userID, id int32, in AccountInput) (AccountSettings, error)
+	DeleteAccount(ctx context.Context, userID, id int32) error
+	CheckAccount(ctx context.Context, userID, accountID int32, in AccountInput) (CheckResult, error)
 }
 
 // Handler serves the browser's auth and app-password routes. The JMAP surface
@@ -57,8 +60,15 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/app-passwords", h.listAppPasswords)
 	mux.HandleFunc("POST /api/app-passwords", h.mintAppPassword)
 	mux.HandleFunc("DELETE /api/app-passwords/{id}", h.revokeAppPassword)
-	mux.HandleFunc("GET /api/account/imap", h.getMailServer)
-	mux.HandleFunc("POST /api/account/imap", h.saveMailServer)
+	// Settings → Accounts (#93). One family of routes for the accounts a person
+	// owns: the list, the add, the edit, the removal, and the connection test that
+	// runs before a save. It replaces the single IMAP settings pair, so a screen
+	// that edits one account and a screen that edits any of them cannot disagree.
+	mux.HandleFunc("GET /api/accounts", h.listAccounts)
+	mux.HandleFunc("POST /api/accounts", h.createAccount)
+	mux.HandleFunc("PUT /api/accounts/{id}", h.updateAccount)
+	mux.HandleFunc("DELETE /api/accounts/{id}", h.deleteAccount)
+	mux.HandleFunc("POST /api/accounts/check", h.checkAccount)
 }
 
 // --- payloads ---
@@ -84,17 +94,44 @@ type appPasswordPayload struct {
 	RevokedAt  *time.Time `json:"revokedAt"`
 }
 
-// mailServerPayload is the settings screen's answer. It never carries the
-// password: hasPassword is what the field masks.
-type mailServerPayload struct {
+// accountServerPayload is one side of an account as the screen reads it. It never
+// carries the password: hasPassword is what the field masks.
+type accountServerPayload struct {
 	Host        string `json:"host"`
 	Port        int    `json:"port"`
 	Username    string `json:"username"`
 	HasPassword bool   `json:"hasPassword"`
 }
 
-func toMailServerPayload(m MailServer) mailServerPayload {
-	return mailServerPayload{Host: m.Host, Port: m.Port, Username: m.Username, HasPassword: m.HasPassword}
+// accountPayload is one row of the list. `primary` says which account the rest of
+// the app reads as the person's own.
+type accountPayload struct {
+	ID      int32                `json:"id"`
+	Label   string               `json:"label"`
+	Email   string               `json:"email"`
+	Primary bool                 `json:"primary"`
+	IMAP    accountServerPayload `json:"imap"`
+	SMTP    accountServerPayload `json:"smtp"`
+}
+
+func toAccountPayload(a AccountSettings) accountPayload {
+	return accountPayload{
+		ID: a.ID, Label: a.Label, Email: a.Email, Primary: a.IsPrimary,
+		IMAP: accountServerPayload(a.IMAP),
+		SMTP: accountServerPayload(a.SMTP),
+	}
+}
+
+// checkPayload is the Test connection answer. A refused login is a 200 with the
+// server's own sentence in it, because that answer is the point of the button.
+type checkPayload struct {
+	IMAP checkOutcomePayload `json:"imap"`
+	SMTP checkOutcomePayload `json:"smtp"`
+}
+
+type checkOutcomePayload struct {
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
 }
 
 func toUserPayload(u User) *userPayload {
@@ -277,67 +314,202 @@ func (h *Handler) revokeAppPassword(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// getMailServer is what the settings screen and the inbox prompt read. An account
-// that never stored a host answers host "", and that is the state the screen and
-// the prompt exist for.
-func (h *Handler) getMailServer(w http.ResponseWriter, r *http.Request) {
+// listAccounts is Settings → Accounts. Every account the signed-in person owns,
+// primary first, with each server's host, port and username and whether a password
+// is stored. No route answers a password.
+func (h *Handler) listAccounts(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.requireUser(w, r)
 	if !ok {
 		return
 	}
-	server, err := h.svc.MailServer(r.Context(), user.ID)
-	switch {
-	case errors.Is(err, ErrNoMailAccount):
-		writeError(w, http.StatusNotFound, "This server has no mail account for you.")
-	case err != nil:
-		h.serverError(w, "read the mail server", err)
-	default:
-		writeJSON(w, http.StatusOK, toMailServerPayload(server))
+	accounts, err := h.svc.Accounts(r.Context(), user.ID)
+	if err != nil {
+		h.serverError(w, "list accounts", err)
+		return
+	}
+	out := make([]accountPayload, 0, len(accounts))
+	for _, a := range accounts {
+		out = append(out, toAccountPayload(a))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"accounts": out})
+}
+
+// accountForm is the add, the edit and the check body. It carries no stored
+// secret: an empty password means "keep the one already sealed", and the screen
+// only ever sends what a person typed.
+type accountForm struct {
+	Label    string `json:"label"`
+	Email    string `json:"email"`
+	IMAPHost string `json:"imapHost"`
+	IMAPPort int    `json:"imapPort"`
+	IMAPUser string `json:"imapUsername"`
+	IMAPPass string `json:"imapPassword"`
+	SMTPHost string `json:"smtpHost"`
+	SMTPPort int    `json:"smtpPort"`
+	SMTPUser string `json:"smtpUsername"`
+	SMTPPass string `json:"smtpPassword"`
+}
+
+// input maps the form onto the service's own type.
+func (f accountForm) input() AccountInput {
+	return AccountInput{
+		Label: f.Label, Email: f.Email,
+		IMAPHost: f.IMAPHost, IMAPPort: f.IMAPPort, IMAPUser: f.IMAPUser, IMAPPass: f.IMAPPass,
+		SMTPHost: f.SMTPHost, SMTPPort: f.SMTPPort, SMTPUser: f.SMTPUser, SMTPPass: f.SMTPPass,
 	}
 }
 
-// saveMailServer stores the form and then starts the import, the way setup does.
-// The import goes through the same call POST /api/mail/import makes, so it resumes
-// from the ledger instead of starting over, and a mail server that is down is a
-// retry button and not a lost save.
-func (h *Handler) saveMailServer(w http.ResponseWriter, r *http.Request) {
+// accountInput reads the add and the edit form.
+func (h *Handler) accountInput(w http.ResponseWriter, r *http.Request) (AccountInput, bool) {
+	var body accountForm
+	if !h.decode(w, r, &body) {
+		return AccountInput{}, false
+	}
+	return body.input(), true
+}
+
+// createAccount adds one, then starts the import when it is the person's primary
+// account: that is the row the inbox reads, and a new host is the moment it can
+// fetch. It is the same call setup makes, so a run already in flight is joined
+// rather than started twice.
+func (h *Handler) createAccount(w http.ResponseWriter, r *http.Request) {
+	user, ok := h.requireUser(w, r)
+	if !ok {
+		return
+	}
+	in, ok := h.accountInput(w, r)
+	if !ok {
+		return
+	}
+
+	account, err := h.svc.CreateAccount(r.Context(), user.ID, in)
+	if err != nil {
+		h.accountError(w, "create account", err)
+		return
+	}
+	if account.IsPrimary {
+		h.startImport(r, user.ID)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"account": toAccountPayload(account)})
+}
+
+// updateAccount saves the form onto one account this person owns. The primary
+// account's save starts the import, the way the IMAP settings save did (#83).
+func (h *Handler) updateAccount(w http.ResponseWriter, r *http.Request) {
+	user, ok := h.requireUser(w, r)
+	if !ok {
+		return
+	}
+	id, ok := h.accountID(w, r)
+	if !ok {
+		return
+	}
+	in, ok := h.accountInput(w, r)
+	if !ok {
+		return
+	}
+
+	account, err := h.svc.UpdateAccount(r.Context(), user.ID, id, in)
+	if err != nil {
+		h.accountError(w, "update account", err)
+		return
+	}
+	if account.IsPrimary {
+		h.startImport(r, user.ID)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"account": toAccountPayload(account)})
+}
+
+// deleteAccount removes one. The screen asks for confirmation before it calls
+// this; the server refuses the last account whatever the screen said.
+func (h *Handler) deleteAccount(w http.ResponseWriter, r *http.Request) {
+	user, ok := h.requireUser(w, r)
+	if !ok {
+		return
+	}
+	id, ok := h.accountID(w, r)
+	if !ok {
+		return
+	}
+
+	switch err := h.svc.DeleteAccount(r.Context(), user.ID, id); {
+	case errors.Is(err, ErrLastAccount):
+		writeError(w, http.StatusConflict, "This is your only account. Add another before removing this one.")
+	case errors.Is(err, ErrNoSuchAccount):
+		writeError(w, http.StatusNotFound, "No such account.")
+	case err != nil:
+		h.serverError(w, "remove account", err)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// checkAccount is the Test connection button: it proves the IMAP login and the
+// SMTP login against the servers that were typed, before anything is saved. The
+// id lets an edit borrow the passwords already stored behind the masked fields.
+func (h *Handler) checkAccount(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.requireUser(w, r)
 	if !ok {
 		return
 	}
 	var body struct {
-		Host     string `json:"host"`
-		Port     int    `json:"port"`
-		Username string `json:"username"`
-		Password string `json:"password"`
+		accountForm
+		// ID names the account an edit is testing, so the check can borrow the
+		// passwords already stored behind the masked fields. Zero means a new one.
+		ID int32 `json:"id"`
 	}
 	if !h.decode(w, r, &body) {
 		return
 	}
 
-	server, err := h.svc.SaveMailServer(r.Context(), user.ID, MailServerInput{
-		Host: body.Host, Port: body.Port, Username: body.Username, Password: body.Password,
-	})
-	switch {
-	case errors.Is(err, ErrNoMailAccount):
-		writeError(w, http.StatusNotFound, "This server has no mail account for you.")
+	result, err := h.svc.CheckAccount(r.Context(), user.ID, body.ID, body.input())
+	if err != nil {
+		h.accountError(w, "check account", err)
 		return
-	case err != nil:
+	}
+	writeJSON(w, http.StatusOK, checkPayload{
+		IMAP: checkOutcomePayload(result.IMAP),
+		SMTP: checkOutcomePayload(result.SMTP),
+	})
+}
+
+// accountID reads the {id} of an account route. The path value is a number or the
+// route is not one this server answers.
+func (h *Handler) accountID(w http.ResponseWriter, r *http.Request) (int32, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 32)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "That is not an account id.")
+		return 0, false
+	}
+	return int32(id), true
+}
+
+// accountError maps the sentences the account methods answer with onto statuses.
+func (h *Handler) accountError(w http.ResponseWriter, what string, err error) {
+	switch {
+	case errors.Is(err, ErrNoSuchAccount):
+		writeError(w, http.StatusNotFound, "No such account.")
+	case errors.Is(err, ErrLastAccount):
+		writeError(w, http.StatusConflict, "This is your only account. Add another before removing this one.")
+	default:
 		var bad *BadInput
 		if errors.As(err, &bad) {
 			writeError(w, http.StatusBadRequest, bad.Message)
 			return
 		}
-		h.serverError(w, "save the mail server", err)
+		h.serverError(w, what, err)
+	}
+}
+
+// startImport asks the server to fill the mailbox, the way setup does. A mail
+// server that is down is a retry button, not a failed save.
+func (h *Handler) startImport(r *http.Request, userID int32) {
+	if h.Import == nil {
 		return
 	}
-
-	if h.Import != nil {
-		if err := h.Import(r.Context(), user.ID); err != nil {
-			log.Printf("auth: start the import after saving the mail server for user %d: %v", user.ID, err)
-		}
+	if err := h.Import(r.Context(), userID); err != nil {
+		log.Printf("auth: start the import after saving an account for user %d: %v", userID, err)
 	}
-	writeJSON(w, http.StatusOK, toMailServerPayload(server))
 }
 
 // --- helpers ---

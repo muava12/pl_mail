@@ -25,26 +25,18 @@ type Client struct {
 // Dial connects without TLS. Production mailboxes use DialTLS; this exists for a
 // local server and for tests.
 func Dial(addr, username, password, mailbox string) (*Client, error) {
-	return dial(addr, username, password, mailbox, false)
+	return dial(addr, username, password, mailbox, EncryptionNone)
 }
 
 // DialTLS is Dial over implicit TLS, which is what port 993 means.
 func DialTLS(addr, username, password, mailbox string) (*Client, error) {
-	return dial(addr, username, password, mailbox, true)
+	return dial(addr, username, password, mailbox, EncryptionTLS)
 }
 
-func dial(addr, username, password, mailbox string, useTLS bool) (*Client, error) {
-	var (
-		c   *imapclient.Client
-		err error
-	)
-	if useTLS {
-		c, err = imapclient.DialTLS(addr, nil)
-	} else {
-		c, err = imapclient.DialInsecure(addr, nil)
-	}
+func dial(addr, username, password, mailbox string, enc Encryption) (*Client, error) {
+	c, err := connect(addr, enc)
 	if err != nil {
-		return nil, fmt.Errorf("dial %s: %w", addr, err)
+		return nil, err
 	}
 	if err := c.Login(username, password).Wait(); err != nil {
 		_ = c.Close()

@@ -17,7 +17,8 @@
 import { useEffect, useState } from 'react'
 import { NavLink } from 'react-router-dom'
 import { ApiError } from '../auth/api'
-import { listFolder, listInbox, readMailServer, type InboxRow } from '../mail/api'
+import { listFolder, listInbox, type InboxRow } from '../mail/api'
+import { accountsApi } from '../settings/api'
 import { MailList } from './MailList'
 import { MAIL_SERVER_PROMPT, MAIL_SERVER_ROUTE, needsMailServer } from './mailServerPrompt'
 import type { MailRowData } from './MailRow'
@@ -57,7 +58,9 @@ export function InboxList({ query = '', mailbox }: Props) {
       // The settings first: a mailbox with no host has nothing to list, and asking
       // for its rows would draw an empty inbox that is not empty, only unread.
       try {
-        if (needsMailServer(await readMailServer(controller.signal))) {
+        const { accounts } = await accountsApi.list()
+        if (controller.signal.aborted) return
+        if (needsMailServer(accounts)) {
           if (controller.signal.aborted) return
           setNoMailServer(true)
           setLoading(false)
