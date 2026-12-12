@@ -16,9 +16,9 @@ import (
 //
 // The frozen schema has no vacation table: account.settings is jsonb for exactly
 // this kind of per-account choice (the reference's Account::$settings, which the
-// MailRule docblock cites as the precedent for jsonb), so the responder's four
-// values ride there under the key "vacation" rather than in a table this port
-// would have to create. Nothing else in the port writes that key, and
+// MailRule docblock cites as the precedent for jsonb), so the responder's values
+// ride there under the key "vacation" rather than in a table this port would have
+// to create. Nothing else in the port writes that key, and
 // SaveVacationSettings sets only it, so a second settings owner cannot drop this
 // one.
 //
@@ -56,6 +56,12 @@ type VacationSettings struct {
 	// PeriodDays is how long the responder stays quiet towards one sender after
 	// answering them once.
 	PeriodDays int `json:"periodDays"`
+	// StartedAt is when the responder was switched on. Mail dated before it is
+	// mail that arrived while the person was still here, so the responder leaves
+	// it alone (#101): without this, re-importing an old mailbox answers one
+	// message per sender for mail that arrived months ago. The store owns the
+	// value; a screen that saves the settings again does not move it.
+	StartedAt time.Time `json:"startedAt"`
 }
 
 // Normalise fills the defaults a stored or posted value leaves out.
@@ -115,8 +121,18 @@ func parseVacationSettings(raw []byte) VacationSettings {
 
 // SaveVacationSettings writes one account's responder settings, leaving every
 // other key of the bag alone.
+//
+// StartedAt is the store's, not the caller's: the settings body a screen posts
+// carries no start, and a second save while the responder stays on must not move
+// the window forward, or a sender answered yesterday would hear from it again.
 func (s *Store) SaveVacationSettings(ctx context.Context, userID, accountID int32, v VacationSettings) error {
-	body, err := json.Marshal(v.Normalise())
+	previous, err := s.VacationSettingsOf(ctx, userID, accountID)
+	if err != nil {
+		return err
+	}
+	v = v.Normalise()
+	v.StartedAt = startedAt(previous, v, time.Now())
+	body, err := json.Marshal(v)
 	if err != nil {
 		return fmt.Errorf("marshal vacation settings: %w", err)
 	}
@@ -240,6 +256,24 @@ func (s *Store) QueueVacationReply(ctx context.Context, accountID int32, to, sub
 		}
 	}
 	return out, nil
+}
+
+// startedAt decides the window the responder answers in. Switching it on opens
+// one, leaving it on keeps the one already open, and switching it off closes it,
+// so turning it on again tomorrow does not answer what arrived in between.
+//
+// The moment is cut to the second because a message's own Date carries seconds and
+// nothing finer: truncated, a message written in the same second the responder was
+// switched on counts as new instead of being lost to a rounding rule nobody can
+// see.
+func startedAt(previous, next VacationSettings, now time.Time) time.Time {
+	if !next.Enabled {
+		return time.Time{}
+	}
+	if previous.Enabled && !previous.StartedAt.IsZero() {
+		return previous.StartedAt
+	}
+	return now.Truncate(time.Second)
 }
 
 // nextIMAPUID is the number a local row needs in a mailbox that has a server.

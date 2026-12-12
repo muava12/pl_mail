@@ -213,7 +213,9 @@ func (im *Importer) Run(ctx context.Context, mailboxID int32) error {
 			}
 			// The responder reads the same message and answers it once per sender
 			// per period (#89). It is silent for machine mail and for the account
-			// itself; both refusals are decisions, not errors.
+			// itself; both refusals are decisions, not errors. The message's own
+			// date travels with it, so a re-import of an old mailbox answers
+			// nothing (#101).
 			if responder != nil {
 				if _, verr := responder.Consider(ctx, ledger.AccountID, vacation.Incoming{
 					From:           parsed.FromAddress,
@@ -221,6 +223,7 @@ func (im *Importer) Run(ctx context.Context, mailboxID int32) error {
 					Subject:        parsed.Subject,
 					Headers:        parsed.Headers,
 					HasAttachments: parsed.HasAttachments,
+					Date:           parsed.Date,
 				}); verr != nil {
 					log.Printf("vacation uid=%d msg=%d: %v", uid, messageID, verr)
 				}

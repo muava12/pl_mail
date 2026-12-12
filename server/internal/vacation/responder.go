@@ -1,11 +1,16 @@
 // Package vacation answers arriving mail while a person is away.
 //
-// Three rules keep an autoresponder from becoming a mail loop or a nuisance, and
-// all three are the reference's (its category engine already refuses bulk mail the
-// same way, src/Service/Mail/MessageCategorizer.php:395-433):
+// Four rules keep an autoresponder from becoming a mail loop or a nuisance. The
+// first, third and fourth are the reference's (its category engine already refuses
+// bulk mail the same way, src/Service/Mail/MessageCategorizer.php:395-433); the
+// second is this port's, because an import reads the whole mailbox at once and can
+// otherwise answer mail that arrived before the person left (#101).
 //
 //   - One answer per sender per period. The period is the account's own setting,
 //     so somebody who writes twice in a week hears once.
+//   - Never answer mail older than the responder's own window. The message's Date
+//     decides, not the moment the importer happens to read it, so re-importing a
+//     mailbox from months ago answers nothing (#101).
 //   - Never answer machine mail. An Auto-Submitted header, a bulk or list
 //     precedence, a mailing-list header, a null return path, or a no-reply sender
 //     all mean the same thing: nobody is waiting for an answer.
@@ -33,6 +38,9 @@ type Incoming struct {
 	Subject        string
 	Headers        map[string]string
 	HasAttachments bool
+	// Date is the message's own Date header. It is zero when the parser could not
+	// read one, which is not the moment of arrival and never stands in for it.
+	Date time.Time
 }
 
 // The reasons a message got no answer. Each is stored in a Decision so a test and
@@ -47,6 +55,8 @@ const (
 	ReasonNullSender  = "null-sender"
 	ReasonOwnAddress  = "own-address"
 	ReasonEmptyBody   = "empty-body"
+	ReasonUndated     = "undated"
+	ReasonBeforeStart = "before-start"
 	ReasonQueued      = "queued"
 )
 
@@ -119,6 +129,22 @@ func (r *Responder) Consider(ctx context.Context, accountID int32, in Incoming) 
 	}
 	if reason := machineMail(in.Headers); reason != "" {
 		return Decision{Reason: reason}, nil
+	}
+
+	// The message's own date is what says whether the person was away when it was
+	// written. A message with no date cannot be placed in the window at all, and
+	// guessing current time for it is how a re-import answers old mail.
+	if in.Date.IsZero() {
+		return Decision{Reason: ReasonUndated}, nil
+	}
+	start := settings.StartedAt
+	if start.IsZero() {
+		// A settings row from before the start was recorded: the quiet window is
+		// the oldest mail this responder can still call recent.
+		start = r.now().AddDate(0, 0, -periodDays(settings.PeriodDays))
+	}
+	if in.Date.Before(start) {
+		return Decision{Reason: ReasonBeforeStart}, nil
 	}
 
 	since := r.now().AddDate(0, 0, -periodDays(settings.PeriodDays))
