@@ -1,6 +1,14 @@
-// The compose dock. It opens from the Compose button and from a draft row, and
-// it writes through the server's draft routes: save is Email/set, send is
-// EmailSubmission/set, and undo is the submission's own cancel.
+// The compose dock. It opens from the Compose button, from a draft row, and from
+// the three buttons on a message: Reply, Reply all and Forward. It writes through
+// the server's draft routes: save is Email/set, send is EmailSubmission/set, and
+// undo is the submission's own cancel.
+//
+// What a reply *is* is not decided here. The recipients, the subject and the quote
+// come from POST /api/compose/reply (internal/compose on the server), so a phone
+// client and this window cannot disagree about who an answer goes to. The signature
+// arrives with the same answer and is drawn as its own block: it is appended once
+// when the queue assembles the message, so it is never stored in the draft and an
+// edit cannot produce a second copy.
 //
 // The undo window is the server's number, read from the send answer, and the
 // countdown below only displays it. A browser that never taps Undo still sends,
@@ -12,17 +20,34 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
+  type ChangeEvent,
   type ReactNode,
 } from 'react'
 import { ApiError } from '../auth/api'
 import { AddressField } from './autocomplete'
-import { drafts, formatRecipients, parseRecipients, type Draft } from './api'
+import {
+  attachmentsOf,
+  blobs,
+  compose,
+  drafts,
+  formatRecipients,
+  formatSize,
+  identity,
+  parseRecipients,
+  type Attachment,
+  type ComposeMode,
+  type Draft,
+} from './api'
 
 type Editor = {
   /** The row this editor writes to, or null for a draft that does not exist yet. */
   id: string | null
+  /** Which of the three answers this is, or "new" for a message written from scratch. */
+  mode: ComposeMode | 'new'
   to: string
+  cc: string
   subject: string
   body: string
 }
@@ -39,6 +64,8 @@ type Status =
 type ComposeValue = {
   openBlank: () => void
   openDraft: (draft: Draft) => void
+  /** Seeds the window from a message: Reply, Reply all or Forward. */
+  openReply: (messageId: string, mode: ComposeMode) => Promise<void>
   close: () => void
   /** Bumped after every write, so a list can refetch what the server holds. */
   version: number
@@ -52,27 +79,65 @@ export function useCompose(): ComposeValue {
   return value
 }
 
+const messageOf = (err: unknown) =>
+  err instanceof ApiError ? err.message : 'The server did not answer. Try again.'
+
 export function ComposeProvider({ children }: { children: ReactNode }) {
   const [editor, setEditor] = useState<Editor | null>(null)
   const [status, setStatus] = useState<Status>({ kind: 'editing' })
+  const [signature, setSignature] = useState('')
   const [error, setError] = useState('')
   const [version, setVersion] = useState(0)
 
   const openBlank = useCallback(() => {
-    setEditor({ id: null, to: '', subject: '', body: '' })
+    setEditor({ id: null, mode: 'new', to: '', cc: '', subject: '', body: '' })
     setStatus({ kind: 'editing' })
     setError('')
+    // The sign-off is read once per window rather than stored in the bundle: it is
+    // the signed-in person's, and the settings screen may have just changed it.
+    void identity
+      .read()
+      .then((who) => setSignature(who.signature))
+      .catch(() => setSignature(''))
   }, [])
 
   const openDraft = useCallback((draft: Draft) => {
     setEditor({
       id: draft.id,
-      to: formatRecipients(draft.to),
+      mode: 'new',
+      to: formatRecipients(draft.to ?? []),
+      cc: formatRecipients(draft.cc ?? []),
       subject: draft.subject,
       body: draft.body,
     })
     setStatus({ kind: 'editing' })
     setError('')
+    void identity
+      .read()
+      .then((who) => setSignature(who.signature))
+      .catch(() => setSignature(''))
+  }, [])
+
+  const openReply = useCallback(async (messageId: string, mode: ComposeMode) => {
+    setStatus({ kind: 'editing' })
+    setError('')
+    try {
+      const seed = await compose.reply(messageId, mode)
+      setEditor({
+        id: null,
+        mode,
+        to: formatRecipients(seed.to ?? []),
+        cc: formatRecipients(seed.cc ?? []),
+        subject: seed.subject,
+        body: seed.body,
+      })
+      setSignature(seed.signature)
+    } catch (err) {
+      // Nothing opens, and the reason is said in the window that did not open:
+      // silence would read as a reply that was written.
+      setEditor(null)
+      setError(messageOf(err))
+    }
   }, [])
 
   const close = useCallback(() => {
@@ -82,8 +147,8 @@ export function ComposeProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const value = useMemo<ComposeValue>(
-    () => ({ openBlank, openDraft, close, version }),
-    [openBlank, openDraft, close, version],
+    () => ({ openBlank, openDraft, openReply, close, version }),
+    [openBlank, openDraft, openReply, close, version],
   )
 
   return (
@@ -95,11 +160,17 @@ export function ComposeProvider({ children }: { children: ReactNode }) {
           setEditor={setEditor}
           status={status}
           setStatus={setStatus}
+          signature={signature}
           error={error}
           setError={setError}
           onWritten={() => setVersion((count) => count + 1)}
           onClose={close}
         />
+      ) : null}
+      {!editor && error ? (
+        <p className="composer-error floating" role="alert" data-testid="compose-error">
+          {error}
+        </p>
       ) : null}
     </ComposeContext.Provider>
   )
@@ -110,25 +181,61 @@ type Props = {
   setEditor: (editor: Editor) => void
   status: Status
   setStatus: (status: Status) => void
+  signature: string
   error: string
   setError: (message: string) => void
   onWritten: () => void
   onClose: () => void
 }
 
-const messageOf = (err: unknown) =>
-  err instanceof ApiError ? err.message : 'The server did not answer. Try again.'
+const TITLES: Record<Editor['mode'], string> = {
+  new: 'New message',
+  reply: 'Reply',
+  'reply-all': 'Reply all',
+  forward: 'Forward',
+}
 
-function Composer({ editor, setEditor, status, setStatus, error, setError, onWritten, onClose }: Props) {
+function Composer({
+  editor,
+  setEditor,
+  status,
+  setStatus,
+  signature,
+  error,
+  setError,
+  onWritten,
+  onClose,
+}: Props) {
   const busy = status.kind === 'saving'
   const locked = status.kind === 'pending' || status.kind === 'sent'
   const field = (patch: Partial<Editor>) => setEditor({ ...editor, ...patch })
+
+  const [attachments, setAttachments] = useState<Attachment[]>([])
+  const [attaching, setAttaching] = useState(false)
+  const filePicker = useRef<HTMLInputElement | null>(null)
+
+  // The strip follows the row the editor writes to. A draft that is not saved yet
+  // has no row, so it has no attachments: the server hangs them on one.
+  useEffect(() => {
+    let live = true
+    void attachmentsOf(editor.id)
+      .then((list) => {
+        if (live) setAttachments(list)
+      })
+      .catch(() => {
+        if (live) setAttachments([])
+      })
+    return () => {
+      live = false
+    }
+  }, [editor.id])
 
   async function save(): Promise<string | null> {
     setStatus({ kind: 'saving' })
     setError('')
     const fields = {
       to: parseRecipients(editor.to),
+      cc: parseRecipients(editor.cc),
       subject: editor.subject,
       body: editor.body,
     }
@@ -143,6 +250,46 @@ function Composer({ editor, setEditor, status, setStatus, error, setError, onWri
       setError(messageOf(err))
       setStatus({ kind: 'editing' })
       return null
+    }
+  }
+
+  /**
+   * attach uploads each picked file once and hangs it on the draft. A draft that
+   * has never been saved is saved first with what is in the window, because the
+   * server stores an attachment on a row and not on a form.
+   */
+  async function attach(event: ChangeEvent<HTMLInputElement>) {
+    const picked = Array.from(event.target.files ?? [])
+    if (picked.length === 0) return
+
+    setAttaching(true)
+    setError('')
+    try {
+      const id = editor.id ?? (await save())
+      if (!id) return
+      for (const file of picked) {
+        const uploaded = await blobs.upload(file)
+        await drafts.attach(id, uploaded)
+      }
+      setAttachments(await attachmentsOf(id))
+      onWritten()
+    } catch (err) {
+      setError(messageOf(err))
+    } finally {
+      setAttaching(false)
+      if (filePicker.current) filePicker.current.value = ''
+    }
+  }
+
+  async function detach(partId: number) {
+    if (editor.id === null) return
+    setError('')
+    try {
+      await drafts.detach(editor.id, partId)
+      setAttachments(await attachmentsOf(editor.id))
+      onWritten()
+    } catch (err) {
+      setError(messageOf(err))
     }
   }
 
@@ -177,7 +324,7 @@ function Composer({ editor, setEditor, status, setStatus, error, setError, onWri
   return (
     <section className="composer" aria-label="Compose" data-testid="composer">
       <header className="composer-head">
-        <h2>{editor.id === null ? 'New message' : 'Draft'}</h2>
+        <h2>{editor.id === null ? TITLES[editor.mode] : 'Draft'}</h2>
         <button type="button" className="icon-btn small" aria-label="Close compose" onClick={onClose}>
           <span aria-hidden="true">×</span>
         </button>
@@ -194,6 +341,18 @@ function Composer({ editor, setEditor, status, setStatus, error, setError, onWri
           value={editor.to}
           disabled={locked}
           onChange={(to) => field({ to })}
+        />
+      </label>
+
+      <label className="composer-field">
+        <span>Cc</span>
+        <AddressField
+          name="cc"
+          testId="compose-cc"
+          placeholder="Anyone the answer copies"
+          value={editor.cc}
+          disabled={locked}
+          onChange={(cc) => field({ cc })}
         />
       </label>
 
@@ -220,6 +379,50 @@ function Composer({ editor, setEditor, status, setStatus, error, setError, onWri
           onChange={(event) => field({ body: event.target.value })}
         />
       </label>
+
+      {signature ? (
+        <div className="composer-signature" data-testid="compose-signature">
+          <span className="composer-signature-label">Signature</span>
+          {/* Drawn, not typed: it is the identity's, and the queue appends it to
+              the message once even though the draft never holds it. */}
+          <p className="composer-signature-text">{signature}</p>
+        </div>
+      ) : null}
+
+      <div className="composer-attachments" data-testid="compose-attachments">
+        {attachments.map((file) => (
+          <span className="attachment-chip" key={file.partId} data-testid="compose-attachment">
+            <span className="attachment-name">{file.name}</span>
+            <span className="attachment-size">{formatSize(file.size)}</span>
+            <button
+              type="button"
+              className="icon-btn small"
+              aria-label={`Remove ${file.name}`}
+              disabled={locked}
+              onClick={() => void detach(file.partId)}
+            >
+              <span aria-hidden="true">×</span>
+            </button>
+          </span>
+        ))}
+        <button
+          type="button"
+          className="btn-quiet"
+          data-testid="compose-attach"
+          disabled={busy || locked || attaching}
+          onClick={() => filePicker.current?.click()}
+        >
+          {attaching ? 'Attaching…' : 'Attach a file'}
+        </button>
+        <input
+          ref={filePicker}
+          type="file"
+          multiple
+          hidden
+          data-testid="compose-file"
+          onChange={(event) => void attach(event)}
+        />
+      </div>
 
       {error ? (
         <p className="composer-error" role="alert">

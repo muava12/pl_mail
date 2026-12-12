@@ -87,13 +87,28 @@ type PendingSubmission struct {
 	AccountID int32
 	From      string
 	To        []string
+	Cc        []string
 	Subject   string
 	Body      string
-	SMTPHost  string
-	SMTPPort  int
-	SMTPUser  string
-	SMTPPass  string
-	SMTPMode  string
+	// Signature is the account owner's sign-off. The queue appends it once when
+	// it assembles the message, so the stored draft never carries it and an edit
+	// cannot add a second copy.
+	Signature string
+	// Attachments are the files hanging off the row, one MIME part each.
+	Attachments []PendingAttachment
+	SMTPHost    string
+	SMTPPort    int
+	SMTPUser    string
+	SMTPPass    string
+	SMTPMode    string
+}
+
+// PendingAttachment is one stored part the assembled message carries.
+type PendingAttachment struct {
+	// Path is the blob store's relative name, empty when the part has no bytes.
+	Path        string
+	Filename    string
+	ContentType string
 }
 
 // PendingSubmissions lists send requests nobody has accepted yet and whose undo
@@ -102,12 +117,14 @@ type PendingSubmission struct {
 func (s *Store) PendingSubmissions(ctx context.Context, limit int) ([]PendingSubmission, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT m.id, m.account_id, COALESCE(a.email, a.username),
-		       COALESCE(m.to_addresses, '[]'::json), COALESCE(m.subject, ''),
-		       COALESCE(m.body_text, ''),
+		       COALESCE(m.to_addresses, '[]'::json), COALESCE(m.cc_addresses, '[]'::json),
+		       COALESCE(m.subject, ''), COALESCE(m.body_text, ''), COALESCE(u.signature, ''),
 		       COALESCE(a.smtp_host, ''), COALESCE(a.smtp_port, 0),
 		       COALESCE(a.smtp_username, a.username), COALESCE(a.smtp_password, ''),
 		       COALESCE(a.smtp_encryption, '')
-		FROM message m JOIN account a ON a.id = m.account_id
+		FROM message m
+		JOIN account a ON a.id = m.account_id
+		JOIN "user" u ON u.id = a.usr_id
 		WHERE m.submission_send_at IS NOT NULL
 		  AND m.submission_send_at <= now()
 		  AND m.submission_cancelled_at IS NULL
@@ -122,15 +139,110 @@ func (s *Store) PendingSubmissions(ctx context.Context, limit int) ([]PendingSub
 	var out []PendingSubmission
 	for rows.Next() {
 		var p PendingSubmission
-		var toJSON []byte
-		if err := rows.Scan(&p.MessageID, &p.AccountID, &p.From, &toJSON, &p.Subject, &p.Body,
-			&p.SMTPHost, &p.SMTPPort, &p.SMTPUser, &p.SMTPPass, &p.SMTPMode); err != nil {
+		var toJSON, ccJSON []byte
+		if err := rows.Scan(&p.MessageID, &p.AccountID, &p.From, &toJSON, &ccJSON, &p.Subject, &p.Body,
+			&p.Signature, &p.SMTPHost, &p.SMTPPort, &p.SMTPUser, &p.SMTPPass, &p.SMTPMode); err != nil {
 			return nil, err
 		}
-		_ = json.Unmarshal(toJSON, &p.To)
+		p.To = recipientStrings(toJSON)
+		p.Cc = recipientStrings(ccJSON)
 		out = append(out, p)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return out, nil
+	}
+
+	// The files are read in one query for the whole batch: a page of twenty
+	// messages would otherwise cost twenty more round trips before the first
+	// byte reached a transport.
+	ids := make([]int32, 0, len(out))
+	for _, p := range out {
+		ids = append(ids, p.MessageID)
+	}
+	attachments, err := s.PendingAttachments(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for index := range out {
+		out[index].Attachments = attachments[out[index].MessageID]
+	}
+	return out, nil
+}
+
+// recipientStrings decodes a stored recipient column into bare addresses.
+//
+// The column holds objects ({"name":…,"address":…}), which is what a draft
+// writes and what the import writes for a parsed message, and a row from an older
+// import holds bare strings. Reading it as []string only worked for the second
+// shape, so a composed draft went out with an empty To header (#87).
+func recipientStrings(raw []byte) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+
+	var entries []json.RawMessage
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		return nil
+	}
+
+	out := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		var plain string
+		if err := json.Unmarshal(entry, &plain); err == nil {
+			if plain != "" {
+				out = append(out, plain)
+			}
+			continue
+		}
+		var address struct {
+			Email   string `json:"email"`
+			Address string `json:"address"`
+		}
+		if err := json.Unmarshal(entry, &address); err != nil {
+			continue
+		}
+		value := address.Address
+		if value == "" {
+			value = address.Email
+		}
+		if value != "" {
+			out = append(out, value)
+		}
+	}
+	return out
+}
+
+// PendingAttachments maps each message to the parts it sends as files, in the
+// order they were attached. An inline part is left out: it is an image the body
+// references, and sending it a second time as a file doubles the message.
+func (s *Store) PendingAttachments(ctx context.Context, messageIDs []int32) (map[int32][]PendingAttachment, error) {
+	byMessage := make(map[int32][]PendingAttachment, len(messageIDs))
+	if len(messageIDs) == 0 {
+		return byMessage, nil
+	}
+
+	rows, err := s.pool.Query(ctx, `
+		SELECT message_id, COALESCE(storage_path, ''), COALESCE(filename, ''), content_type
+		FROM message_part
+		WHERE message_id = ANY($1) AND is_inline = false
+		ORDER BY message_id, id`, messageIDs)
+	if err != nil {
+		return nil, fmt.Errorf("pending attachments: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var messageID int32
+		var part PendingAttachment
+		if err := rows.Scan(&messageID, &part.Path, &part.Filename, &part.ContentType); err != nil {
+			return nil, err
+		}
+		byMessage[messageID] = append(byMessage[messageID], part)
+	}
+	return byMessage, rows.Err()
 }
 
 // MarkSubmissionAccepted records that the transport took the message, so a second

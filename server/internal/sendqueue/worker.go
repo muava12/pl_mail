@@ -1,13 +1,14 @@
 // Package sendqueue turns recorded send requests into transmitted mail.
 //
 // The split is deliberate: EmailSubmission/set records intent, this worker acts on
-// it, and internal/smtp only speaks SMTP. Each side is testable on its own.
+// it, and internal/smtp only speaks SMTP. Each side is testable on its own. The
+// message itself — headers, signature, one part per attachment — is assembled by
+// message.go, so the transport is handed bytes and nothing else.
 package sendqueue
 
 import (
 	"context"
-	"strings"
-	"time"
+	"log"
 
 	"github.com/muava12/pl_mail/server/internal/enc"
 	"github.com/muava12/pl_mail/server/internal/smtp"
@@ -19,6 +20,11 @@ type Worker struct {
 	Store  *store.Store
 	Sender smtp.Sender
 	Limit  int
+
+	// Blobs reads an attached file's bytes. A message that carries attachments
+	// cannot be assembled without it, so the send fails and says so rather than
+	// going out without the file the sender attached.
+	Blobs blobReader
 
 	// Decrypt opens an account's stored credential. Nil means the reference's
 	// enc:v1 format via APP_ENCRYPTION_KEY; a test can pass its own.
@@ -32,12 +38,13 @@ type Result struct {
 	Skipped int
 }
 
-// The two reasons the queue can give without asking the transport, in the same
-// short vocabulary it uses. message.send_failure is varchar(20), so a stored
-// reason is a word an operator can act on and never a sentence cut in half (#49).
+// The reasons the queue can give without asking the transport, in the same short
+// vocabulary it uses. message.send_failure is varchar(20), so a stored reason is a
+// word an operator can act on and never a sentence cut in half (#49).
 const (
 	reasonNoServer   = "no_server"
 	reasonCredential = "credential"
+	reasonAttachment = "attachment"
 )
 
 // failureReason is the one place a send error becomes a stored word, so the
@@ -88,7 +95,16 @@ func (w *Worker) RunOnce(ctx context.Context) (Result, error) {
 			password = opened
 		}
 
-		raw := BuildRaw(p)
+		raw, buildErr := BuildMessage(p, w.Blobs)
+		if buildErr != nil {
+			// A message that cannot be assembled has no bytes to hand over. The row
+			// stays pending and says which step stopped it, like any other failure.
+			log.Printf("sendqueue: message %d could not be assembled: %v", p.MessageID, buildErr)
+			_ = w.Store.MarkSubmissionFailed(ctx, p.MessageID, reasonAttachment)
+			result.Failed++
+			continue
+		}
+
 		cfg := smtp.Config{
 			Host:       p.SMTPHost,
 			Port:       p.SMTPPort,
@@ -109,24 +125,4 @@ func (w *Worker) RunOnce(ctx context.Context) (Result, error) {
 		result.Sent++
 	}
 	return result, nil
-}
-
-// BuildRaw composes the RFC 5322 message the transport hands over. It is a
-// minimal build on purpose: headers a submission server needs, then the stored
-// text body. MIME structure, signatures and attachments belong to the compose
-// slice.
-func BuildRaw(p store.PendingSubmission) []byte {
-	var b strings.Builder
-	b.WriteString("From: " + p.From + "\r\n")
-	if len(p.To) > 0 {
-		b.WriteString("To: " + strings.Join(p.To, ", ") + "\r\n")
-	}
-	b.WriteString("Subject: " + p.Subject + "\r\n")
-	b.WriteString("Date: " + time.Now().UTC().Format(time.RFC1123Z) + "\r\n")
-	b.WriteString("MIME-Version: 1.0\r\n")
-	b.WriteString("Content-Type: text/plain; charset=utf-8\r\n")
-	b.WriteString("\r\n")
-	b.WriteString(strings.ReplaceAll(p.Body, "\n", "\r\n"))
-	b.WriteString("\r\n")
-	return []byte(b.String())
 }

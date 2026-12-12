@@ -336,6 +336,9 @@ func TestViewRoutesAnswerTheSessionUsersAccount(t *testing.T) {
 		{path: "/api/mail/search?q=scope", noAccount: http.StatusServiceUnavailable},
 		{path: "/api/calendar/events", noAccount: http.StatusServiceUnavailable},
 		{path: "/api/drafts", noAccount: http.StatusUnauthorized},
+		// The identity the composer signs with: it lives on the account's user, so
+		// a session that owns no account has nothing to read.
+		{path: "/api/identity", noAccount: http.StatusUnauthorized},
 	} {
 		if status, body := get(tc.path, nil); status != http.StatusUnauthorized {
 			t.Fatalf("%s without a cookie -> %d %s, want 401", tc.path, status, body)

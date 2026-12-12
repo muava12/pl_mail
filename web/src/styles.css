@@ -1752,6 +1752,75 @@ button:active,
   color: #a3341f;
 }
 
+/* An error that has no window to sit in: the reply that could not be seeded. It
+ * floats where the dock would have been, so the person sees why nothing opened. */
+.composer-error.floating {
+  position: fixed;
+  z-index: 40;
+  right: 18px;
+  bottom: 18px;
+  width: min(420px, calc(100vw - 24px));
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-raise);
+}
+
+/* The signature is the identity's, drawn beside the body and appended to the
+ * message by the queue. It is not part of the textarea: a sign-off stored inside
+ * the draft is a second copy after every edit. */
+.composer-signature {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  background: var(--surface-2);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-xs);
+}
+
+.composer-signature-label {
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.composer-signature-text {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink);
+  white-space: pre-wrap;
+}
+
+/* The attached files: one chip each, removable before the message leaves. */
+.composer-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--ink);
+  background: var(--surface-3);
+  border-radius: 999px;
+}
+
+.attachment-name {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-size {
+  color: var(--ink-muted);
+}
+
 /* The undo window reads as a strip, not a dialog: it is a deadline, and the
  * countdown has to be visible while the person decides. */
 .undo-window {
