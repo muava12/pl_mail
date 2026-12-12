@@ -1,5 +1,9 @@
 # plMail Go server (#39) on box-03 — throwaway proof stack.
 #
+# On the box it lives in /data/home/appdata/plmail-go (moved there from
+# /data/home/plmail-t39), and it answers on https://mail.otomates.my.id
+# through the tunnel in /data/home/appdata/cloudflared (#40).
+#
 # This is NOT deploy/compose.yaml. That one expects a Postgres the host already
 # runs. This one carries its own database in the same project, because box-03
 # has no Postgres the Go server may use: the only one there belongs to the live
@@ -39,7 +43,7 @@ services:
       start_period: 10s
 
   plmail-go:
-    image: plmail-go:t39-16945615
+    image: plmail-go:t39-55031362
     restart: unless-stopped
     depends_on:
       db:
