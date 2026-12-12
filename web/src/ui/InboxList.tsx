@@ -9,11 +9,17 @@
  *
  * An account with no messages shows the empty state. Nothing here invents a
  * row: an empty answer stays empty.
+ *
+ * An account that stored no IMAP host cannot fetch anything, and its empty list
+ * would be a lie: it reads as "no mail" when nothing was ever read. That case
+ * shows the prompt with a link to Settings → Mail server instead (#83).
  */
 import { useEffect, useState } from 'react'
+import { NavLink } from 'react-router-dom'
 import { ApiError } from '../auth/api'
-import { listInbox, type InboxRow } from '../mail/api'
+import { listInbox, readMailServer, type InboxRow } from '../mail/api'
 import { MailList } from './MailList'
+import { MAIL_SERVER_PROMPT, MAIL_SERVER_ROUTE, needsMailServer } from './mailServerPrompt'
 import type { MailRowData } from './MailRow'
 
 /** One answer row as the list draws it. The date is the message's own moment. */
@@ -40,29 +46,68 @@ export function InboxList({ query = '' }: Props) {
   const [rows, setRows] = useState<MailRowData[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [noMailServer, setNoMailServer] = useState(false)
 
   useEffect(() => {
     const controller = new AbortController()
-    listInbox(controller.signal)
-      .then((answer) => {
+    void (async () => {
+      // The settings first: a mailbox with no host has nothing to list, and asking
+      // for its rows would draw an empty inbox that is not empty, only unread.
+      try {
+        if (needsMailServer(await readMailServer(controller.signal))) {
+          if (controller.signal.aborted) return
+          setNoMailServer(true)
+          setLoading(false)
+          return
+        }
+      } catch (cause) {
+        // A settings read that failed is not a reason to hide the list: fall
+        // through and let the list's own error say what happened.
+        if (controller.signal.aborted) return
+      }
+
+      try {
+        const answer = await listInbox(controller.signal)
+        if (controller.signal.aborted) return
         setRows(answer.emails.map(rowData))
         setError('')
-      })
-      .catch((cause: unknown) => {
+      } catch (cause) {
         if (controller.signal.aborted) return
         setError(cause instanceof ApiError ? cause.message : 'The inbox could not be read.')
-      })
-      .finally(() => {
+      } finally {
         if (controller.signal.aborted) return
         setLoading(false)
-      })
+      }
+    })()
 
     return () => controller.abort()
   }, [])
+
+  // The prompt takes the list's place, so no empty state stands beside it.
+  if (noMailServer) return <MailServerPrompt />
 
   // One line inside the card, the way the drafts folder says it: the toolbar and
   // the chrome stay, and only the body says what state the folder is in.
   const empty = loading ? 'Loading…' : error !== '' ? error : 'No messages in this tab.'
 
   return <MailList rows={rows} empty={empty} query={query} />
+}
+
+/**
+ * MailServerPrompt is the inbox of an account that stored no mail server. It says
+ * what is missing and links to the form that fills it in, and it draws no rows.
+ */
+function MailServerPrompt() {
+  return (
+    <section className="list" aria-label="Mail list">
+      <div className="list-body">
+        <div className="mail-server-prompt">
+          <p className="empty">{MAIL_SERVER_PROMPT}</p>
+          <NavLink className="btn-primary mail-server-link" to={MAIL_SERVER_ROUTE}>
+            Set up your mail server
+          </NavLink>
+        </div>
+      </div>
+    </section>
+  )
 }

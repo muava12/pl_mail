@@ -71,3 +71,80 @@ export function listInbox(signal?: AbortSignal): Promise<InboxAnswer> {
 export function readThread(threadId: string, signal?: AbortSignal): Promise<ThreadAnswer> {
   return read<ThreadAnswer>(`/api/mail/thread?threadId=${encodeURIComponent(threadId)}`, signal)
 }
+
+/**
+ * send is the writing half. A JSON body is what the server demands of every
+ * state-changing route, and the same-origin cookie is what carries the session.
+ */
+async function send<T>(path: string, method: string, body: unknown): Promise<T> {
+  let response: Response
+  try {
+    response = await fetch(path, {
+      method,
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+  } catch {
+    throw new ApiError(0, 'The server is not answering. Check the connection and try again.')
+  }
+
+  const answer = (await response.json().catch(() => null)) as { error?: string } | null
+  if (!response.ok) {
+    throw new ApiError(response.status, answer?.error ?? `Request failed (${response.status})`)
+  }
+
+  return answer as T
+}
+
+/**
+ * The account's IMAP side. The password is not part of it: hasPassword says
+ * whether one is stored, and the field on the screen masks it.
+ */
+export type MailServer = {
+  host: string
+  port: number
+  username: string
+  hasPassword: boolean
+}
+
+/** The settings form. An empty password means "keep the one already stored". */
+export type MailServerInput = {
+  host: string
+  port: number
+  username: string
+  password: string
+}
+
+/**
+ * What the import is doing, read from the mailbox's ledger. `state` comes from
+ * the run, and `pages`, `total`, `remaining` and `stored` from the database.
+ */
+export type ImportState = {
+  account: string
+  state: 'idle' | 'running' | 'done' | 'failed'
+  pages: number
+  total: number
+  remaining: number
+  stored: number
+  error?: string
+}
+
+export function readMailServer(signal?: AbortSignal): Promise<MailServer> {
+  return read<MailServer>('/api/account/imap', signal)
+}
+
+/** Saving starts the import on the server, the way setup does. */
+export function saveMailServer(next: MailServerInput): Promise<MailServer> {
+  return send<MailServer>('/api/account/imap', 'POST', next)
+}
+
+/** The ledger as the progress strip and the settings screen read it. */
+export function readImport(): Promise<ImportState> {
+  return read<ImportState>('/api/mail/import')
+}
+
+/** The retry button: the same call setup makes, and it resumes from the ledger. */
+export function startImport(): Promise<ImportState> {
+  return send<ImportState>('/api/mail/import', 'POST', {})
+}

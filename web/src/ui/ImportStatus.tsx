@@ -13,34 +13,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError } from '../auth/api'
-
-type ImportState = {
-  account: string
-  state: 'idle' | 'running' | 'done' | 'failed'
-  pages: number
-  total: number
-  remaining: number
-  stored: number
-  error?: string
-}
-
-async function read(): Promise<ImportState> {
-  const response = await fetch('/api/mail/import')
-  const body = (await response.json().catch(() => null)) as ImportState | null
-  if (!response.ok) {
-    throw new ApiError(response.status, body?.error ?? `The server answered ${response.status}.`)
-  }
-  return body as ImportState
-}
-
-async function retry(): Promise<ImportState> {
-  const response = await fetch('/api/mail/import', { method: 'POST' })
-  const body = (await response.json().catch(() => null)) as ImportState | null
-  if (!response.ok) {
-    throw new ApiError(response.status, body?.error ?? `The server answered ${response.status}.`)
-  }
-  return body as ImportState
-}
+import { readImport, startImport, type ImportState } from '../mail/api'
 
 export function ImportStatus() {
   const [state, setState] = useState<ImportState | null>(null)
@@ -51,7 +24,7 @@ export function ImportStatus() {
 
   const load = useCallback(async () => {
     try {
-      const answer = await read()
+      const answer = await readImport()
       setState(answer)
       setFailure('')
       if (answer.state === 'running') {
@@ -73,7 +46,7 @@ export function ImportStatus() {
     setBusy(true)
     setFailure('')
     try {
-      setState(await retry())
+      setState(await startImport())
       void load()
     } catch (cause) {
       setFailure(cause instanceof ApiError ? cause.message : 'The import could not be started.')
