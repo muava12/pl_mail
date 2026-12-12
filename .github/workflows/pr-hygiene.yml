@@ -4,15 +4,23 @@ name: PR hygiene
 # in": label it by the areas it touches, refuse it when it links no issue, and
 # refuse it when it is not opened against the current milestone branch.
 #
-# pull_request_target rather than pull_request, because most pull requests
-# here come from forks, and a fork's run gets a read-only token that cannot
-# put a label on anything. That event runs with this repository's token, which
-# is safe ONLY because nothing below checks out or runs the pull request's
-# code: the labeler reads file names through the API, and the issue check reads
-# the pull request's metadata. Do not add a checkout of the head to this file.
+# pull_request, and no longer pull_request_target (#81). GitHub's default
+# Actions event policy blocks pull_request_target in public repositories from
+# 2026-12-02 unless the repository configures an event policy that allows it
+# (docs.github.com, "Default policy for pull_request_target"). This repository
+# has none, so every run since then ended in startup_failure with no job at all:
+# nothing ran, and for a gate nothing running looks the same as nothing to say.
+# The event the policy recommends instead is this one.
+#
+# What that costs: a run from a fork gets a read-only token, so label-areas
+# cannot label a fork's pull request, and the workflow file that runs is the
+# pull request's own copy rather than this one. Neither matters while every
+# pull request here comes from a branch of this repository. Should fork pull
+# requests need labelling again, the answer is an Actions event policy that
+# allows pull_request_target for this file, not a change back here alone.
 
 on:
-    pull_request_target:
+    pull_request:
         # labeled/unlabeled too: labelling a pull request `bug` is what lets a
         # bug fix through without an issue, and the check has to see it.
         types: [opened, edited, reopened, synchronize, ready_for_review, labeled, unlabeled]
