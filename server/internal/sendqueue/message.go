@@ -56,6 +56,12 @@ func BuildMessage(p store.PendingSubmission, blobs blobReader) ([]byte, error) {
 		writeHeader(&b, "Cc", strings.Join(p.Cc, ", "))
 	}
 	writeHeader(&b, "Subject", p.Subject)
+	// A row that says it is an autoresponse says so on the wire too (RFC 3834).
+	// Without this the vacation responder's own reply would look like a message a
+	// person typed, and a correspondent's client would answer it.
+	if p.AutoSubmitted != "" {
+		writeHeader(&b, "Auto-Submitted", p.AutoSubmitted)
+	}
 	writeHeader(&b, "Date", time.Now().UTC().Format(time.RFC1123Z))
 	writeHeader(&b, "MIME-Version", "1.0")
 

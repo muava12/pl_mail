@@ -94,6 +94,11 @@ type PendingSubmission struct {
 	// it assembles the message, so the stored draft never carries it and an edit
 	// cannot add a second copy.
 	Signature string
+	// AutoSubmitted is the row's own Auto-Submitted value, empty when it carries
+	// none. A vacation reply stores "auto-replied" there, and RFC 3834 requires
+	// that header on the wire, so the queue writes what the row says rather than
+	// deciding on its own that a message is automated.
+	AutoSubmitted string
 	// Attachments are the files hanging off the row, one MIME part each.
 	Attachments []PendingAttachment
 	SMTPHost    string
@@ -121,7 +126,7 @@ func (s *Store) PendingSubmissions(ctx context.Context, limit int) ([]PendingSub
 		       COALESCE(m.subject, ''), COALESCE(m.body_text, ''), COALESCE(u.signature, ''),
 		       COALESCE(a.smtp_host, ''), COALESCE(a.smtp_port, 0),
 		       COALESCE(a.smtp_username, a.username), COALESCE(a.smtp_password, ''),
-		       COALESCE(a.smtp_encryption, '')
+		       COALESCE(a.smtp_encryption, ''), COALESCE(m.headers->>'auto-submitted', '')
 		FROM message m
 		JOIN account a ON a.id = m.account_id
 		JOIN "user" u ON u.id = a.usr_id
@@ -141,7 +146,8 @@ func (s *Store) PendingSubmissions(ctx context.Context, limit int) ([]PendingSub
 		var p PendingSubmission
 		var toJSON, ccJSON []byte
 		if err := rows.Scan(&p.MessageID, &p.AccountID, &p.From, &toJSON, &ccJSON, &p.Subject, &p.Body,
-			&p.Signature, &p.SMTPHost, &p.SMTPPort, &p.SMTPUser, &p.SMTPPass, &p.SMTPMode); err != nil {
+			&p.Signature, &p.SMTPHost, &p.SMTPPort, &p.SMTPUser, &p.SMTPPass, &p.SMTPMode,
+			&p.AutoSubmitted); err != nil {
 			return nil, err
 		}
 		p.To = recipientStrings(toJSON)

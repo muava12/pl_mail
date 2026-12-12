@@ -282,6 +282,11 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 	// The shell paints the signed-in person's appearance from their user row, and
 	// these are the routes the settings screen saves it with.
 	ui.SetAppearance(st.DB(), sessions).Register(mux)
+	// The two screens #89 adds: the filters a person writes, and the vacation
+	// responder their correspondents get while they are away. Same session cookie
+	// as the appearance route, and the same rule that the account comes from the
+	// session and never from a parameter.
+	(&webui.MailSettings{Store: st, Sessions: sessions}).Register(mux)
 	// The composer writes a draft through the same Email/set and
 	// EmailSubmission/set the JMAP surface answers; this route is the browser's
 	// way in, and it takes the session cookie the JMAP surface refuses. The
