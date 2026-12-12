@@ -5,7 +5,8 @@
 // whatever had been built so far. Now it draws the whole reference tree (see
 // sections.ts) and exactly one page: the one the address names. A page whose
 // feature exists keeps the screen it already had, unchanged — Accounts, Filters,
-// the vacation responder, Integrations, Appearance, Signatures, App passwords.
+// the vacation responder, Integrations, Appearance, Signatures, App passwords,
+// Assistant.
 // A page whose feature does not exist yet is ComingSoon.tsx. Neither is ever
 // blank, and no entry in the tree leads to nothing.
 //
@@ -22,6 +23,7 @@
 import { Navigate, useLocation } from 'react-router-dom'
 import { AppPasswords } from '../ui/AppPasswords'
 import { Accounts } from './Accounts'
+import { Ai } from './Ai'
 import { Appearance } from './Appearance'
 import { ComingSoon } from './ComingSoon'
 import { Filters } from './Filters'
@@ -39,6 +41,7 @@ import './settings.css'
  */
 const LIVE: Record<string, () => React.ReactNode> = {
   accounts: Accounts,
+  ai: Ai,
   filters: Filters,
   vacation: Vacation,
   integrations: Integrations,

@@ -289,15 +289,10 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     ticket: 36,
   },
 
-  // Assistant & automation.
-  {
-    slug: 'ai',
-    area: 'assistant',
-    label: 'Assistant',
-    status: 'coming-soon',
-    summary: 'Which jobs may ask a model, and how much of the mail it is shown.',
-    ticket: PORT_TRACKER,
-  },
+  // Assistant & automation. Assistant is the AI feature of #38: the endpoint, its
+  // token and the two switches, plus the summary and search-by-meaning routes the
+  // same card calls.
+  { slug: 'ai', area: 'assistant', label: 'Assistant', status: 'live' },
   {
     slug: 'insights',
     area: 'assistant',
