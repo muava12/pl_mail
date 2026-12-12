@@ -296,6 +296,12 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 	// as the appearance route, and the same rule that the account comes from the
 	// session and never from a parameter.
 	(&webui.MailSettings{Store: st, Sessions: sessions}).Register(mux)
+	// Settings → Integrations (#94): the OAuth client id, secret and redirect URI a
+	// provider needs before anyone can connect it, and the authorize/return pair
+	// that uses them. requestBaseURL is handed in rather than reimplemented, so the
+	// redirect URI the screen prints is built from the origin this server answers
+	// on, the same one the JMAP session document names.
+	(&webui.Integrations{Store: st, Sessions: sessions, BaseURL: requestBaseURL}).Register(mux)
 	// The composer writes a draft through the same Email/set and
 	// EmailSubmission/set the JMAP surface answers; this route is the browser's
 	// way in, and it takes the session cookie the JMAP surface refuses. The
