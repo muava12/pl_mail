@@ -1448,6 +1448,27 @@ button:active,
   color: #a3341f;
 }
 
+/* The inbox of an account with no mail server (#83): the prompt and its link
+   stand where the rows would, so the empty state is never mistaken for no mail. */
+.mail-server-prompt {
+  display: grid;
+  gap: 14px;
+  justify-items: start;
+  padding: 28px 20px;
+}
+
+.mail-server-link {
+  display: inline-block;
+  text-decoration: none;
+}
+
+/* What a form says after it saved, on the mail-server screen (#83). */
+.auth-saved {
+  margin: 0;
+  font-size: 13px;
+  color: var(--accent);
+}
+
 .btn-primary {
   padding: 11px 16px;
   font: inherit;

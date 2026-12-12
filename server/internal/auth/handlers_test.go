@@ -21,6 +21,12 @@ type fakeConsole struct {
 	passwords   map[string]string // email → password
 	tokens      map[int32]AppPassword
 	nextTokenID int32
+
+	// The IMAP settings of the one account a test signs in as, and the last form
+	// the save route handed to the service.
+	server    MailServer
+	saves     int
+	lastInput *MailServerInput
 }
 
 func newFakeConsole() *fakeConsole {
@@ -94,6 +100,25 @@ func (f *fakeConsole) RevokeAppPassword(_ context.Context, userID, id int32) err
 	token.RevokedAt = &now
 	f.tokens[id] = token
 	return nil
+}
+
+func (f *fakeConsole) MailServer(context.Context, int32) (MailServer, error) {
+	return f.server, nil
+}
+
+func (f *fakeConsole) SaveMailServer(_ context.Context, _ int32, in MailServerInput) (MailServer, error) {
+	// The same refusal the service makes, so a route test sees the sentence a
+	// person would.
+	if strings.TrimSpace(in.Host) == "" {
+		return MailServer{}, &BadInput{"Enter the address of your mail server, for example mail.example.com."}
+	}
+	f.saves++
+	f.lastInput = &in
+	f.server = MailServer{
+		Host: strings.TrimSpace(in.Host), Port: in.Port, Username: in.Username,
+		HasPassword: f.server.HasPassword || in.Password != "",
+	}
+	return f.server, nil
 }
 
 func testHandler(t *testing.T) (*Handler, *fakeConsole) {

@@ -22,6 +22,8 @@ type Console interface {
 	AppPasswords(ctx context.Context, userID int32) ([]AppPassword, error)
 	MintAppPassword(ctx context.Context, userID int32, name string) (AppPassword, string, error)
 	RevokeAppPassword(ctx context.Context, userID, id int32) error
+	MailServer(ctx context.Context, userID int32) (MailServer, error)
+	SaveMailServer(ctx context.Context, userID int32, in MailServerInput) (MailServer, error)
 }
 
 // Handler serves the browser's auth and app-password routes. The JMAP surface
@@ -32,10 +34,11 @@ type Handler struct {
 	sessions *Sessions
 	maxBody  int64
 
-	// Import starts the first import of the account setup has just made. It is a
-	// field and not a Console method because the import is not part of this
+	// Import starts (or resumes) the import of the signed-in person's account. It
+	// is a field and not a Console method because the import is not part of this
 	// package: the caller passes imap.Runner.StartForUser, and a test that has no
-	// mail server leaves it nil.
+	// mail server leaves it nil. Setup calls it once it has made the account, and
+	// the mail-server save calls it once the settings can actually be used (#83).
 	Import func(ctx context.Context, userID int32) error
 }
 
@@ -54,6 +57,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/app-passwords", h.listAppPasswords)
 	mux.HandleFunc("POST /api/app-passwords", h.mintAppPassword)
 	mux.HandleFunc("DELETE /api/app-passwords/{id}", h.revokeAppPassword)
+	mux.HandleFunc("GET /api/account/imap", h.getMailServer)
+	mux.HandleFunc("POST /api/account/imap", h.saveMailServer)
 }
 
 // --- payloads ---
@@ -77,6 +82,19 @@ type appPasswordPayload struct {
 	CreatedAt  time.Time  `json:"createdAt"`
 	LastUsedAt *time.Time `json:"lastUsedAt"`
 	RevokedAt  *time.Time `json:"revokedAt"`
+}
+
+// mailServerPayload is the settings screen's answer. It never carries the
+// password: hasPassword is what the field masks.
+type mailServerPayload struct {
+	Host        string `json:"host"`
+	Port        int    `json:"port"`
+	Username    string `json:"username"`
+	HasPassword bool   `json:"hasPassword"`
+}
+
+func toMailServerPayload(m MailServer) mailServerPayload {
+	return mailServerPayload{Host: m.Host, Port: m.Port, Username: m.Username, HasPassword: m.HasPassword}
 }
 
 func toUserPayload(u User) *userPayload {
@@ -257,6 +275,69 @@ func (h *Handler) revokeAppPassword(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+// getMailServer is what the settings screen and the inbox prompt read. An account
+// that never stored a host answers host "", and that is the state the screen and
+// the prompt exist for.
+func (h *Handler) getMailServer(w http.ResponseWriter, r *http.Request) {
+	user, ok := h.requireUser(w, r)
+	if !ok {
+		return
+	}
+	server, err := h.svc.MailServer(r.Context(), user.ID)
+	switch {
+	case errors.Is(err, ErrNoMailAccount):
+		writeError(w, http.StatusNotFound, "This server has no mail account for you.")
+	case err != nil:
+		h.serverError(w, "read the mail server", err)
+	default:
+		writeJSON(w, http.StatusOK, toMailServerPayload(server))
+	}
+}
+
+// saveMailServer stores the form and then starts the import, the way setup does.
+// The import goes through the same call POST /api/mail/import makes, so it resumes
+// from the ledger instead of starting over, and a mail server that is down is a
+// retry button and not a lost save.
+func (h *Handler) saveMailServer(w http.ResponseWriter, r *http.Request) {
+	user, ok := h.requireUser(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Host     string `json:"host"`
+		Port     int    `json:"port"`
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if !h.decode(w, r, &body) {
+		return
+	}
+
+	server, err := h.svc.SaveMailServer(r.Context(), user.ID, MailServerInput{
+		Host: body.Host, Port: body.Port, Username: body.Username, Password: body.Password,
+	})
+	switch {
+	case errors.Is(err, ErrNoMailAccount):
+		writeError(w, http.StatusNotFound, "This server has no mail account for you.")
+		return
+	case err != nil:
+		var bad *BadInput
+		if errors.As(err, &bad) {
+			writeError(w, http.StatusBadRequest, bad.Message)
+			return
+		}
+		h.serverError(w, "save the mail server", err)
+		return
+	}
+
+	if h.Import != nil {
+		if err := h.Import(r.Context(), user.ID); err != nil {
+			log.Printf("auth: start the import after saving the mail server for user %d: %v", user.ID, err)
+		}
+	}
+	writeJSON(w, http.StatusOK, toMailServerPayload(server))
 }
 
 // --- helpers ---

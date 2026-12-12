@@ -12,6 +12,7 @@ import { InboxList } from './ui/InboxList'
 import { MailList } from './ui/MailList'
 import { Sidebar } from './ui/Sidebar'
 import { ThreadRoute } from './ui/ThreadRoute'
+import { MailServer } from './settings/MailServer'
 import { Settings } from './settings/Settings'
 
 function TopBar({ query, onQueryChange }: { query: string; onQueryChange: (value: string) => void }) {
@@ -139,6 +140,10 @@ function ShellBody({ query, onQueryChange }: { query: string; onQueryChange: (va
           <Route path="/threads/:id" element={<ThreadRoute />} />
           <Route path="/calendar" element={<CalendarMonth />} />
           <Route path="/settings" element={<Settings />} />
+          {/* The screen an account made before #77 needs, and the one the inbox
+              prompts for. It has a route of its own so the prompt's link works
+              on a phone and a bookmark still lands on the form (#83). */}
+          <Route path="/settings/imap" element={<MailServer />} />
           {/* The operator screen. It is a route of its own so a bookmark keeps
               working, and it decides nothing here: the server answers 403 to a
               session that carries no ROLE_ADMIN. */}
