@@ -1569,6 +1569,30 @@ button:active,
   background: #0b1020;
 }
 
+/* The filters screen lists the rules it has saved (#89), each one as the sentence
+   it reads as, so a folder or a subject that is no longer there is visible. */
+.filter-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.filter-row {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border, #e5e0d3);
+  border-radius: var(--radius-sm, 8px);
+  background: var(--surface, #fff);
+}
+
+.filter-row > .btn-quiet:first-child {
+  justify-self: start;
+  font-weight: 600;
+}
+
 .pane-head {
   display: flex;
   align-items: center;
@@ -1712,6 +1736,7 @@ button:active,
 }
 
 .composer-field input,
+.composer-field select,
 .composer-field textarea {
   width: 100%;
   padding: 8px 10px;
@@ -1729,6 +1754,7 @@ button:active,
 }
 
 .composer-field input:focus-visible,
+.composer-field select:focus-visible,
 .composer-field textarea:focus-visible {
   outline: none;
   box-shadow: var(--ring);
