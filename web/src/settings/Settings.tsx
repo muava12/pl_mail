@@ -27,6 +27,7 @@ import { ComingSoon } from './ComingSoon'
 import { Filters } from './Filters'
 import { Integrations } from './Integrations'
 import { DEFAULT_SECTION, resolveSettingsPath, sectionPath } from './sections'
+import { Security } from './Security'
 import { SettingsNav } from './SettingsNav'
 import { Signature } from './Signature'
 import { Vacation } from './Vacation'
@@ -44,6 +45,7 @@ const LIVE: Record<string, () => React.ReactNode> = {
   appearance: Appearance,
   signature: Signature,
   'app-passwords': AppPasswords,
+  security: Security,
 }
 
 export function Settings() {
