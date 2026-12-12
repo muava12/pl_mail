@@ -34,14 +34,27 @@ export type SetupInput = {
   imapPassword: string
 }
 
-/** An answer the server refused. status is the HTTP code, message is the sentence to show. */
+/** The enrolment panel's answer: the URI an app reads, and the same URI as a QR. */
+export type TwoFactorEnrolment = {
+  otpauthUrl: string
+  qr: string
+  secret: string
+}
+
+/**
+ * An answer the server refused. status is the HTTP code, message is the sentence to
+ * show. twoFactorRequired marks the one refusal that is not a refusal: the password
+ * was right and the account still needs its code.
+ */
 export class ApiError extends Error {
   readonly status: number
+  readonly twoFactorRequired: boolean
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, twoFactorRequired = false) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.twoFactorRequired = twoFactorRequired
   }
 }
 
@@ -77,7 +90,9 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
       body && typeof body === 'object' && 'error' in body && typeof body.error === 'string'
         ? body.error
         : `The server answered ${response.status}. Try again.`
-    throw new ApiError(response.status, message)
+    const needsCode =
+      body !== null && typeof body === 'object' && 'twoFactorRequired' in body && body.twoFactorRequired === true
+    throw new ApiError(response.status, message, needsCode)
   }
   return body as T
 }
@@ -85,10 +100,10 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   session: () => call<SessionState>('/api/auth/session'),
 
-  login: (email: string, password: string) =>
+  login: (email: string, password: string, code = '') =>
     call<SessionState>('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email, password, code }),
     }),
 
   setup: (input: SetupInput) =>
@@ -106,4 +121,14 @@ export const api = {
 
   revokeAppPassword: (id: number) =>
     call<void>(`/api/app-passwords/${id}`, { method: 'DELETE' }),
+
+  // Enrolment, for a person who is already signed in: the QR, then the code that
+  // proves it, then the recovery codes, which this answer is the only copy of.
+  beginTwoFactor: () => call<TwoFactorEnrolment>('/api/two-factor/begin', { method: 'POST' }),
+
+  confirmTwoFactor: (code: string) =>
+    call<{ recoveryCodes: string[] }>('/api/two-factor/confirm', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
 }

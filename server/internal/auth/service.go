@@ -37,6 +37,15 @@ var (
 	ErrWrongCredentials = errors.New("wrong email or password")
 	ErrNoSuchToken      = errors.New("no such app password")
 	ErrNoUser           = errors.New("no such user")
+
+	// ErrTwoFactorRequired is the password being right and the second factor not
+	// presented yet. It is its own answer because the screen has to ask for one
+	// more field, which is not the same as being refused.
+	ErrTwoFactorRequired = errors.New("a second factor is required")
+
+	// ErrWrongCode is a second factor that did not check out: the wrong six
+	// digits, a code already spent, or a recovery code already used.
+	ErrWrongCode = errors.New("that code is not valid")
 )
 
 // BadInput is a form error. Message is shown to the person, so it says what to
@@ -54,6 +63,15 @@ type User struct {
 	NameFirst    string
 	NameLast     string
 	PasswordHash string
+}
+
+// LoginInput is one sign-in: the password, and the second factor when the account
+// has one. Code is the TOTP code or a recovery code, and the account's own state
+// decides which of the two a login needs.
+type LoginInput struct {
+	Email    string
+	Password string
+	Code     string
 }
 
 // SetupInput is the first-run form: one person, one mail account.
@@ -217,8 +235,15 @@ var dummyHash = sync.OnceValue(func() string {
 	return h
 })
 
-// Login verifies a password and answers the user it belongs to.
-func (s *Service) Login(ctx context.Context, email, password string) (User, error) {
+// Login verifies a password and, for an account that has one, a second factor,
+// then answers the user they belong to.
+//
+// The password is checked first and the code second, so a code is only ever
+// compared against an account whose password has already been proved. A nil
+// second factor is no second factor: an app password or a mail client never
+// reaches this function at all (see store.AuthAppPassword), which is why TOTP here
+// cannot lock an IMAP or JMAP client out.
+func (s *Service) Login(ctx context.Context, in LoginInput) (User, error) {
 	var (
 		user User
 		hash string
@@ -227,23 +252,31 @@ func (s *Service) Login(ctx context.Context, email, password string) (User, erro
 		SELECT id, email, name_first, name_last, password
 		FROM "user"
 		WHERE lower(email) = lower($1) AND deleted_at IS NULL
-		LIMIT 1`, strings.TrimSpace(email)).
+		LIMIT 1`, strings.TrimSpace(in.Email)).
 		Scan(&user.ID, &user.Email, &user.NameFirst, &user.NameLast, &hash)
 	if errors.Is(err, pgx.ErrNoRows) {
-		_ = VerifyPassword(dummyHash(), password)
+		_ = VerifyPassword(dummyHash(), in.Password)
 		return User{}, ErrWrongCredentials
 	}
 	if err != nil {
 		return User{}, fmt.Errorf("find user: %w", err)
 	}
 
-	if verr := VerifyPassword(hash, password); verr != nil {
+	if verr := VerifyPassword(hash, in.Password); verr != nil {
 		if errors.Is(verr, ErrWrongPassword) {
 			return User{}, ErrWrongCredentials
 		}
 		// An unreadable hash is a server problem, not a wrong password, and it
 		// must not read as one.
 		return User{}, fmt.Errorf("login %s: %w", user.Email, verr)
+	}
+
+	second, err := s.twoFactorState(ctx, user.ID)
+	if err != nil {
+		return User{}, err
+	}
+	if err := s.checkSecondFactor(ctx, user.ID, second, in.Code); err != nil {
+		return User{}, err
 	}
 	// Only a verified password travels with the user: the session it mints is
 	// bound to the hash that just answered.

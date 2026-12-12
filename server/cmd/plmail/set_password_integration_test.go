@@ -61,7 +61,7 @@ func TestSetPasswordReplacesTheOwnersPasswordAndEndsEveryCredential(t *testing.T
 	}
 
 	// The new password is the one that signs in, and the row is still one row.
-	if _, err := svc.Login(ctx, u.email, newPassword); err != nil {
+	if _, err := svc.Login(ctx, auth.LoginInput{Email: u.email, Password: newPassword}); err != nil {
 		t.Fatalf("login with the new password: %v", err)
 	}
 	var hash string

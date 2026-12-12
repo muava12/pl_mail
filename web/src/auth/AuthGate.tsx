@@ -83,6 +83,10 @@ type SignedIn = (session: SessionState) => void
 function LoginForm({ onSignedIn }: { onSignedIn: SignedIn }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [code, setCode] = useState('')
+  // The server answers twoFactorRequired when the password was right and this
+  // account still needs its code. That flag is the only thing that draws the field.
+  const [needsCode, setNeedsCode] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -91,8 +95,14 @@ function LoginForm({ onSignedIn }: { onSignedIn: SignedIn }) {
     setBusy(true)
     setError('')
     try {
-      onSignedIn(await api.login(email, password))
+      onSignedIn(await api.login(email, password, code))
     } catch (err) {
+      if (err instanceof ApiError && err.twoFactorRequired) {
+        setNeedsCode(true)
+        // The code that was just tried is spent or wrong; a second submit with it
+        // in the box would only repeat the same answer.
+        setCode('')
+      }
       setError(messageOf(err))
     } finally {
       setBusy(false)
@@ -124,6 +134,27 @@ function LoginForm({ onSignedIn }: { onSignedIn: SignedIn }) {
             onChange={(event) => setPassword(event.target.value)}
           />
         </label>
+        {needsCode ? (
+          <label className="auth-field">
+            <span>Authentication code</span>
+            <input
+              type="text"
+              name="code"
+              autoComplete="one-time-code"
+              inputMode="numeric"
+              autoFocus
+              required
+              value={code}
+              onChange={(event) => setCode(event.target.value)}
+            />
+          </label>
+        ) : null}
+        {needsCode ? (
+          <p className="auth-note">
+            The six digits from your authenticator app. If the phone is gone, a recovery code works here
+            too.
+          </p>
+        ) : null}
         {error ? (
           <p className="auth-error" role="alert">
             {error}
