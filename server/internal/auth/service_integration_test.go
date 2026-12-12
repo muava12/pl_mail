@@ -116,13 +116,13 @@ func TestIntegrationSetupCreatesOwnerOnce(t *testing.T) {
 		t.Fatalf("after setup: %d users, %d accounts; want 1 and 1", users, accounts)
 	}
 
-	if _, err := svc.Login(ctx, input.Email, input.Password); err != nil {
+	if _, err := svc.Login(ctx, LoginInput{Email: input.Email, Password: input.Password}); err != nil {
 		t.Fatalf("login with the password setup stored: %v", err)
 	}
-	if _, err := svc.Login(ctx, input.Email, "wrong password"); !errors.Is(err, ErrWrongCredentials) {
+	if _, err := svc.Login(ctx, LoginInput{Email: input.Email, Password: "wrong password"}); !errors.Is(err, ErrWrongCredentials) {
 		t.Fatalf("login with a wrong password = %v, want ErrWrongCredentials", err)
 	}
-	if _, err := svc.Login(ctx, "nobody@plmail.test", input.Password); !errors.Is(err, ErrWrongCredentials) {
+	if _, err := svc.Login(ctx, LoginInput{Email: "nobody@plmail.test", Password: input.Password}); !errors.Is(err, ErrWrongCredentials) {
 		t.Fatalf("login as an unknown address = %v, want ErrWrongCredentials", err)
 	}
 }
@@ -215,7 +215,7 @@ func TestIntegrationMintedSecretAuthenticatesInStore(t *testing.T) {
 	})
 
 	svc := NewService(st.DB())
-	if _, err := svc.Login(ctx, email, "correct horse"); err != nil {
+	if _, err := svc.Login(ctx, LoginInput{Email: email, Password: "correct horse"}); err != nil {
 		t.Fatalf("login against a row seeded by another path: %v", err)
 	}
 

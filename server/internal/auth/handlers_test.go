@@ -31,6 +31,13 @@ type fakeConsole struct {
 	saves      int
 	removes    int
 	lastInput  *AccountInput
+
+	// twoFactorCode is the code the fake accepts. Empty means the account has no
+	// second factor; set, and every login needs that code.
+	twoFactorCode string
+	// enrolmentBegins counts how often the enrolment panel asked for a QR, so the
+	// route's authorisation can be proved as well as its answer.
+	enrolmentBegins int
 }
 
 // fakeHash is the stored password hash the fake console answers with. A session
@@ -67,17 +74,43 @@ func (f *fakeConsole) Setup(_ context.Context, in SetupInput) (User, error) {
 	return user, nil
 }
 
-func (f *fakeConsole) Login(_ context.Context, email, password string) (User, error) {
-	want, ok := f.passwords[email]
-	if !ok || want != password {
+func (f *fakeConsole) Login(_ context.Context, in LoginInput) (User, error) {
+	want, ok := f.passwords[in.Email]
+	if !ok || want != in.Password {
 		return User{}, ErrWrongCredentials
 	}
+	// The password first, the code second, exactly as the service orders it.
+	if f.twoFactorCode != "" {
+		switch in.Code {
+		case "":
+			return User{}, ErrTwoFactorRequired
+		case f.twoFactorCode:
+		default:
+			return User{}, ErrWrongCode
+		}
+	}
 	for _, u := range f.users {
-		if u.Email == email {
+		if u.Email == in.Email {
 			return u, nil
 		}
 	}
 	return User{}, ErrWrongCredentials
+}
+
+func (f *fakeConsole) BeginTwoFactor(_ context.Context, userID int32) (TwoFactorEnrolment, error) {
+	f.enrolmentBegins++
+	return TwoFactorEnrolment{
+		Secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
+		URL:    "otpauth://totp/owner%40plmail.test?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=plMail",
+		QR:     "data:image/png;base64,AAAA",
+	}, nil
+}
+
+func (f *fakeConsole) ConfirmTwoFactor(_ context.Context, _ int32, code string) ([]string, error) {
+	if code != f.twoFactorCode {
+		return nil, ErrWrongCode
+	}
+	return []string{"aaaa-bbbb-cccc-dddd"}, nil
 }
 
 func (f *fakeConsole) UserByID(_ context.Context, id int32) (User, error) {
@@ -499,5 +532,104 @@ func TestLogoutClearsCookie(t *testing.T) {
 	cookie := sessionCookie(t, rec)
 	if cookie.Value != "" || cookie.MaxAge >= 0 {
 		t.Fatalf("logout cookie = %+v, want an expired empty cookie", cookie)
+	}
+}
+
+// A login on an account that has a second factor needs the code. The password
+// alone is a 401 that says which field is missing, and the answer carries
+// twoFactorRequired so the screen can draw it instead of reporting a refusal.
+func TestLoginSecondFactor(t *testing.T) {
+	h, svc := testHandler(t)
+	svc.setupNeeded = false
+	svc.users[1] = User{ID: 1, Email: "owner@plmail.test", PasswordHash: fakeHash}
+	svc.passwords["owner@plmail.test"] = "correct horse"
+	svc.twoFactorCode = "123456"
+
+	for _, tc := range []struct {
+		body    string
+		message string
+	}{
+		{`{"email":"owner@plmail.test","password":"correct horse"}`, "Enter the code from your authenticator app."},
+		{`{"email":"owner@plmail.test","password":"correct horse","code":"000000"}`, "That code is not valid. Use the next one, or a recovery code."},
+	} {
+		rec := do(t, h, http.MethodPost, "/api/auth/login", tc.body, "application/json")
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("%s: status %d, want 401", tc.body, rec.Code)
+		}
+		body := decodeBody(t, rec)
+		if body["twoFactorRequired"] != true {
+			t.Fatalf("%s: twoFactorRequired = %v, want true", tc.body, body["twoFactorRequired"])
+		}
+		if body["error"] != tc.message {
+			t.Fatalf("%s: message %q, want %q", tc.body, body["error"], tc.message)
+		}
+		if len(rec.Result().Cookies()) != 0 {
+			t.Fatalf("%s: a login without its second factor set a cookie", tc.body)
+		}
+	}
+
+	rec := do(t, h, http.MethodPost, "/api/auth/login",
+		`{"email":"owner@plmail.test","password":"correct horse","code":"123456"}`, "application/json")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	sessionCookie(t, rec)
+}
+
+// Enrolment answers a QR and the URI a camera reads, then the recovery codes once
+// the code proves the secret. Both routes need a session: the QR is the secret.
+func TestTwoFactorEnrolmentRoutes(t *testing.T) {
+	h, svc := testHandler(t)
+
+	for _, path := range []string{"/api/two-factor/begin", "/api/two-factor/confirm"} {
+		rec := do(t, h, http.MethodPost, path, `{"code":"123456"}`, "application/json")
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("%s without a session: status %d, want 401", path, rec.Code)
+		}
+	}
+	if svc.enrolmentBegins != 0 {
+		t.Fatalf("an unauthenticated request reached the service %d times", svc.enrolmentBegins)
+	}
+
+	svc.setupNeeded = false
+	svc.users[1] = User{ID: 1, Email: "owner@plmail.test", PasswordHash: fakeHash}
+	svc.passwords["owner@plmail.test"] = "correct horse"
+	cookie := sessionCookie(t, do(t, h, http.MethodPost, "/api/auth/login",
+		`{"email":"owner@plmail.test","password":"correct horse"}`, "application/json"))
+	// The account only gains its second factor after this login, which is the state
+	// the enrolment panel is opened in.
+	svc.twoFactorCode = "123456"
+
+	rec := do(t, h, http.MethodPost, "/api/two-factor/begin", "", "application/json", cookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("begin: status %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	body := decodeBody(t, rec)
+	for field, prefix := range map[string]string{
+		"otpauthUrl": "otpauth://totp/",
+		"qr":         "data:image/png;base64,",
+		"secret":     "",
+	} {
+		value, _ := body[field].(string)
+		if !strings.HasPrefix(value, prefix) || value == "" {
+			t.Errorf("%s = %q, want a value starting %q", field, value, prefix)
+		}
+	}
+
+	rec = do(t, h, http.MethodPost, "/api/two-factor/confirm", `{"code":"000000"}`, "application/json", cookie)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("confirm with a wrong code: status %d, want 400", rec.Code)
+	}
+	if len(rec.Result().Cookies()) != 0 {
+		t.Error("a rejected confirmation changed the session")
+	}
+
+	rec = do(t, h, http.MethodPost, "/api/two-factor/confirm", `{"code":"123456"}`, "application/json", cookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("confirm: status %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	codes, _ := decodeBody(t, rec)["recoveryCodes"].([]any)
+	if len(codes) == 0 {
+		t.Fatalf("confirm answered no recovery codes: %s", rec.Body.String())
 	}
 }

@@ -17,7 +17,9 @@ import (
 type Console interface {
 	SetupNeeded(ctx context.Context) (bool, error)
 	Setup(ctx context.Context, in SetupInput) (User, error)
-	Login(ctx context.Context, email, password string) (User, error)
+	Login(ctx context.Context, in LoginInput) (User, error)
+	BeginTwoFactor(ctx context.Context, userID int32) (TwoFactorEnrolment, error)
+	ConfirmTwoFactor(ctx context.Context, userID int32, code string) ([]string, error)
 	UserByID(ctx context.Context, id int32) (User, error)
 	AppPasswords(ctx context.Context, userID int32) ([]AppPassword, error)
 	MintAppPassword(ctx context.Context, userID int32, name string) (AppPassword, string, error)
@@ -57,6 +59,12 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/auth/setup", h.setup)
 	mux.HandleFunc("POST /api/auth/login", h.login)
 	mux.HandleFunc("POST /api/auth/logout", h.logout)
+	// Enrolment for a person who is already signed in: the QR, then the code that
+	// proves it, then the recovery codes. Sign-in itself takes the code on
+	// /api/auth/login, because a second factor is part of the login answer and not
+	// a session of its own.
+	mux.HandleFunc("POST /api/two-factor/begin", h.beginTwoFactor)
+	mux.HandleFunc("POST /api/two-factor/confirm", h.confirmTwoFactor)
 	mux.HandleFunc("GET /api/app-passwords", h.listAppPasswords)
 	mux.HandleFunc("POST /api/app-passwords", h.mintAppPassword)
 	mux.HandleFunc("DELETE /api/app-passwords/{id}", h.revokeAppPassword)
@@ -218,17 +226,26 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`
+		Code     string `json:"code"`
 	}
 	if !h.decode(w, r, &body) {
 		return
 	}
 
-	user, err := h.svc.Login(r.Context(), body.Email, body.Password)
-	if errors.Is(err, ErrWrongCredentials) {
+	user, err := h.svc.Login(r.Context(), LoginInput{Email: body.Email, Password: body.Password, Code: body.Code})
+	switch {
+	case errors.Is(err, ErrWrongCredentials):
 		writeError(w, http.StatusUnauthorized, "Wrong email address or password.")
 		return
-	}
-	if err != nil {
+	case errors.Is(err, ErrTwoFactorRequired):
+		// The password was right, so this is not a refusal: the screen has to ask
+		// for one more field. The flag in the body is what tells it apart.
+		writeTwoFactorRequired(w, "Enter the code from your authenticator app.")
+		return
+	case errors.Is(err, ErrWrongCode):
+		writeTwoFactorRequired(w, "That code is not valid. Use the next one, or a recovery code.")
+		return
+	case err != nil:
 		h.serverError(w, "login", err)
 		return
 	}
@@ -237,6 +254,48 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, sessionPayload{User: toUserPayload(user)})
+}
+
+// beginTwoFactor answers the enrolment panel: the otpauth URI, the same URI as a
+// QR image, and the secret for anyone who types it in by hand.
+func (h *Handler) beginTwoFactor(w http.ResponseWriter, r *http.Request) {
+	user, ok := h.requireUser(w, r)
+	if !ok {
+		return
+	}
+
+	enrolment, err := h.svc.BeginTwoFactor(r.Context(), user.ID)
+	if err != nil {
+		h.formError(w, "begin two-factor enrolment", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"otpauthUrl": enrolment.URL,
+		"qr":         enrolment.QR,
+		"secret":     enrolment.Secret,
+	})
+}
+
+// confirmTwoFactor turns the second factor on and answers the recovery codes. That
+// answer is the only copy that exists in readable form.
+func (h *Handler) confirmTwoFactor(w http.ResponseWriter, r *http.Request) {
+	user, ok := h.requireUser(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Code string `json:"code"`
+	}
+	if !h.decode(w, r, &body) {
+		return
+	}
+
+	codes, err := h.svc.ConfirmTwoFactor(r.Context(), user.ID, body.Code)
+	if err != nil {
+		h.formError(w, "confirm two-factor enrolment", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"recoveryCodes": codes})
 }
 
 // logout clears the cookie. The cookie is the session, so there is no server
@@ -587,6 +646,27 @@ func (h *Handler) decode(w http.ResponseWriter, r *http.Request, dst any) bool {
 		return false
 	}
 	return true
+}
+
+// formError answers a route whose failure a person can act on: a message from the
+// service is shown as it is, and anything else is a 500 with the log entry.
+func (h *Handler) formError(w http.ResponseWriter, what string, err error) {
+	var bad *BadInput
+	switch {
+	case errors.As(err, &bad):
+		writeError(w, http.StatusBadRequest, bad.Message)
+	case errors.Is(err, ErrWrongCode):
+		writeError(w, http.StatusBadRequest, "That code is not valid. Check the clock on your phone and use the next one.")
+	default:
+		h.serverError(w, what, err)
+	}
+}
+
+// writeTwoFactorRequired answers a login that still needs its second factor. The
+// flag is the difference between "ask for a code" and "you are not welcome"
+// behind an otherwise identical 401.
+func writeTwoFactorRequired(w http.ResponseWriter, message string) {
+	writeJSON(w, http.StatusUnauthorized, map[string]any{"error": message, "twoFactorRequired": true})
 }
 
 func (h *Handler) serverError(w http.ResponseWriter, what string, err error) {
