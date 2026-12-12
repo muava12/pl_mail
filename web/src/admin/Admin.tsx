@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { ApiError } from '../auth/api'
 import { messageOf } from '../auth/AuthGate'
 import { humanAge, readSnapshot, stamp, type Snapshot } from './api'
@@ -54,9 +55,14 @@ export function Admin() {
     <div className="ops">
       <header className="ops-head">
         <h1 className="ops-title">Operations</h1>
-        <button className="btn-quiet" type="button" onClick={() => void refresh()} disabled={busy}>
-          {busy ? 'Refreshing…' : 'Refresh'}
-        </button>
+        <div className="ops-actions">
+          <Link className="btn-quiet" to="/admin/self-test">
+            Self test
+          </Link>
+          <button className="btn-quiet" type="button" onClick={() => void refresh()} disabled={busy}>
+            {busy ? 'Refreshing…' : 'Refresh'}
+          </button>
+        </div>
       </header>
 
       {error ? <p className="auth-error">{error}</p> : null}

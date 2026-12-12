@@ -175,6 +175,20 @@ for pair in "POST /api/mail/folders" "PUT /api/mail/folders/1" "DELETE /api/mail
   fi
 done
 
+# 5c. The operator routes answer for the whole instance, and the self test dials
+# every mail server it holds: that is the last thing an anonymous request may
+# start, so both refuse before reading anything (#95).
+for path in "/api/admin/queue" "/api/admin/selftest"; do
+  code="$(curl -s -o /tmp/check_ops.$$ -w '%{http_code}' "${BASE}${path}" || true)"
+  body="$(cat /tmp/check_ops.$$ 2>/dev/null || true)"
+  rm -f /tmp/check_ops.$$
+  if [ "$code" = "401" ] && printf '%s' "$body" | grep -q '"error"'; then
+    ok "GET ${path} without a session -> 401 JSON"
+  else
+    fail "GET ${path} without a session -> ${code} ${body:0:120}"
+  fi
+done
+
 # 6. API paths never fall through to the HTML shell. The JMAP surface proves the
 # credential before it routes (#30), so an anonymous /jmap/ path is a 401 rather
 # than a 404: either is fine, the app shell is not.

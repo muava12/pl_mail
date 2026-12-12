@@ -35,6 +35,7 @@ import (
 	"github.com/muava12/pl_mail/server/internal/imap"
 	calendarjmap "github.com/muava12/pl_mail/server/internal/jmap/calendar"
 	mailjmap "github.com/muava12/pl_mail/server/internal/jmap/mail"
+	"github.com/muava12/pl_mail/server/internal/selftest"
 	"github.com/muava12/pl_mail/server/internal/sendqueue"
 	"github.com/muava12/pl_mail/server/internal/smtp"
 	"github.com/muava12/pl_mail/server/internal/store"
@@ -376,7 +377,25 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 	// second question after the session: does this user carry ROLE_ADMIN? The
 	// answer comes from the "user".roles column through internal/admin, and the
 	// routes answer 401 without a session and 403 with one that is not an operator.
-	(&admin.Handler{Source: st.DB(), Sessions: sessions, Logs: logs, Push: push}).Register(mux)
+	// The self test's queue numbers come from the same query the queue screen
+	// reads, so the two screens cannot disagree about what is waiting (#95).
+	selfTest := func(ctx context.Context) selftest.Report {
+		return selftest.Run(ctx, selftest.Options{
+			Source: st.DB(),
+			Push:   push.Open,
+			Queue: func(ctx context.Context) (selftest.Queue, error) {
+				queue, err := admin.LoadQueue(ctx, st.DB())
+				if err != nil {
+					return selftest.Queue{}, err
+				}
+				return selftest.Queue{
+					Pending:              queue.Pending,
+					OldestPendingSeconds: queue.OldestPendingSeconds,
+				}, nil
+			},
+		})
+	}
+	(&admin.Handler{Source: st.DB(), Sessions: sessions, Logs: logs, Push: push, SelfTest: selfTest}).Register(mux)
 	registerWebRoutes(mux, ui)
 	return mux, nil
 }

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { NavLink, Route, Routes, useParams } from 'react-router-dom'
 import { AuthGate, useAuth } from './auth/AuthGate'
 import { Admin } from './admin/Admin'
+import { SelfTest } from './admin/SelfTest'
 import { ComposeProvider, useCompose } from './compose/Composer'
 import { DraftsList } from './drafts/DraftsList'
 import { CalendarMonth } from './ui/CalendarMonth'
@@ -159,6 +160,10 @@ function ShellBody({ query, onQueryChange }: { query: string; onQueryChange: (va
               working, and it decides nothing here: the server answers 403 to a
               session that carries no ROLE_ADMIN. */}
           <Route path="/admin" element={<Admin />} />
+          {/* The self test is a route of its own for the same reason: it is a
+              bookmark an operator keeps, and the run it starts costs each mail
+              server one connection (#95). */}
+          <Route path="/admin/self-test" element={<SelfTest />} />
           <Route path="*" element={<MailList empty="Nothing at this address." query={query} />} />
         </Routes>
         <CalendarPane />
@@ -169,6 +174,7 @@ function ShellBody({ query, onQueryChange }: { query: string; onQueryChange: (va
         <NavLink to="/threads">Threads</NavLink>
         <NavLink to="/calendar">Calendar</NavLink>
         <NavLink to="/admin">Operations</NavLink>
+        <NavLink to="/admin/self-test">Self test</NavLink>
         <NavLink to="/settings">Settings</NavLink>
       </nav>
     </div>
