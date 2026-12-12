@@ -1,0 +1,71 @@
+# plMail Go server (#39) on box-03 — throwaway proof stack.
+#
+# This is NOT deploy/compose.yaml. That one expects a Postgres the host already
+# runs. This one carries its own database in the same project, because box-03
+# has no Postgres the Go server may use: the only one there belongs to the live
+# PHP stack (container pl_mail-database).
+#
+# Coexistence rules on box-03, which already runs pl_mail-php / pl_mail-worker /
+# pl_mail-database:
+#   * own compose project name, so networks and volumes never join theirs;
+#   * no published 5432, so the database is reachable only on this network;
+#   * 8099 on the loopback only, so nothing new is reachable off-box.
+#
+# The schema is mounted read-only and applied by the postgres entrypoint on the
+# first init of an empty volume: server/db/schema.sql, unmodified.
+name: plmail-go-t39
+
+services:
+  db:
+    # Built from the repository's own docker/postgres, not stock postgres: the
+    # frozen schema runs `CREATE EXTENSION vector`. PG 18, not 16: the dump
+    # carries `SET transaction_timeout = 0` (PG 17+) and was taken from 18.7.
+    image: plmail/postgres-pgvector:18-v0.8.6
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required, see .env}
+      POSTGRES_DB: app
+    volumes:
+      # PG 18 moved the data directory under a major-version subdirectory and
+      # refuses a mount at /data; /var/lib/postgresql is what compose.yaml uses.
+      - pgdata:/var/lib/postgresql
+      - ./schema.sql:/docker-entrypoint-initdb.d/10-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d app"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+
+  plmail-go:
+    image: plmail-go:t39-16945615
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # Read by server/cmd/plmail/main.go through envOr().
+      PLMAIL_ADDR: ":8099"
+      PLMAIL_WEBROOT: /srv/web
+      PLMAIL_BLOB_DIR: /var/lib/plmail/uploads
+      # buildMux() opens this pool before it listens, so the database must be
+      # up and carry the frozen schema before the container can answer.
+      DATABASE_URL: postgresql://app:${DB_PASSWORD:?}@db:5432/app?sslmode=disable
+      # base64 of 32 bytes: server/internal/enc/secretbox.go rejects hex.
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?APP_ENCRYPTION_KEY is required, see .env}
+    volumes:
+      - blobs:/var/lib/plmail/uploads
+    ports:
+      - "127.0.0.1:8099:8099"
+    healthcheck:
+      # busybox wget from the alpine base; the image has no curl.
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8099/healthz || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
+
+volumes:
+  pgdata:
+  blobs:
