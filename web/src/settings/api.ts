@@ -77,3 +77,73 @@ export function paint(next: Appearance) {
   html.dataset.density = next.density
   html.dataset.fontScale = String(next.fontScale)
 }
+
+/**
+ * The filters screen's side of /api/filters. A rule is posted back exactly as it
+ * was read: the condition tree and the action list are the JSON the mail_rule row
+ * holds, so the screen never translates what the server will evaluate.
+ */
+export type FilterCondition = {
+  from?: string
+  subject?: string
+  hasAttachment?: boolean
+}
+
+export type FilterAction = {
+  type: 'moveToFolder' | 'markRead' | 'applyLabel'
+  mailboxId?: number
+  labelId?: number
+}
+
+export type FilterRule = {
+  id: number
+  name: string
+  accountId: number
+  enabled: boolean
+  stopProcessing: boolean
+  sortOrder: number
+  conditions: FilterCondition
+  actions: FilterAction[]
+}
+
+export type FilterVocabulary = {
+  rules: FilterRule[]
+  mailboxes: { id: number; name: string; path: string }[]
+  labels: { id: number; name: string; color: string }[]
+}
+
+export type FilterDraft = Omit<FilterRule, 'id' | 'sortOrder'> & { id?: number; sortOrder?: number }
+
+export const filtersApi = {
+  read: () => call<FilterVocabulary>('/api/filters'),
+
+  save: (rule: FilterDraft) =>
+    call<FilterRule>('/api/filters', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sortOrder: 0, ...rule }),
+    }),
+
+  remove: (id: number) => call<null>(`/api/filters/${id}`, { method: 'DELETE' }),
+}
+
+/** The vacation responder: one switch, one message, one period, per account. */
+export type Vacation = {
+  enabled: boolean
+  subject: string
+  body: string
+  periodDays: number
+}
+
+export const DEFAULT_VACATION: Vacation = { enabled: false, subject: '', body: '', periodDays: 4 }
+
+export const vacationApi = {
+  read: () => call<Vacation>('/api/vacation'),
+
+  save: (next: Vacation) =>
+    call<Vacation>('/api/vacation', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(next),
+    }),
+}

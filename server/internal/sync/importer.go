@@ -16,8 +16,10 @@ import (
 
 	"github.com/muava12/pl_mail/server/internal/mailparse"
 	"github.com/muava12/pl_mail/server/internal/render"
+	"github.com/muava12/pl_mail/server/internal/rules"
 	"github.com/muava12/pl_mail/server/internal/sanitize"
 	"github.com/muava12/pl_mail/server/internal/store"
+	"github.com/muava12/pl_mail/server/internal/vacation"
 )
 
 // Source is one mailbox on a mail server. The IMAP client implements it; tests
@@ -69,6 +71,25 @@ func (im *Importer) Run(ctx context.Context, mailboxID int32) error {
 	ledger, err := im.Store.Ledger(ctx, mailboxID)
 	if err != nil {
 		return err
+	}
+
+	// A mail rule and the vacation responder both run on the stored message, and
+	// both are loaded once for the run: a rule is a query per import, not a query
+	// per message. Neither can stop an import, which is the reference's rule
+	// (MailRuleEngine.php:52-58): a broken filter must not cost the person their
+	// mail.
+	engine, err := rules.NewEngine(ctx, im.Store, ledger.AccountID)
+	if err != nil {
+		log.Printf("rules unavailable for account %d: %v", ledger.AccountID, err)
+		engine = nil
+	}
+	if engine != nil && engine.Broken > 0 {
+		log.Printf("rules: %d row(s) of account %d are not rules this port reads",
+			engine.Broken, ledger.AccountID)
+	}
+	var responder *vacation.Responder
+	if settings, serr := im.Store.VacationSettingsForAccount(ctx, ledger.AccountID); serr == nil && settings.Enabled {
+		responder = &vacation.Responder{Store: im.Store}
 	}
 
 	validity, err := im.Source.UIDValidity(ctx)
@@ -173,6 +194,36 @@ func (im *Importer) Run(ctx context.Context, mailboxID int32) error {
 			// can only join a thread once its parent is stored.
 			if err := im.Store.ThreadMessage(ctx, messageID); err != nil {
 				return err
+			}
+
+			// Rules run last, on a message that is stored, sanitised and threaded,
+			// because a rule may file it into a folder and label its thread. This
+			// is the only place rules run, so imported mail and mail that arrives
+			// later are filed by the same code, in the same order, with the same
+			// meaning.
+			if engine != nil {
+				if _, rerr := engine.Apply(ctx, messageID, rules.Message{
+					From:           parsed.FromAddress,
+					FromName:       parsed.FromName,
+					Subject:        parsed.Subject,
+					HasAttachments: parsed.HasAttachments,
+				}); rerr != nil {
+					log.Printf("rule uid=%d msg=%d: %v", uid, messageID, rerr)
+				}
+			}
+			// The responder reads the same message and answers it once per sender
+			// per period (#89). It is silent for machine mail and for the account
+			// itself; both refusals are decisions, not errors.
+			if responder != nil {
+				if _, verr := responder.Consider(ctx, ledger.AccountID, vacation.Incoming{
+					From:           parsed.FromAddress,
+					FromName:       parsed.FromName,
+					Subject:        parsed.Subject,
+					Headers:        parsed.Headers,
+					HasAttachments: parsed.HasAttachments,
+				}); verr != nil {
+					log.Printf("vacation uid=%d msg=%d: %v", uid, messageID, verr)
+				}
 			}
 		}
 
