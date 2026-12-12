@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/muava12/pl_mail/server/internal/blob"
 	"github.com/muava12/pl_mail/server/internal/store"
 )
 
@@ -29,6 +30,10 @@ type Drafts struct {
 	// request the cookie arrived on. Nil refuses every request: an unscoped
 	// browser surface is a hole, not a default.
 	Account func(*http.Request) (int32, bool)
+
+	// Blobs stores an attached file's bytes. Nil refuses the upload route with a
+	// sentence rather than writing a row that points at nothing.
+	Blobs *blob.Store
 }
 
 // Register puts the draft routes on the server's mux.
@@ -58,13 +63,14 @@ func (d *Drafts) guard(next func(http.ResponseWriter, *http.Request, int32)) htt
 	}
 }
 
-// draftBody is what the composer sends and reads back: the three things a person
+// draftBody is what the composer sends and reads back: the things a person
 // writes, and nothing about the row that holds them. The list carries preview
 // instead of body, so drawing the folder does not read every draft's text.
 type draftBody struct {
 	ID      string           `json:"id"`
 	Subject string           `json:"subject"`
 	To      []draftRecipient `json:"to"`
+	Cc      []draftRecipient `json:"cc"`
 	Body    string           `json:"body,omitempty"`
 	Preview string           `json:"preview,omitempty"`
 }
@@ -80,6 +86,7 @@ type draftRecipient struct {
 type draftInput struct {
 	Subject *string          `json:"subject"`
 	To      []draftRecipient `json:"to"`
+	Cc      []draftRecipient `json:"cc"`
 	Body    *string          `json:"body"`
 }
 
@@ -143,6 +150,7 @@ func (d *Drafts) read(w http.ResponseWriter, r *http.Request, account int32) {
 		ID:      strconv.Itoa(int(messageID)),
 		Subject: draft.Subject,
 		To:      recipients(draft.To),
+		Cc:      recipients(draft.Cc),
 		Body:    draft.Body,
 	}})
 }
@@ -257,6 +265,9 @@ func setArgs(in draftInput, id string) json.RawMessage {
 	}
 	if in.To != nil {
 		props["to"] = jmapRecipients(in.To)
+	}
+	if in.Cc != nil {
+		props["cc"] = jmapRecipients(in.Cc)
 	}
 	if in.Body != nil {
 		props["bodyValues"] = map[string]any{"body": map[string]any{"value": *in.Body}}

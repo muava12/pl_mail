@@ -219,8 +219,9 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 
 	// The queue drains behind the API: EmailSubmission/set records intent, this
 	// worker transmits it. Each pass is idempotent — an accepted row is never
-	// resent — so a crash costs a retry, not a duplicate.
-	worker := &sendqueue.Worker{Store: st, Sender: smtp.Client{}}
+	// resent — so a crash costs a retry, not a duplicate. It reads attached files
+	// through the same blob store the upload route writes them to.
+	worker := &sendqueue.Worker{Store: st, Sender: smtp.Client{}, Blobs: blobs}
 	go func() {
 		for {
 			if _, werr := worker.RunOnce(context.Background()); werr != nil {
@@ -290,6 +291,9 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 		// The routes name the account themselves, so the handler they call
 		// through carries no account list of its own.
 		Mail: mail.handler(nil),
+		// Attached files land in the same store the import and the JMAP upload
+		// route use, so a draft's attachment is one file with one row.
+		Blobs: blobs,
 		Account: func(r *http.Request) (int32, bool) {
 			user, ok := sessionUser(r, sessions, authService)
 			if !ok {
@@ -299,6 +303,9 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 		},
 	}
 	drafts.Register(mux)
+	// Reply, forward, the identity's signature and the files a draft carries: the
+	// same browser surface, because it is the same window.
+	drafts.RegisterCompose(mux)
 	// The month view reads its month in one request, from the same frozen tables
 	// the JMAP methods read. It is a read-only view route, not a second API: the
 	// browser holds no app password, so the JMAP surface cannot be its source.

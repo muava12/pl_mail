@@ -10,6 +10,7 @@
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { ApiError } from '../auth/api'
+import { useCompose } from '../compose/Composer'
 import { readThread, type ThreadAnswer } from '../mail/api'
 import { formatRowDate, senderInitial, senderShade } from './MailRow'
 import { ThreadView, type ThreadMessage } from './ThreadView'
@@ -31,6 +32,7 @@ export function threadMessages(answer: ThreadAnswer, now = new Date()): ThreadMe
 
 export function ThreadRoute() {
   const { id = '' } = useParams()
+  const { openReply } = useCompose()
   const [answer, setAnswer] = useState<ThreadAnswer | null>(null)
   const [error, setError] = useState('')
 
@@ -67,5 +69,11 @@ export function ThreadRoute() {
     )
   }
 
-  return <ThreadView subject={answer.subject} messages={threadMessages(answer)} />
+  return (
+    <ThreadView
+      subject={answer.subject}
+      messages={threadMessages(answer)}
+      onReply={(messageId, mode) => void openReply(messageId, mode)}
+    />
+  )
 }

@@ -6,11 +6,10 @@
 // is kept in the browser.
 
 import { ApiError } from '../auth/api'
+import type { Recipient } from './format'
 
-export type Recipient = {
-  name: string
-  email: string
-}
+export type { Recipient } from './format'
+export { formatRecipients, formatSize, parseRecipients } from './format'
 
 export type DraftSummary = {
   id: string
@@ -24,6 +23,7 @@ export type Draft = {
   id: string
   subject: string
   to: Recipient[]
+  cc: Recipient[]
   body: string
 }
 
@@ -36,7 +36,10 @@ export type SentSubmission = {
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const options: RequestInit = { ...init, headers: { ...(init?.headers ?? {}) } }
-  if (options.body !== undefined) {
+  // Only a JSON body gets the header. A FormData body carries its own
+  // Content-Type, boundary included, and setting it here would make the upload
+  // arrive as a body the server cannot parse.
+  if (typeof options.body === 'string') {
     ;(options.headers as Record<string, string>)['Content-Type'] = 'application/json'
   }
 
@@ -71,6 +74,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 export type DraftFields = {
   subject?: string
   to?: Recipient[]
+  cc?: Recipient[]
   body?: string
 }
 
@@ -89,24 +93,99 @@ export const drafts = {
 
   /** The undo. The server cancels the submission, so the queue never takes it. */
   unsend: (id: string) => call<{ undoStatus: string }>(`/api/drafts/${id}/send`, { method: 'DELETE' }),
+
+  attachments: (id: string) =>
+    call<{ attachments: Attachment[] }>(`/api/drafts/${id}/attachments`),
+
+  /** Hangs one uploaded file on the draft. The upload itself is `blobs.upload`. */
+  attach: (id: string, blob: UploadedBlob) =>
+    call<{ attachment: Attachment }>(`/api/drafts/${id}/attachments`, {
+      method: 'POST',
+      body: JSON.stringify({ blobId: blob.blobId, name: blob.name }),
+    }),
+
+  detach: (id: string, partId: number) =>
+    call<{ removed: boolean }>(`/api/drafts/${id}/attachments/${partId}`, { method: 'DELETE' }),
 }
 
-/** One address line ("Ada <ada@example.test>, bob@example.test") as recipients. */
-export function parseRecipients(input: string): Recipient[] {
-  return input
-    .split(',')
-    .map((part) => part.trim())
-    .filter((part) => part !== '')
-    .map((part) => {
-      const angled = part.match(/^(.*)<([^>]+)>$/)
-      if (angled?.[1] !== undefined && angled[2] !== undefined) {
-        return { name: angled[1].trim(), email: angled[2].trim() }
-      }
-      return { name: '', email: part }
-    })
+/** The three answers a message can be given, in the order the buttons show them. */
+export type ComposeMode = 'reply' | 'reply-all' | 'forward'
+
+/**
+ * What a reply or a forward opens the window with. The recipients, the subject and
+ * the quote are the server's answer (internal/compose), so the browser never owns
+ * a second copy of those rules; the signature travels beside the body because the
+ * queue appends it once when the message is assembled.
+ */
+export type ComposeSeed = {
+  messageId: string
+  mode: ComposeMode
+  to: Recipient[]
+  cc: Recipient[]
+  subject: string
+  body: string
+  signature: string
 }
 
-/** The recipients as one line, which is how the field shows them. */
-export function formatRecipients(list: Recipient[]): string {
-  return list.map((r) => (r.name ? `${r.name} <${r.email}>` : r.email)).join(', ')
+/** The identity a client sends as, which is where the signature lives. */
+export type Identity = {
+  name: string
+  email: string
+  signature: string
 }
+
+/** One file hanging off a draft. */
+export type Attachment = {
+  partId: number
+  name: string
+  contentType: string
+  size: number
+}
+
+/** A file that has been uploaded once and can be hung on a draft by id. */
+export type UploadedBlob = {
+  blobId: string
+  name: string
+  contentType: string
+  size: number
+}
+
+export const compose = {
+  /** Seeds the window from the message being answered. */
+  reply: (messageId: string, mode: ComposeMode) =>
+    call<ComposeSeed>('/api/compose/reply', {
+      method: 'POST',
+      body: JSON.stringify({ messageId, mode }),
+    }),
+}
+
+export const identity = {
+  read: () => call<Identity>('/api/identity'),
+
+  save: (signature: string) =>
+    call<Identity>('/api/identity', { method: 'PUT', body: JSON.stringify({ signature }) }),
+}
+
+export const blobs = {
+  /**
+   * uploads one file, once. The draft is edited with the id this answers, which is
+   * what keeps a keystroke from sending the bytes again.
+   */
+  upload: (file: File) => {
+    const body = new FormData()
+    body.append('file', file)
+    // No Content-Type header: the browser writes it, multipart boundary included.
+    return call<UploadedBlob>('/api/blob', { method: 'POST', body })
+  },
+}
+
+/**
+ * attachmentsOf reads the strip after a write. A draft that was never saved has
+ * none, and asking for them would be a request the server answers 404.
+ */
+export async function attachmentsOf(id: string | null): Promise<Attachment[]> {
+  if (id === null) return []
+  const answer = await drafts.attachments(id)
+  return answer.attachments ?? []
+}
+

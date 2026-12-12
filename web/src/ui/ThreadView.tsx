@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import type { ComposeMode } from '../compose/api'
 import { Icons } from './icons'
 
 // One message in a thread, in the shape the reference renders inside its framed
@@ -19,9 +20,20 @@ export type ThreadMessage = {
   initials: string
 }
 
-type Props = { subject: string; messages: ThreadMessage[] }
+type Props = {
+  subject: string
+  messages: ThreadMessage[]
+  /** Seeds the compose dock from one message: Reply, Reply all or Forward. */
+  onReply: (messageId: string, mode: ComposeMode) => void
+}
 
-function Message({ message }: { message: ThreadMessage }) {
+function Message({
+  message,
+  onReply,
+}: {
+  message: ThreadMessage
+  onReply: Props['onReply']
+}) {
   const [quoteOpen, setQuoteOpen] = useState(false)
 
   return (
@@ -37,7 +49,34 @@ function Message({ message }: { message: ThreadMessage }) {
           </span>
         </div>
         <time className="message-time">{message.receivedAt}</time>
-        <button className="icon-btn small" aria-label="Reply">
+        {/* The three answers a message can be given. They only seed the dock:
+            the recipients and the quote are the server's answer, so nothing is
+            addressed here. */}
+        <button
+          type="button"
+          className="icon-btn small"
+          aria-label="Reply"
+          data-testid="reply"
+          onClick={() => onReply(message.id, 'reply')}
+        >
+          <Icons.Send size={14} />
+        </button>
+        <button
+          type="button"
+          className="icon-btn small"
+          aria-label="Reply all"
+          data-testid="reply-all"
+          onClick={() => onReply(message.id, 'reply-all')}
+        >
+          <Icons.Send size={14} />
+        </button>
+        <button
+          type="button"
+          className="icon-btn small"
+          aria-label="Forward"
+          data-testid="forward"
+          onClick={() => onReply(message.id, 'forward')}
+        >
           <Icons.Send size={14} />
         </button>
         <button className="icon-btn small" aria-label="More">
@@ -66,7 +105,7 @@ function Message({ message }: { message: ThreadMessage }) {
   )
 }
 
-export function ThreadView({ subject, messages }: Props) {
+export function ThreadView({ subject, messages, onReply }: Props) {
   return (
     <section className="thread" aria-label="Thread">
       <header className="thread-head">
@@ -92,7 +131,7 @@ export function ThreadView({ subject, messages }: Props) {
 
       <div className="thread-body">
         {messages.map((message) => (
-          <Message key={message.id} message={message} />
+          <Message key={message.id} message={message} onReply={onReply} />
         ))}
       </div>
     </section>
