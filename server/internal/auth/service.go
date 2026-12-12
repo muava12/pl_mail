@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/muava12/pl_mail/server/internal/enc"
+	"github.com/muava12/pl_mail/server/internal/smtp"
 )
 
 // DB is the slice of pgx this package needs. A pool and a transaction both
@@ -76,7 +77,14 @@ type AppPassword struct {
 }
 
 // Service answers the three jobs in this slice against the frozen schema.
-type Service struct{ db DB }
+type Service struct {
+	db DB
+
+	// The two logins a Test connection button proves (#93). A nil field means the
+	// real transport, so a test can answer them without a mail server.
+	imapCheck func(ctx context.Context, addr, username, password string) error
+	smtpCheck func(ctx context.Context, cfg smtp.Config) error
+}
 
 // NewService wraps the pool.
 func NewService(db DB) *Service { return &Service{db: db} }

@@ -147,7 +147,7 @@ fi
 # 5. the view routes read one person's mail, so they refuse an anonymous request.
 # The account and the session cookie are the auth slice's; the calendar and the
 # search box are the only routes that would otherwise answer without one.
-for path in "/api/calendar/events" "/api/mail/search?q=invoice" "/api/mail/folders"; do
+for path in "/api/calendar/events" "/api/mail/search?q=invoice" "/api/mail/folders" "/api/accounts"; do
   code="$(curl -s -o /tmp/check_view.$$ -w '%{http_code}' "${BASE}${path}" || true)"
   body="$(cat /tmp/check_view.$$ 2>/dev/null || true)"
   rm -f /tmp/check_view.$$
@@ -158,10 +158,13 @@ for path in "/api/calendar/events" "/api/mail/search?q=invoice" "/api/mail/folde
   fi
 done
 
-# 5b. The folder writes are the browser's half of Mailbox/set (#88), so they
-# refuse an anonymous request before they read anything. A POST and a DELETE
-# name the two that would otherwise write.
-for pair in "POST /api/mail/folders" "PUT /api/mail/folders/1" "DELETE /api/mail/folders/1"; do
+# 5b. The folder writes are the browser's half of Mailbox/set (#88), and the
+# accounts routes are Settings → Accounts (#93): both refuse an anonymous request
+# before they read anything. A POST and a DELETE name the ones that would
+# otherwise write, and the connection test would otherwise dial a mail server.
+for pair in "POST /api/mail/folders" "PUT /api/mail/folders/1" "DELETE /api/mail/folders/1" \
+              "POST /api/accounts" "PUT /api/accounts/1" "DELETE /api/accounts/1" \
+              "POST /api/accounts/check"; do
   method="${pair%% *}"
   path="${pair#* }"
   code="$(curl -s -o /tmp/check_folders.$$ -w '%{http_code}' -X "$method" "${BASE}${path}" \

@@ -153,25 +153,6 @@ export function moveMessage(emailId: string, mailboxId: string): Promise<{ email
 }
 
 /**
- * The account's IMAP side. The password is not part of it: hasPassword says
- * whether one is stored, and the field on the screen masks it.
- */
-export type MailServer = {
-  host: string
-  port: number
-  username: string
-  hasPassword: boolean
-}
-
-/** The settings form. An empty password means "keep the one already stored". */
-export type MailServerInput = {
-  host: string
-  port: number
-  username: string
-  password: string
-}
-
-/**
  * What the import is doing, read from the mailbox's ledger. `state` comes from
  * the run, and `pages`, `total`, `remaining` and `stored` from the database.
  */
@@ -183,15 +164,6 @@ export type ImportState = {
   remaining: number
   stored: number
   error?: string
-}
-
-export function readMailServer(signal?: AbortSignal): Promise<MailServer> {
-  return read<MailServer>('/api/account/imap', signal)
-}
-
-/** Saving starts the import on the server, the way setup does. */
-export function saveMailServer(next: MailServerInput): Promise<MailServer> {
-  return send<MailServer>('/api/account/imap', 'POST', next)
 }
 
 /** The ledger as the progress strip and the settings screen read it. */

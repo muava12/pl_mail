@@ -22,11 +22,15 @@ type fakeConsole struct {
 	tokens      map[int32]AppPassword
 	nextTokenID int32
 
-	// The IMAP settings of the one account a test signs in as, and the last form
-	// the save route handed to the service.
-	server    MailServer
-	saves     int
-	lastInput *MailServerInput
+	// The accounts the person owns, the last form each write handed to the
+	// service, and the answer the connection test gives.
+	accounts   []AccountSettings
+	check      *CheckResult
+	checkInput *AccountInput
+	checkID    int32
+	saves      int
+	removes    int
+	lastInput  *AccountInput
 }
 
 func newFakeConsole() *fakeConsole {
@@ -102,23 +106,84 @@ func (f *fakeConsole) RevokeAppPassword(_ context.Context, userID, id int32) err
 	return nil
 }
 
-func (f *fakeConsole) MailServer(context.Context, int32) (MailServer, error) {
-	return f.server, nil
+func (f *fakeConsole) Accounts(context.Context, int32) ([]AccountSettings, error) {
+	return f.accounts, nil
 }
 
-func (f *fakeConsole) SaveMailServer(_ context.Context, _ int32, in MailServerInput) (MailServer, error) {
+// accountOf reads the row the routes would have written, so an update test sees
+// the mask the previous save left behind.
+func (f *fakeConsole) accountOf(id int32) (int, bool) {
+	for i, a := range f.accounts {
+		if a.ID == id {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+func (f *fakeConsole) CreateAccount(_ context.Context, _ int32, in AccountInput) (AccountSettings, error) {
 	// The same refusal the service makes, so a route test sees the sentence a
 	// person would.
-	if strings.TrimSpace(in.Host) == "" {
-		return MailServer{}, &BadInput{"Enter the address of your mail server, for example mail.example.com."}
+	if strings.TrimSpace(in.IMAPHost) == "" {
+		return AccountSettings{}, &BadInput{"Enter the address of the incoming mail server, for example mail.example.com."}
 	}
 	f.saves++
 	f.lastInput = &in
-	f.server = MailServer{
-		Host: strings.TrimSpace(in.Host), Port: in.Port, Username: in.Username,
-		HasPassword: f.server.HasPassword || in.Password != "",
+	account := AccountSettings{
+		ID:        int32(len(f.accounts) + 1),
+		Label:     in.Label,
+		Email:     in.Email,
+		IsPrimary: len(f.accounts) == 0,
+		IMAP: AccountServer{
+			Host: strings.TrimSpace(in.IMAPHost), Port: in.IMAPPort, Username: in.IMAPUser,
+			HasPassword: in.IMAPPass != "",
+		},
+		SMTP: AccountServer{Host: in.SMTPHost, Port: in.SMTPPort, Username: in.SMTPUser, HasPassword: in.SMTPPass != ""},
 	}
-	return f.server, nil
+	f.accounts = append(f.accounts, account)
+	return account, nil
+}
+
+func (f *fakeConsole) UpdateAccount(_ context.Context, _ int32, id int32, in AccountInput) (AccountSettings, error) {
+	i, ok := f.accountOf(id)
+	if !ok {
+		return AccountSettings{}, ErrNoSuchAccount
+	}
+	f.saves++
+	f.lastInput = &in
+	account := f.accounts[i]
+	account.Label, account.Email = in.Label, in.Email
+	account.IMAP = AccountServer{Host: in.IMAPHost, Port: in.IMAPPort, Username: in.IMAPUser,
+		HasPassword: account.IMAP.HasPassword || in.IMAPPass != ""}
+	account.SMTP = AccountServer{Host: in.SMTPHost, Port: in.SMTPPort, Username: in.SMTPUser,
+		HasPassword: account.SMTP.HasPassword || in.SMTPPass != ""}
+	f.accounts[i] = account
+	return account, nil
+}
+
+func (f *fakeConsole) DeleteAccount(_ context.Context, _ int32, id int32) error {
+	i, ok := f.accountOf(id)
+	if !ok {
+		return ErrNoSuchAccount
+	}
+	if len(f.accounts) == 1 {
+		return ErrLastAccount
+	}
+	f.removes++
+	f.accounts = append(f.accounts[:i], f.accounts[i+1:]...)
+	return nil
+}
+
+func (f *fakeConsole) CheckAccount(_ context.Context, _ int32, id int32, in AccountInput) (CheckResult, error) {
+	if strings.TrimSpace(in.IMAPHost) == "" {
+		return CheckResult{}, &BadInput{"Enter the address of the incoming mail server, for example mail.example.com."}
+	}
+	f.checkID = id
+	f.checkInput = &in
+	if f.check != nil {
+		return *f.check, nil
+	}
+	return CheckResult{IMAP: CheckOutcome{OK: true}, SMTP: CheckOutcome{OK: true}}, nil
 }
 
 func testHandler(t *testing.T) (*Handler, *fakeConsole) {

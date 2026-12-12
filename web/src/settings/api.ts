@@ -1,6 +1,9 @@
-// The browser's side of the appearance routes. The three settings belong to the
-// signed-in person on the server, so nothing here touches localStorage: the row is
-// what the next page load paints.
+// The browser's side of the settings routes.
+//
+// Appearance belongs to the signed-in person on the server, so nothing here
+// touches localStorage: the row is what the next page load paints. The accounts
+// are the servers this person reads and sends mail through, and their passwords
+// are sealed server side: no call here can read one back (#93).
 import { ApiError } from '../auth/api'
 
 export type Appearance = {
@@ -64,6 +67,115 @@ export const appearanceApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(next),
     }),
+}
+
+/**
+ * Settings → Accounts (#93).
+ *
+ * One server of one account as the list answers it. The password is not a field,
+ * on purpose: hasPassword is what the form masks with, and no route can open the
+ * sealed value.
+ */
+export type AccountServer = {
+  host: string
+  port: number
+  username: string
+  hasPassword: boolean
+}
+
+/**
+ * One mail account. `primary` marks the one the rest of the app reads: the inbox,
+ * the importer and the calendar all name that row.
+ */
+export type MailAccount = {
+  id: number
+  label: string
+  email: string
+  primary: boolean
+  imap: AccountServer
+  smtp: AccountServer
+}
+
+/**
+ * The add form and the edit form. An empty password keeps the sealed one already
+ * stored, and an empty outgoing password falls back to the incoming one: most
+ * providers want the same secret twice.
+ */
+export type AccountForm = {
+  label: string
+  email: string
+  imapHost: string
+  imapPort: number
+  imapUsername: string
+  imapPassword: string
+  smtpHost: string
+  smtpPort: number
+  smtpUsername: string
+  smtpPassword: string
+}
+
+/** A form with the ports every provider answers on. */
+export function blankAccount(): AccountForm {
+  return {
+    label: '',
+    email: '',
+    imapHost: '',
+    imapPort: 993,
+    imapUsername: '',
+    imapPassword: '',
+    smtpHost: '',
+    smtpPort: 587,
+    smtpUsername: '',
+    smtpPassword: '',
+  }
+}
+
+/** The form an edit starts from: the stored settings, with both passwords empty. */
+export function formOf(account: MailAccount): AccountForm {
+  return {
+    label: account.label,
+    email: account.email,
+    imapHost: account.imap.host,
+    imapPort: account.imap.port,
+    imapUsername: account.imap.username,
+    imapPassword: '',
+    smtpHost: account.smtp.host,
+    smtpPort: account.smtp.port,
+    smtpUsername: account.smtp.username,
+    smtpPassword: '',
+  }
+}
+
+/** One server's answer to Test connection: a pass, or the server's own sentence. */
+export type CheckOutcome = { ok: boolean; error?: string }
+
+/** Both halves, because one failure must not hide the other server's answer. */
+export type CheckResult = { imap: CheckOutcome; smtp: CheckOutcome }
+
+function send<T>(path: string, method: string, body: unknown): Promise<T> {
+  return call<T>(path, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+/**
+ * accountsApi is the whole screen's server side. `check` proves both logins
+ * against the servers that were typed and saves nothing: a refused password must
+ * not leave a half-good account behind.
+ */
+export const accountsApi = {
+  list: () => call<{ accounts: MailAccount[] }>('/api/accounts'),
+
+  create: (form: AccountForm) => send<{ account: MailAccount }>('/api/accounts', 'POST', form),
+
+  update: (id: number, form: AccountForm) =>
+    send<{ account: MailAccount }>(`/api/accounts/${id}`, 'PUT', form),
+
+  remove: (id: number) => call<null>(`/api/accounts/${id}`, { method: 'DELETE' }),
+
+  check: (id: number, form: AccountForm) => send<CheckResult>('/api/accounts/check', 'POST', { ...form, id }),
 }
 
 /**

@@ -2,10 +2,15 @@ package auth
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
 )
+
+// keyInjectedMarker marks a process whose APP_ENCRYPTION_KEY the integration
+// suite injected, so the keyless path below cannot be observed there.
+const keyInjectedMarker = "PLMAIL_TEST_APP_KEY_INJECTED"
 
 func testSessions() *Sessions {
 	var key [32]byte
@@ -141,6 +146,12 @@ func TestClearedCookie(t *testing.T) {
 // Without APP_ENCRYPTION_KEY there is no stable key, and the caller is told: the
 // server then keeps sessions in this process only, and says so in its log.
 func TestKeyFromEnvWithoutKeyIsNotStable(t *testing.T) {
+	if os.Getenv(keyInjectedMarker) != "" {
+		// enc caches the key on its first call, so the integration suite (whose
+		// TestMain injects one) cannot observe the keyless path. The unit run,
+		// where that file is compiled out, is the one that proves it.
+		t.Skip("this process runs with an injected APP_ENCRYPTION_KEY")
+	}
 	t.Setenv("APP_ENCRYPTION_KEY", "")
 	key, stable, err := KeyFromEnv()
 	if err != nil {
