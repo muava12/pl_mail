@@ -304,6 +304,26 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 		}
 		handleMailSearch(mail.handler(accounts), accounts[0].ID)(w, r)
 	}))
+	// The inbox list and the thread view read their rows here, for the reason the
+	// search box does: they run Mailbox/get, Email/query and Email/get inside this
+	// process, so the browser never needs an app password. Both name the account
+	// the session owns, never another person's.
+	mux.HandleFunc("GET /api/mail/list", guard(func(w http.ResponseWriter, r *http.Request, user auth.User) {
+		accounts, err := authService.AccountsOf(r.Context(), user.ID)
+		if err != nil || len(accounts) == 0 {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "no account to read mail for"})
+			return
+		}
+		handleMailList(mail.handler(accounts), st, accounts[0].ID)(w, r)
+	}))
+	mux.HandleFunc("GET /api/mail/thread", guard(func(w http.ResponseWriter, r *http.Request, user auth.User) {
+		accounts, err := authService.AccountsOf(r.Context(), user.ID)
+		if err != nil || len(accounts) == 0 {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "no account to read mail for"})
+			return
+		}
+		handleMailThread(mail.handler(accounts), accounts[0].ID)(w, r)
+	}))
 	// The composer's address autocomplete reads the contact tables the CardDAV
 	// importer wrote, for the reason the search box is a route of its own: the
 	// browser holds no app password, so the JMAP surface cannot be its source.

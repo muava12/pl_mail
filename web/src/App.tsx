@@ -6,12 +6,11 @@ import { ComposeProvider, useCompose } from './compose/Composer'
 import { DraftsList } from './drafts/DraftsList'
 import { CalendarMonth } from './ui/CalendarMonth'
 import { CalendarPane } from './ui/CalendarPane'
-import { INBOX_ROWS } from './ui/fixtures'
 import { Icons } from './ui/icons'
+import { InboxList } from './ui/InboxList'
 import { MailList } from './ui/MailList'
 import { Sidebar } from './ui/Sidebar'
-import { ThreadView } from './ui/ThreadView'
-import { threadFixture } from './ui/thread-fixtures'
+import { ThreadRoute } from './ui/ThreadRoute'
 import { Settings } from './settings/Settings'
 
 function TopBar({ query, onQueryChange }: { query: string; onQueryChange: (value: string) => void }) {
@@ -128,13 +127,12 @@ function ShellBody({ query, onQueryChange }: { query: string; onQueryChange: (va
       <div className="body">
         <Sidebar onCompose={openBlank} />
         <Routes>
-          <Route path="/" element={<MailList rows={INBOX_ROWS} query={query} />} />
+          {/* The root draws the signed-in person's own rows, from the server.
+              Nothing on this screen comes from the bundle. */}
+          <Route path="/" element={<InboxList query={query} />} />
           <Route path="/drafts" element={<DraftsList />} />
           <Route path="/threads" element={<MailList empty="No threads yet." query={query} />} />
-          <Route
-            path="/threads/:id"
-            element={<ThreadView subject={threadFixture.subject} messages={threadFixture.messages} />}
-          />
+          <Route path="/threads/:id" element={<ThreadRoute />} />
           <Route path="/calendar" element={<CalendarMonth />} />
           <Route path="/settings" element={<Settings />} />
           {/* The operator screen. It is a route of its own so a bookmark keeps

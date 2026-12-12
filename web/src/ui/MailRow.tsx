@@ -43,6 +43,15 @@ export type MailRowData = {
  */
 const TONES = ['tone-0', 'tone-1', 'tone-2', 'tone-3', 'tone-4', 'tone-5', 'tone-6', 'tone-7'] as const
 
+/*
+ * The same eight buckets as literal colours, for the one place that paints an
+ * avatar without a class: the thread view sets its circle through a style
+ * attribute (web/src/ui/ThreadView.tsx). These are the light-mode shades of
+ * SenderAvatarExtension.php:43-52, in the same order, so a sender keeps one
+ * colour in the list and in the conversation.
+ */
+const SHADES = ['#a8563a', '#2f6b52', '#2f5d8a', '#5b5aa0', '#6b6a1f', '#8a4a63', '#2f6d6b', '#8a6a2f'] as const
+
 // CRC-32 (the polynomial PHP's crc32() uses), so a fixture address lands in the
 // same bucket here as it would behind the reference.
 const CRC_TABLE = (() => {
@@ -69,6 +78,13 @@ export function senderTone(address: string | null | undefined): string {
   const normalised = (address ?? '').toLowerCase().trim()
   if (normalised === '') return TONES[0]
   return TONES[crc32(normalised) % TONES.length] ?? TONES[0]
+}
+
+/** The same bucket as a colour, for a circle painted by style. */
+export function senderShade(address: string | null | undefined): string {
+  const normalised = (address ?? '').toLowerCase().trim()
+  if (normalised === '') return SHADES[0]
+  return SHADES[crc32(normalised) % SHADES.length] ?? SHADES[0]
 }
 
 /**

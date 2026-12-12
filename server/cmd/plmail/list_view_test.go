@@ -1,0 +1,296 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+)
+
+// fakeListMail answers the methods the list and thread routes call, in order,
+// and records what each one was asked.
+type fakeListMail struct {
+	calls   []string
+	answers map[string]any
+	err     error
+	args    map[string]map[string]any
+}
+
+func (f *fakeListMail) Handle(method string, args json.RawMessage) (any, error) {
+	f.calls = append(f.calls, method)
+	if f.args == nil {
+		f.args = map[string]map[string]any{}
+	}
+	var decoded map[string]any
+	_ = json.Unmarshal(args, &decoded)
+	f.args[method] = decoded
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.answers[method], nil
+}
+
+// fakeFolders is the folder read the list route needs beside the methods.
+type fakeFolders struct {
+	byMessage map[int32][]string
+	err       error
+	asked     []int32
+}
+
+func (f *fakeFolders) MailboxIDsForMessages(_ context.Context, _ int32, ids []int32) (map[int32][]string, error) {
+	f.asked = ids
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.byMessage, nil
+}
+
+// boxes is the Mailbox/get answer: one Inbox named as the IMAP import names it,
+// with no special_use set, and a label mailbox a message can also sit in.
+func boxes() map[string]any {
+	return map[string]any{"list": []map[string]any{
+		{"id": "3", "name": "Travel", "totalEmails": 1, "unreadEmails": 0},
+		{"id": "1", "name": "INBOX", "totalEmails": 2, "unreadEmails": 1},
+	}}
+}
+
+// TestInboxReadsMailboxThenQueryThenGet is the ticket's first line: the list is
+// Mailbox/get, then Email/query, then Email/get.
+func TestInboxReadsMailboxThenQueryThenGet(t *testing.T) {
+	mail := &fakeListMail{answers: map[string]any{
+		"Mailbox/get": boxes(),
+		"Email/query": map[string]any{"ids": []string{"9", "7", "5"}, "total": 3},
+		"Email/get": map[string]any{"list": []map[string]any{
+			// Email/get answers in id order, so the route has to restore the
+			// query's order itself. Every mailboxIds here is empty, which is
+			// what the real server answers for imported mail: the labels table
+			// holds no binding. Membership therefore comes from the folder read.
+			{
+				"id": "5", "threadId": "1", "mailboxIds": map[string]bool{},
+				"keywords": map[string]bool{"$seen": true}, "subject": "Elsewhere",
+				"from":       []map[string]any{{"name": "x", "email": "x@example.test"}},
+				"receivedAt": "2026-01-01T10:00:00Z",
+			},
+			{
+				"id": "7", "threadId": "2", "mailboxIds": map[string]bool{},
+				"keywords": map[string]bool{"$seen": true}, "subject": "Hotels",
+				"from":       []map[string]any{{"name": "Hotel Aare", "email": "reservation@hotel-aare.test"}},
+				"receivedAt": "2026-01-02T10:00:00Z", "preview": "a key in the box", "hasAttachment": true,
+			},
+			{
+				"id": "9", "threadId": "3", "mailboxIds": map[string]bool{},
+				"keywords": map[string]bool{}, "subject": "Bookshelf dimensions",
+				"from":       []map[string]any{{"name": "Priya Raman", "email": "priya@studio-aare.test"}},
+				"receivedAt": "2026-01-03T10:00:00Z", "preview": "182cm from skirting",
+			},
+		}},
+	}}
+	folders := &fakeFolders{byMessage: map[int32][]string{
+		5: {"3"},
+		7: {"1", "3"},
+		9: {"1"},
+	}}
+
+	answer, err := runInbox(context.Background(), mail, folders, 1, inboxPageLimit)
+	if err != nil {
+		t.Fatalf("runInbox: %v", err)
+	}
+
+	want := []string{"Mailbox/get", "Email/query", "Email/get"}
+	if len(mail.calls) != len(want) {
+		t.Fatalf("calls = %v, want %v", mail.calls, want)
+	}
+	for index, name := range want {
+		if mail.calls[index] != name {
+			t.Fatalf("calls = %v, want %v", mail.calls, want)
+		}
+	}
+
+	if answer.Mailbox.ID != "1" || answer.Mailbox.Name != "INBOX" {
+		t.Fatalf("mailbox = %+v, want the box named INBOX", answer.Mailbox)
+	}
+	if answer.Total != 3 {
+		t.Fatalf("total = %d, want the query's total 3", answer.Total)
+	}
+	if len(folders.asked) != 3 {
+		t.Fatalf("folder read asked for %v, want the page's three ids", folders.asked)
+	}
+
+	// The row that sits only in Travel is not in the Inbox, and the rest keep
+	// the query's order.
+	if len(answer.Emails) != 2 {
+		t.Fatalf("emails = %+v, want 2 rows in the Inbox", answer.Emails)
+	}
+	if answer.Emails[0].ID != "9" || answer.Emails[1].ID != "7" {
+		t.Fatalf("ids = %s,%s, want 9,7 (the query's order)", answer.Emails[0].ID, answer.Emails[1].ID)
+	}
+
+	first := answer.Emails[0]
+	if first.Sender != "Priya Raman" || first.SenderAddress != "priya@studio-aare.test" {
+		t.Fatalf("sender = %q <%q>", first.Sender, first.SenderAddress)
+	}
+	if !first.Unread {
+		t.Fatalf("a message with no $seen keyword must draw as unread")
+	}
+	if first.Subject != "Bookshelf dimensions" || first.Preview != "182cm from skirting" {
+		t.Fatalf("row = %+v", first)
+	}
+	if len(first.Labels) != 0 {
+		t.Fatalf("labels = %v, want none: the message sits in the Inbox only", first.Labels)
+	}
+
+	second := answer.Emails[1]
+	if !second.HasAttachment {
+		t.Fatalf("hasAttachment lost: %+v", second)
+	}
+	if second.Unread {
+		t.Fatalf("a message with $seen must draw as read")
+	}
+	if len(second.Labels) != 1 || second.Labels[0] != "Travel" {
+		t.Fatalf("labels = %v, want [Travel] from the other mailbox", second.Labels)
+	}
+}
+
+// TestInboxFallsBackToTheMethodsMailboxIDs covers a server whose labels do
+// carry a binding: the method's own answer still counts.
+func TestInboxFallsBackToTheMethodsMailboxIDs(t *testing.T) {
+	mail := &fakeListMail{answers: map[string]any{
+		"Mailbox/get": boxes(),
+		"Email/query": map[string]any{"ids": []string{"9"}, "total": 1},
+		"Email/get": map[string]any{"list": []map[string]any{
+			{"id": "9", "mailboxIds": map[string]bool{"1": true}, "keywords": map[string]bool{}, "subject": "s"},
+		}},
+	}}
+	folders := &fakeFolders{byMessage: map[int32][]string{}}
+
+	answer, err := runInbox(context.Background(), mail, folders, 1, inboxPageLimit)
+	if err != nil {
+		t.Fatalf("runInbox: %v", err)
+	}
+	if len(answer.Emails) != 1 {
+		t.Fatalf("emails = %+v, want the row Email/get placed in the Inbox", answer.Emails)
+	}
+}
+
+// TestInboxAsksForNoTextFilter records the reason the window is wide: the store
+// compiles only "text", so membership is decided after the read.
+func TestInboxAsksForNoTextFilter(t *testing.T) {
+	mail := &fakeListMail{answers: map[string]any{
+		"Mailbox/get": boxes(),
+		"Email/query": map[string]any{"ids": []string{"9"}, "total": 1},
+		"Email/get": map[string]any{"list": []map[string]any{
+			{"id": "9", "mailboxIds": map[string]bool{}, "keywords": map[string]bool{}, "subject": "s"},
+		}},
+	}}
+	folders := &fakeFolders{byMessage: map[int32][]string{9: {"1"}}}
+
+	if _, err := runInbox(context.Background(), mail, folders, 1, inboxPageLimit); err != nil {
+		t.Fatalf("runInbox: %v", err)
+	}
+
+	if _, found := mail.args["Email/query"]["filter"]; found {
+		t.Fatalf("Email/query carried a filter: %v", mail.args["Email/query"])
+	}
+	if got := mail.args["Email/get"]["properties"]; got == nil {
+		t.Fatalf("Email/get asked for no properties: %v", mail.args["Email/get"])
+	}
+}
+
+// TestInboxEmptyAnswersNoRows is the empty state's proof: an account with no
+// messages answers with no rows, and nothing reads an Email/get.
+func TestInboxEmptyAnswersNoRows(t *testing.T) {
+	mail := &fakeListMail{answers: map[string]any{
+		"Mailbox/get": boxes(),
+		"Email/query": map[string]any{"ids": []string{}, "total": 0},
+	}}
+	folders := &fakeFolders{}
+
+	answer, err := runInbox(context.Background(), mail, folders, 1, inboxPageLimit)
+	if err != nil {
+		t.Fatalf("runInbox: %v", err)
+	}
+	if answer.Emails == nil || len(answer.Emails) != 0 {
+		t.Fatalf("emails = %v, want an empty list", answer.Emails)
+	}
+	for _, name := range mail.calls {
+		if name == "Email/get" {
+			t.Fatalf("Email/get was called for an empty query: %v", mail.calls)
+		}
+	}
+}
+
+// TestInboxWithoutAnInboxMailbox answers nothing rather than inventing rows.
+func TestInboxWithoutAnInboxMailbox(t *testing.T) {
+	mail := &fakeListMail{answers: map[string]any{
+		"Mailbox/get": map[string]any{"list": []map[string]any{{"id": "3", "name": "Travel"}}},
+	}}
+
+	answer, err := runInbox(context.Background(), mail, &fakeFolders{}, 1, inboxPageLimit)
+	if err != nil {
+		t.Fatalf("runInbox: %v", err)
+	}
+	if len(answer.Emails) != 0 {
+		t.Fatalf("emails = %+v, want none", answer.Emails)
+	}
+	if len(mail.calls) != 1 {
+		t.Fatalf("calls = %v, want Mailbox/get only", mail.calls)
+	}
+}
+
+// TestInboxSurfacesAFolderReadError keeps a broken read a refusal, not an empty
+// inbox that looks like a mailbox with no mail.
+func TestInboxSurfacesAFolderReadError(t *testing.T) {
+	mail := &fakeListMail{answers: map[string]any{
+		"Mailbox/get": boxes(),
+		"Email/query": map[string]any{"ids": []string{"9"}, "total": 1},
+		"Email/get": map[string]any{"list": []map[string]any{
+			{"id": "9", "mailboxIds": map[string]bool{}, "keywords": map[string]bool{}, "subject": "s"},
+		}},
+	}}
+	folders := &fakeFolders{err: errors.New("connection reset")}
+
+	if _, err := runInbox(context.Background(), mail, folders, 1, inboxPageLimit); err == nil {
+		t.Fatalf("want the read's error, got none")
+	}
+}
+
+// TestThreadRunsThreadThenGet reads the thread view's headers from the same two
+// methods.
+func TestThreadRunsThreadThenGet(t *testing.T) {
+	mail := &fakeListMail{answers: map[string]any{
+		"Thread/get": map[string]any{"list": []map[string]any{{"id": "2", "emailIds": []string{"7", "9"}}}},
+		"Email/get": map[string]any{"list": []map[string]any{
+			{"id": "9", "subject": "Re: Bookshelf", "from": []map[string]any{{"name": "Priya", "email": "priya@studio-aare.test"}}, "to": []map[string]any{{"email": "me@plmail.test"}}, "receivedAt": "2026-01-03T11:00:00Z", "keywords": map[string]bool{"$seen": true}},
+			{"id": "7", "subject": "Bookshelf", "from": []map[string]any{{"name": "Priya", "email": "priya@studio-aare.test"}}, "to": []map[string]any{{"email": "me@plmail.test"}}, "receivedAt": "2026-01-03T10:00:00Z", "keywords": map[string]bool{}},
+		}},
+	}}
+
+	answer, found, err := runThread(mail, "1", "2")
+	if err != nil || !found {
+		t.Fatalf("runThread: found=%v err=%v", found, err)
+	}
+	if len(mail.calls) != 2 || mail.calls[0] != "Thread/get" || mail.calls[1] != "Email/get" {
+		t.Fatalf("calls = %v, want Thread/get then Email/get", mail.calls)
+	}
+	if len(answer.Messages) != 2 || answer.Messages[0].ID != "7" {
+		t.Fatalf("messages = %+v, want thread order 7 then 9", answer.Messages)
+	}
+	if answer.Subject != "Bookshelf" {
+		t.Fatalf("subject = %q, want the thread's first subject", answer.Subject)
+	}
+	if !answer.Messages[0].Unread {
+		t.Fatalf("the message without $seen must draw as unread")
+	}
+}
+
+// TestThreadUnknownIsNotFound keeps a missing thread a 404 rather than an empty
+// page that looks like a thread with no messages.
+func TestThreadUnknownIsNotFound(t *testing.T) {
+	mail := &fakeListMail{answers: map[string]any{
+		"Thread/get": map[string]any{"list": []map[string]any{}, "notFound": []string{"404"}},
+	}}
+
+	if _, found, err := runThread(mail, "1", "404"); err != nil || found {
+		t.Fatalf("found=%v err=%v, want not found", found, err)
+	}
+}
