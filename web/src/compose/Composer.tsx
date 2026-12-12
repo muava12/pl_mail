@@ -35,17 +35,23 @@ import {
   formatRecipients,
   formatSize,
   identity,
-  parseRecipients,
   type Attachment,
   type ComposeMode,
   type Draft,
 } from './api'
+import { savePayload } from './format'
 
 type Editor = {
   /** The row this editor writes to, or null for a draft that does not exist yet. */
   id: string | null
   /** Which of the three answers this is, or "new" for a message written from scratch. */
   mode: ComposeMode | 'new'
+  /**
+   * The message this one answers, as the seed named it, or an empty string for a
+   * message written from scratch and for a forward. It travels into the create
+   * once, and the server stores it as the draft's thread chain (#97).
+   */
+  messageId: string
   to: string
   cc: string
   subject: string
@@ -90,7 +96,7 @@ export function ComposeProvider({ children }: { children: ReactNode }) {
   const [version, setVersion] = useState(0)
 
   const openBlank = useCallback(() => {
-    setEditor({ id: null, mode: 'new', to: '', cc: '', subject: '', body: '' })
+    setEditor({ id: null, mode: 'new', messageId: '', to: '', cc: '', subject: '', body: '' })
     setStatus({ kind: 'editing' })
     setError('')
     // The sign-off is read once per window rather than stored in the bundle: it is
@@ -105,6 +111,9 @@ export function ComposeProvider({ children }: { children: ReactNode }) {
     setEditor({
       id: draft.id,
       mode: 'new',
+      // The row already holds the chain the seed wrote, so reopening a saved
+      // reply does not have to name its parent again.
+      messageId: '',
       to: formatRecipients(draft.to ?? []),
       cc: formatRecipients(draft.cc ?? []),
       subject: draft.subject,
@@ -126,6 +135,9 @@ export function ComposeProvider({ children }: { children: ReactNode }) {
       setEditor({
         id: null,
         mode,
+        // A forward starts its own conversation, so it names no message to
+        // answer; a reply does, from the seed the server answered.
+        messageId: mode === 'forward' ? '' : seed.messageId,
         to: formatRecipients(seed.to ?? []),
         cc: formatRecipients(seed.cc ?? []),
         subject: seed.subject,
@@ -233,12 +245,7 @@ function Composer({
   async function save(): Promise<string | null> {
     setStatus({ kind: 'saving' })
     setError('')
-    const fields = {
-      to: parseRecipients(editor.to),
-      cc: parseRecipients(editor.cc),
-      subject: editor.subject,
-      body: editor.body,
-    }
+    const fields = savePayload(editor)
     try {
       const answer =
         editor.id === null ? await drafts.create(fields) : await drafts.update(editor.id, fields)

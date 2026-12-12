@@ -2,6 +2,7 @@ package mail
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -88,6 +89,11 @@ type draftInput struct {
 	To      []draftRecipient `json:"to"`
 	Cc      []draftRecipient `json:"cc"`
 	Body    *string          `json:"body"`
+	// MessageID is the message a reply answers, as POST /api/compose/reply
+	// named it: the seed the window opened with, not the draft row. Only a
+	// create reads it, because a draft's parent is decided once, when the
+	// window opens (#97).
+	MessageID string `json:"messageId"`
 }
 
 func (d *Drafts) list(w http.ResponseWriter, r *http.Request, account int32) {
@@ -120,6 +126,13 @@ func (d *Drafts) create(w http.ResponseWriter, r *http.Request, account int32) {
 		return
 	}
 
+	// The message a reply answers is read before the row exists: a reply whose
+	// parent cannot be read must not first become a draft that threads nowhere.
+	inReplyTo, references, ok := d.threading(w, r, account, in.MessageID)
+	if !ok {
+		return
+	}
+
 	answer, err := d.Mail.emailSet(r.Context(), account, setArgs(in, ""))
 	if err != nil {
 		writeMethodError(w, err)
@@ -131,8 +144,50 @@ func (d *Drafts) create(w http.ResponseWriter, r *http.Request, account int32) {
 		return
 	}
 
+	if len(inReplyTo) > 0 {
+		number, convErr := strconv.Atoi(id)
+		if convErr != nil {
+			writeError(w, http.StatusInternalServerError, "The draft was saved, but its thread could not be stored.")
+			return
+		}
+		if err := d.Mail.Store.SetDraftThreading(r.Context(), account, int32(number), inReplyTo, references); err != nil {
+			writeError(w, http.StatusServiceUnavailable, "The draft was saved, but the message it answers could not be stored.")
+			return
+		}
+	}
+
 	d.Mail.notify()
 	writeJSON(w, http.StatusCreated, map[string]any{"draft": draftBody{ID: id}})
+}
+
+// threading reads the chain a reply continues, from the seed id the composer
+// carried into the create. No seed is a message written from scratch or a
+// forward: both answer nothing, and in_reply_to and thread_references stay null.
+//
+// A message with no Message-ID of its own continues nothing either, so the chain
+// is empty and the draft threads by subject, exactly as the reference does.
+func (d *Drafts) threading(w http.ResponseWriter, r *http.Request, account int32, seed string) ([]string, []string, bool) {
+	seed = strings.TrimSpace(seed)
+	if seed == "" {
+		return nil, nil, true
+	}
+
+	number, err := strconv.Atoi(seed)
+	if err != nil || number <= 0 {
+		writeError(w, http.StatusBadRequest, "No message to answer.")
+		return nil, nil, false
+	}
+
+	inReplyTo, references, err := d.Mail.Store.ReplyChainOf(r.Context(), account, int32(number))
+	if err != nil {
+		if errors.Is(err, store.ErrNoMessage) {
+			writeError(w, http.StatusNotFound, "That message is gone.")
+			return nil, nil, false
+		}
+		writeError(w, http.StatusServiceUnavailable, "The message being answered could not be read.")
+		return nil, nil, false
+	}
+	return inReplyTo, references, true
 }
 
 func (d *Drafts) read(w http.ResponseWriter, r *http.Request, account int32) {
