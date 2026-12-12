@@ -1,0 +1,15 @@
+[Unit]
+Description=plMail backup archive (scripts/backup.sh, keeps 7)
+Documentation=file:/data/home/appdata/plmail-go/scripts/backup.sh
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=user
+Group=user
+WorkingDirectory=/data/home/appdata/plmail-go
+ExecStart=/data/home/appdata/plmail-go/ops/run-scheduled.sh backup
+TimeoutStartSec=45min
+Nice=10
+IOSchedulingClass=idle

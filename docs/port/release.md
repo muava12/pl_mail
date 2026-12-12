@@ -141,10 +141,34 @@ thief, and the key is useless inside the same archive as the ciphertext. Back th
 and restore it into the compose environment by hand. Nor does a row count show that the restored
 stack serves mail: that is the smoke test above, run against the restored stack.
 
-**On a schedule.** The drill is safe to run from cron on the live box, apart from the minutes it uses
-one throwaway database's worth of disk. A nightly `backup.sh` and a weekly
-`restore-drill.sh --latest` are the schedule; a failure needs to reach the owner, which is the alert
-half of #118.
+**On a schedule.** box-03 runs both jobs from systemd timers, as user `user`, through
+`ops/run-scheduled.sh`. That wrapper writes `backups/run.log` with a start line and an exit status,
+rotates the log at 5 MiB with one predecessor, and calls `ops/notify.sh` when the job fails. The
+drill is safe to run on the live box apart from the minutes it uses one throwaway database's worth
+of disk.
+
+| Unit | When (box time, UTC) | Runs |
+| --- | --- | --- |
+| `plmail-backup.timer` → `plmail-backup.service` | daily 03:30 | `scripts/backup.sh`, keeps 7 archives |
+| `plmail-drill.timer` → `plmail-drill.service` | Sunday 04:30 | `scripts/restore-drill.sh --latest` |
+
+```bash
+sudo systemctl start plmail-backup.service   # one backup now
+sudo systemctl start plmail-drill.service    # one drill now
+systemctl list-timers 'plmail-*'             # when they run next
+```
+
+Both timers carry `Persistent=true`, so a run missed while the box was down happens at the next
+boot instead of vanishing. A failed run exits non-zero and calls `ops/notify.sh`, which posts to
+ntfy or Telegram with the values in `ops/notify.conf` (mode 600): `PLMAIL_NTFY_TOPIC`, with an
+optional `PLMAIL_NTFY_URL` and `PLMAIL_NTFY_TOKEN`, or the `PLMAIL_TELEGRAM_BOT_TOKEN` and
+`PLMAIL_TELEGRAM_CHAT_ID` pair. That file is still unset on box-03, so a failure today writes a
+`FAIL ... NOT DELIVERED` line to `backups/alerts.log` and reaches no phone. Adding the channel is
+the owner's step; the delivery path itself was exercised against a local HTTP sink.
+
+The units and both ops scripts live in this repository as `deploy/t39/systemd/` and
+`deploy/t39/ops/`, with `notify.conf.example` for the config. On box-03 they are installed in
+`/etc/systemd/system/` and `/data/home/appdata/plmail-go/ops/`.
 
 ## Rollback
 
