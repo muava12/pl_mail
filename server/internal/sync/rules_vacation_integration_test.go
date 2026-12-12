@@ -68,14 +68,22 @@ func (s *scriptedSource) Fetch(_ context.Context, uid uint32) (Fetched, error) {
 	return Fetched{UID: uid, Raw: []byte(raw)}, nil
 }
 
-// message builds one raw message a rule or the responder can be asked about.
+// message builds one raw message a rule or the responder can be asked about. It is
+// dated now: a responder that reads the message's own date ignores anything
+// written before it was switched on (#101), so a test that wants an answer writes
+// a message that arrived after that moment, which is what this is.
 func message(uid int, from, subject string, extraHeaders ...string) string {
+	return messageDated(uid, time.Now().Format(time.RFC1123Z), from, subject, extraHeaders...)
+}
+
+// messageDated builds the same message with a Date of the test's choosing.
+func messageDated(uid int, date, from, subject string, extraHeaders ...string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "From: %s\r\n", from)
 	b.WriteString("To: me@plmail.test\r\n")
 	fmt.Fprintf(&b, "Subject: %s\r\n", subject)
 	fmt.Fprintf(&b, "Message-Id: <scripted-%d@example.test>\r\n", uid)
-	b.WriteString("Date: Fri, 02 Oct 2026 10:46:00 +0800\r\n")
+	fmt.Fprintf(&b, "Date: %s\r\n", date)
 	for _, header := range extraHeaders {
 		b.WriteString(header + "\r\n")
 	}
@@ -453,7 +461,7 @@ func TestVacationAnswersAgainAfterThePeriod(t *testing.T) {
 	now := time.Now()
 	responder := &vacation.Responder{Store: s, Now: func() time.Time { return now }}
 	first, err := responder.Consider(ctx, f.accountID, vacation.Incoming{
-		From: "bob@example.test", Subject: "First",
+		From: "bob@example.test", Subject: "First", Date: now,
 	})
 	if err != nil {
 		t.Fatalf("first consider: %v", err)
@@ -463,7 +471,7 @@ func TestVacationAnswersAgainAfterThePeriod(t *testing.T) {
 	}
 
 	second, err := responder.Consider(ctx, f.accountID, vacation.Incoming{
-		From: "bob@example.test", Subject: "Second",
+		From: "bob@example.test", Subject: "Second", Date: now,
 	})
 	if err != nil {
 		t.Fatalf("second consider: %v", err)
@@ -476,7 +484,7 @@ func TestVacationAnswersAgainAfterThePeriod(t *testing.T) {
 	later := now.AddDate(0, 0, 3)
 	responder.Now = func() time.Time { return later }
 	third, err := responder.Consider(ctx, f.accountID, vacation.Incoming{
-		From: "bob@example.test", Subject: "Third",
+		From: "bob@example.test", Subject: "Third", Date: later,
 	})
 	if err != nil {
 		t.Fatalf("third consider: %v", err)
@@ -486,5 +494,130 @@ func TestVacationAnswersAgainAfterThePeriod(t *testing.T) {
 	}
 	if queued := replies(t, s, f.accountID); len(queued) != 2 {
 		t.Fatalf("%d autoreplies were queued, want 2 (one before the period, one after)", len(queued))
+	}
+}
+
+// Mail dated before the responder was switched on is not answered, however late
+// the import reads it. Re-importing a mailbox from months ago used to answer one
+// message per sender for mail that arrived while the person was still here (#101).
+func TestVacationIgnoresMailFromBeforeTheResponderStarted(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	f := newRuleFixture(t, s)
+	enableVacation(t, s, f, 4)
+
+	threeMonthsAgo := time.Now().AddDate(0, -3, 0)
+	src := newScriptedSource(
+		messageDated(1, threeMonthsAgo.Format(time.RFC1123Z),
+			"Carol <carol@example.test>", "Invoice from three months ago"),
+		message(2, "Bob <bob@example.test>", "Question about today"),
+	)
+	im := &Importer{Store: s, Source: src, PageSize: 2}
+	if err := im.Run(ctx, f.inboxID); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+
+	// The old message is stored: the responder stays silent about it, the import
+	// does not drop it.
+	var stored int
+	if err := s.DB().QueryRow(ctx, `
+		SELECT count(*) FROM message WHERE account_id = $1 AND from_address LIKE '%carol%'`,
+		f.accountID).Scan(&stored); err != nil {
+		t.Fatalf("count stored old mail: %v", err)
+	}
+	if stored != 1 {
+		t.Fatalf("the old message is stored %d times, want 1", stored)
+	}
+
+	queued := replies(t, s, f.accountID)
+	if len(queued) != 1 {
+		t.Fatalf("%d autoreplies were queued, want 1 (only the sender of mail that arrived during the vacation)", len(queued))
+	}
+	var to string
+	if err := s.DB().QueryRow(ctx,
+		`SELECT COALESCE(to_addresses::text, '') FROM message WHERE id = $1`, queued[0]).Scan(&to); err != nil {
+		t.Fatalf("read reply: %v", err)
+	}
+	if !strings.Contains(to, "bob@example.test") {
+		t.Fatalf("the one reply went to %q, want bob@example.test", to)
+	}
+
+	// The refusal is a decision with a name, so an operator reading the log does
+	// not have to guess why a sender heard nothing.
+	responder := &vacation.Responder{Store: s}
+	decision, err := responder.Consider(ctx, f.accountID, vacation.Incoming{
+		From: "carol@example.test", Subject: "Another one", Date: threeMonthsAgo,
+	})
+	if err != nil {
+		t.Fatalf("consider old mail: %v", err)
+	}
+	if decision.Replied || decision.Reason != vacation.ReasonBeforeStart {
+		t.Fatalf("old mail = %+v, want %q", decision, vacation.ReasonBeforeStart)
+	}
+
+	// A message with no readable date cannot be placed in the window either, so it
+	// is not answered on a guess.
+	undated, err := responder.Consider(ctx, f.accountID, vacation.Incoming{
+		From: "dave@example.test", Subject: "No date",
+	})
+	if err != nil {
+		t.Fatalf("consider undated mail: %v", err)
+	}
+	if undated.Replied || undated.Reason != vacation.ReasonUndated {
+		t.Fatalf("undated mail = %+v, want %q", undated, vacation.ReasonUndated)
+	}
+	if got := len(replies(t, s, f.accountID)); got != 1 {
+		t.Fatalf("%d autoreplies after the two refusals, want 1", got)
+	}
+}
+
+// Switching the responder off and on again opens a new window: what arrived while
+// it was off is old mail, and the start the settings screen never sends stays the
+// store's to decide.
+func TestVacationStartSurvivesASecondSave(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	f := newRuleFixture(t, s)
+	enableVacation(t, s, f, 4)
+
+	first, err := s.VacationSettingsOf(ctx, f.userID, f.accountID)
+	if err != nil {
+		t.Fatalf("read settings: %v", err)
+	}
+	if first.StartedAt.IsZero() {
+		t.Fatal("switching the responder on recorded no start")
+	}
+
+	// The screen saves the same switch again, a moment later.
+	time.Sleep(1100 * time.Millisecond)
+	enableVacation(t, s, f, 4)
+	again, err := s.VacationSettingsOf(ctx, f.userID, f.accountID)
+	if err != nil {
+		t.Fatalf("read settings again: %v", err)
+	}
+	if !again.StartedAt.Equal(first.StartedAt) {
+		t.Fatalf("a second save moved the start from %s to %s", first.StartedAt, again.StartedAt)
+	}
+
+	// Off closes the window, and on again opens a later one.
+	if err := s.SaveVacationSettings(ctx, f.userID, f.accountID, store.VacationSettings{
+		Enabled: false, Subject: "Away", Body: "Back on Monday.", PeriodDays: 4,
+	}); err != nil {
+		t.Fatalf("switch off: %v", err)
+	}
+	off, err := s.VacationSettingsOf(ctx, f.userID, f.accountID)
+	if err != nil {
+		t.Fatalf("read settings after switching off: %v", err)
+	}
+	if !off.StartedAt.IsZero() {
+		t.Fatalf("switching the responder off kept the start %s", off.StartedAt)
+	}
+	enableVacation(t, s, f, 4)
+	back, err := s.VacationSettingsOf(ctx, f.userID, f.accountID)
+	if err != nil {
+		t.Fatalf("read settings after switching on: %v", err)
+	}
+	if !back.StartedAt.After(first.StartedAt) {
+		t.Fatalf("switching on again gave the start %s, want one after %s", back.StartedAt, first.StartedAt)
 	}
 }
