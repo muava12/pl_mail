@@ -6,7 +6,7 @@
     "dev": "vite",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
-    "test": "node --test \"src/ui/*.test.mjs\" \"src/compose/*.test.mjs\""
+    "test": "node --test \"src/ui/*.test.mjs\" \"src/compose/*.test.mjs\" \"src/admin/*.test.mjs\""
   },
   "dependencies": {
     "react": "^19.2.0",

@@ -3,6 +3,7 @@
 // ROLE_ADMIN, so this screen decides nothing about permission itself: it asks,
 // and shows what came back.
 import { ApiError } from '../auth/api'
+import type { Report } from './selfTest'
 
 export type QueueRow = {
   messageId: number
@@ -60,6 +61,16 @@ export const opsApi = {
   queue: () => call<Queue>('/api/admin/queue'),
   logs: () => call<Logs>('/api/admin/logs'),
   push: () => call<Push>('/api/admin/push'),
+  selfTest: () => call<Report>('/api/admin/selftest'),
+}
+
+/**
+ * runSelfTest asks the server to run every health check once. It is a read of the
+ * instance, not of the browser: each row is a connection the server made and the
+ * error it got back.
+ */
+export function runSelfTest(): Promise<Report> {
+  return opsApi.selfTest()
 }
 
 /** The three answers one refresh paints, read together so the sections agree. */

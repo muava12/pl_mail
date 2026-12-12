@@ -1,12 +1,14 @@
 package admin
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
 
 	"github.com/muava12/pl_mail/server/internal/auth"
+	"github.com/muava12/pl_mail/server/internal/selftest"
 )
 
 // LogLines is how many ring lines one answer carries. The ring keeps more than it
@@ -26,6 +28,10 @@ type Handler struct {
 	Logs *Ring
 	// Push counts the connected push clients.
 	Push *Push
+	// SelfTest answers the self test's rows. main wires it to selftest.Run with
+	// the running server's own probes; nil answers 503, because a report nobody
+	// measured is worse than no screen at all.
+	SelfTest func(ctx context.Context) selftest.Report
 }
 
 // Register puts the operator routes on the server's mux. They sit under /api/ so
@@ -34,6 +40,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/admin/queue", h.guarded(h.readQueue))
 	mux.HandleFunc("GET /api/admin/logs", h.guarded(h.readLogs))
 	mux.HandleFunc("GET /api/admin/push", h.guarded(h.readPush))
+	mux.HandleFunc("GET /api/admin/selftest", h.guarded(h.runSelfTest))
 }
 
 // guarded is the one place the admin question is asked, so no route can forget
@@ -105,6 +112,16 @@ func (h *Handler) readPush(w http.ResponseWriter, r *http.Request) {
 		open = h.Push.Open()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"open": open})
+}
+
+// runSelfTest answers every health row in one document, so the screen draws one
+// moment rather than five answers from five moments.
+func (h *Handler) runSelfTest(w http.ResponseWriter, r *http.Request) {
+	if h.SelfTest == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "This server has no self test."})
+		return
+	}
+	writeJSON(w, http.StatusOK, h.SelfTest(r.Context()))
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
