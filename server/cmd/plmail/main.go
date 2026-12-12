@@ -50,6 +50,14 @@ func main() {
 		dbping()
 		return
 	}
+	// `plmail set-password` writes a new password into an existing user, which is
+	// the way back in when the old one is forgotten. The password itself is on
+	// stdin, never in a flag.
+	if len(os.Args) > 1 && os.Args[1] == "set-password" {
+		setPassword(os.Args[2:])
+		return
+	}
+
 	// `plmail imap-import` imports one real mailbox over IMAP. Credentials come
 	// from the environment, never from a flag, so they cannot land in shell history.
 	if len(os.Args) > 1 && os.Args[1] == "imap-import" {
@@ -962,7 +970,9 @@ func requireSession(sessions *auth.Sessions, svc *auth.Service) func(func(http.R
 }
 
 // sessionUser resolves the cookie to the user it names. A cookie for a row that is
-// gone is no session, which is the same rule the auth routes apply.
+// gone is no session, and so is one minted for a password the row no longer
+// carries: the two questions the auth routes ask of a session are asked here too,
+// with one answer.
 func sessionUser(r *http.Request, sessions *auth.Sessions, svc *auth.Service) (auth.User, bool) {
 	c, err := r.Cookie(auth.CookieName)
 	if err != nil {
@@ -974,6 +984,9 @@ func sessionUser(r *http.Request, sessions *auth.Sessions, svc *auth.Service) (a
 	}
 	user, err := svc.UserByID(r.Context(), sess.UserID)
 	if err != nil {
+		return auth.User{}, false
+	}
+	if !sessions.Match(sess, user.PasswordHash) {
 		return auth.User{}, false
 	}
 	return user, true

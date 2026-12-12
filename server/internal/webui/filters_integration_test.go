@@ -18,6 +18,11 @@ import (
 	"github.com/muava12/pl_mail/server/internal/store"
 )
 
+// settingsPassword is what the fixture writes into the user's password column. It
+// is not an argon2id string on purpose: a session cookie carries a print of the
+// stored value, so any stable string proves the binding.
+const settingsPassword = "x"
+
 // settingsClient is the browser side of the two screens #89 adds: a mux with the
 // routes on it, one sealed session cookie, and a helper per request.
 type settingsClient struct {
@@ -43,8 +48,8 @@ func newSettingsClient(t *testing.T, st *store.Store) settingsClient {
 
 	if err := st.DB().QueryRow(ctx, `
 		INSERT INTO "user" (email, roles, password, name_first, name_last, created_at, updated_at)
-		VALUES ($1, '["ROLE_USER"]'::json, 'x', 'Settings', 'Test', now(), now()) RETURNING id`,
-		email).Scan(&c.user); err != nil {
+		VALUES ($1, '["ROLE_USER"]'::json, $2, 'Settings', 'Test', now(), now()) RETURNING id`,
+		email, settingsPassword).Scan(&c.user); err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
 	t.Cleanup(func() {
@@ -72,7 +77,9 @@ func newSettingsClient(t *testing.T, st *store.Store) settingsClient {
 
 func (c settingsClient) cookie() *http.Cookie {
 	c.t.Helper()
-	value, err := c.box.Seal(c.box.New(c.user, c.email))
+	// The cookie is bound to the value in the row's password column, because a
+	// reset that changes it must end this cookie.
+	value, err := c.box.Seal(c.box.New(c.user, c.email, settingsPassword))
 	if err != nil {
 		c.t.Fatalf("seal session: %v", err)
 	}

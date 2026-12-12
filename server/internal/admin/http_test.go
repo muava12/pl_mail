@@ -13,10 +13,17 @@ import (
 	"github.com/muava12/pl_mail/server/internal/auth"
 )
 
-// fakeRow answers one column of roles text, or the error a broken database
-// answers with. It is the only row this package reads before it decides.
+// fakeHash is the stored password hash this fake row carries. The cookie a test
+// mints is bound to it, and one bound to anything else is the stale session the
+// reset tests in internal/auth and cmd/plmail describe.
+const fakeHash = "$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$a2V5"
+
+// fakeRow answers the two columns of the user row this package reads before it
+// decides: the roles text and the password hash, or the error a broken database
+// answers with.
 type fakeRow struct {
 	roles string
+	hash  string
 	err   error
 }
 
@@ -24,14 +31,23 @@ func (r fakeRow) Scan(dest ...any) error {
 	if r.err != nil {
 		return r.err
 	}
-	if len(dest) != 1 {
-		return errors.New("expected one destination")
-	}
-	out, ok := dest[0].(*[]byte)
+	roles, ok := dest[0].(*[]byte)
 	if !ok {
 		return errors.New("expected *[]byte")
 	}
-	*out = []byte(r.roles)
+	*roles = []byte(r.roles)
+	if len(dest) < 2 {
+		return nil
+	}
+	hash, ok := dest[1].(*string)
+	if !ok {
+		return errors.New("expected *string")
+	}
+	if r.hash == "" {
+		*hash = fakeHash
+		return nil
+	}
+	*hash = r.hash
 	return nil
 }
 
@@ -49,7 +65,7 @@ func (f fakeSource) Query(context.Context, string, ...any) (pgx.Rows, error) {
 
 func sessionCookie(t *testing.T, sessions *auth.Sessions, userID int32) *http.Cookie {
 	t.Helper()
-	value, err := sessions.Seal(sessions.New(userID, "person@plmail.test"))
+	value, err := sessions.Seal(sessions.New(userID, "person@plmail.test", fakeHash))
 	if err != nil {
 		t.Fatalf("seal session: %v", err)
 	}

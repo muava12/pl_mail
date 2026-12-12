@@ -36,34 +36,40 @@ const RoleAdmin = "ROLE_ADMIN"
 // ErrNoUser means the session names a row that is gone, which is no session.
 var ErrNoUser = errors.New("no such user")
 
-// IsAdmin reports whether one user carries RoleAdmin.
+// Credential answers both questions one operator request asks of the user row: do
+// the roles open this screen, and is the session still the one this password
+// minted. One query, because both refusals belong to the same request.
 //
 // The role list is JSON rather than a joined table, so it is read as text and
 // parsed here: a cast to jsonb in SQL would make the query depend on an operator
 // comparison the schema does not guarantee.
-func IsAdmin(ctx context.Context, src Source, userID int32) (bool, error) {
-	var raw []byte
-	err := src.QueryRow(ctx, `
-		SELECT roles::text FROM "user" WHERE id = $1 AND deleted_at IS NULL`, userID).Scan(&raw)
+func Credential(ctx context.Context, src Source, userID int32) (admin bool, passwordHash string, err error) {
+	var (
+		raw  []byte
+		hash string
+	)
+	err = src.QueryRow(ctx, `
+		SELECT roles::text, password FROM "user" WHERE id = $1 AND deleted_at IS NULL`, userID).
+		Scan(&raw, &hash)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, ErrNoUser
+		return false, "", ErrNoUser
 	}
 	if err != nil {
-		return false, fmt.Errorf("load roles: %w", err)
+		return false, "", fmt.Errorf("load roles: %w", err)
 	}
 
 	var roles []string
 	if err := json.Unmarshal(raw, &roles); err != nil {
 		// An unreadable list is not an admin. It is also not this request's
 		// failure: a row written by another tool must not break the screen.
-		return false, nil
+		return false, hash, nil
 	}
 	for _, role := range roles {
 		if strings.EqualFold(role, RoleAdmin) {
-			return true, nil
+			return true, hash, nil
 		}
 	}
-	return false, nil
+	return false, hash, nil
 }
 
 // The two failure codes the send worker stores without asking the transport

@@ -12,6 +12,14 @@ import (
 // suite injected, so the keyless path below cannot be observed there.
 const keyInjectedMarker = "PLMAIL_TEST_APP_KEY_INJECTED"
 
+// testHash stands in for a stored argon2id string. Nothing in a session needs the
+// real one: the cookie carries a print of it, so any two different strings are two
+// different passwords.
+const (
+	testHash  = "$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$a2V5"
+	otherHash = "$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$uZWF5"
+)
+
 func testSessions() *Sessions {
 	var key [32]byte
 	key[1] = 3
@@ -20,7 +28,7 @@ func testSessions() *Sessions {
 
 func TestSessionRoundTrip(t *testing.T) {
 	s := testSessions()
-	sealed, err := s.Seal(s.New(42, "owner@plmail.test"))
+	sealed, err := s.Seal(s.New(42, "owner@plmail.test", testHash))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +50,7 @@ func TestSessionRoundTrip(t *testing.T) {
 func TestSessionCookieIsOpaque(t *testing.T) {
 	s := testSessions()
 	const address = "owner@plmail.test"
-	sess := s.New(42, address)
+	sess := s.New(42, address, testHash)
 	sealed, err := s.Seal(sess)
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +71,7 @@ func TestSessionCookieIsOpaque(t *testing.T) {
 
 func TestSessionRejectsTamperingAndGarbage(t *testing.T) {
 	s := testSessions()
-	sealed, err := s.Seal(s.New(42, "owner@plmail.test"))
+	sealed, err := s.Seal(s.New(42, "owner@plmail.test", testHash))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +103,7 @@ func TestSessionExpires(t *testing.T) {
 	moment := time.Now()
 	s.now = func() time.Time { return moment }
 
-	sealed, err := s.Seal(s.New(7, "owner@plmail.test"))
+	sealed, err := s.Seal(s.New(7, "owner@plmail.test", testHash))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +119,7 @@ func TestSessionExpires(t *testing.T) {
 
 func TestCookieAttributes(t *testing.T) {
 	s := testSessions()
-	cookie, err := s.Cookie(s.New(1, "owner@plmail.test"), false)
+	cookie, err := s.Cookie(s.New(1, "owner@plmail.test", testHash), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +134,7 @@ func TestCookieAttributes(t *testing.T) {
 		t.Errorf("cookie over plain HTTP carries Secure: %q", cookie)
 	}
 
-	if secure, err := s.Cookie(s.New(1, "owner@plmail.test"), true); err != nil {
+	if secure, err := s.Cookie(s.New(1, "owner@plmail.test", testHash), true); err != nil {
 		t.Fatal(err)
 	} else if !strings.Contains(secure, "Secure") {
 		t.Errorf("cookie over TLS lacks Secure: %q", secure)
@@ -163,5 +171,51 @@ func TestKeyFromEnvWithoutKeyIsNotStable(t *testing.T) {
 	var zero [32]byte
 	if key == zero {
 		t.Fatal("key is all zeroes")
+	}
+}
+
+// The print is what ends a browser session when the password changes: a cookie
+// minted for one hash answers only that hash, so a reset that writes a new one
+// refuses every cookie the old password minted (issue #103).
+func TestSessionMatchesOnlyThePasswordItWasMintedFor(t *testing.T) {
+	s := testSessions()
+	sess := s.New(42, "owner@plmail.test", testHash)
+
+	if !s.Match(sess, testHash) {
+		t.Fatal("the session does not match the hash it was minted for")
+	}
+	if s.Match(sess, otherHash) {
+		t.Fatal("the session matches a hash that was never stored for it")
+	}
+	if s.Match(sess, "") {
+		t.Fatal("the session matches an empty hash")
+	}
+}
+
+// A cookie with no print is one minted before the port wrote one, and it must not
+// be honoured: accepting it would make every reset before this one a no-op.
+func TestSessionWithoutAPrintIsNoSession(t *testing.T) {
+	s := testSessions()
+	bare := Session{UserID: 42, Email: "owner@plmail.test", Expiry: time.Now().Add(time.Hour)}
+	if s.Match(bare, testHash) {
+		t.Fatal("a session with no password print matches a hash")
+	}
+}
+
+// The print is a fingerprint, not the hash: a cookie must not carry the stored
+// credential, even sealed, because a stolen one would then be a second copy of it.
+func TestPasswordPrintIsNotTheHash(t *testing.T) {
+	print := PasswordPrint(testHash)
+	if print == "" || print == testHash {
+		t.Fatalf("print = %q", print)
+	}
+	if strings.Contains(testHash, print) {
+		t.Fatalf("the print is a substring of the hash: %q", print)
+	}
+	if PasswordPrint(testHash) != print {
+		t.Fatal("the print is not stable")
+	}
+	if PasswordPrint(otherHash) == print {
+		t.Fatal("two hashes share a print")
 	}
 }

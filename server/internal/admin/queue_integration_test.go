@@ -51,6 +51,10 @@ type operator struct {
 	userID    int32
 	accountID int32
 	mailboxID int32
+	// passwordHash is what the row carries in its password column. A session
+	// cookie is bound to it, so a cookie minted with anything else is the stale
+	// one a reset ends.
+	passwordHash string
 }
 
 func newOperator(t *testing.T, pool *pgxpool.Pool, roles string) operator {
@@ -59,10 +63,11 @@ func newOperator(t *testing.T, pool *pgxpool.Pool, roles string) operator {
 	email := fmt.Sprintf("admin-view-%d@plmail.test", time.Now().UnixNano())
 
 	var op operator
+	op.passwordHash = operatorPassword
 	if err := pool.QueryRow(ctx, `
 		INSERT INTO "user" (email, roles, password, name_first, name_last, created_at, updated_at)
-		VALUES ($1, $2::json, 'x', 'Operator', 'Test', now(), now()) RETURNING id`,
-		email, roles).Scan(&op.userID); err != nil {
+		VALUES ($1, $2::json, $3, 'Operator', 'Test', now(), now()) RETURNING id`,
+		email, roles, op.passwordHash).Scan(&op.userID); err != nil {
 		t.Fatalf("user: %v", err)
 	}
 	t.Cleanup(func() {
@@ -223,11 +228,11 @@ func TestTheRouteAnswersTheQueueToAnOperatorAndRefusesEveryoneElse(t *testing.T)
 	if rec := fetch(nil); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("no session answered %d, want 401", rec.Code)
 	}
-	if rec := fetch(sessionCookie(t, sessions, plain.userID)); rec.Code != http.StatusForbidden {
+	if rec := fetch(sessionCookieFor(t, sessions, plain)); rec.Code != http.StatusForbidden {
 		t.Fatalf("a person without ROLE_ADMIN answered %d, want 403", rec.Code)
 	}
 
-	rec := fetch(sessionCookie(t, sessions, op.userID))
+	rec := fetch(sessionCookieFor(t, sessions, op))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("an operator answered %d, want 200 (body %s)", rec.Code, rec.Body.String())
 	}
@@ -246,4 +251,20 @@ func TestTheRouteAnswersTheQueueToAnOperatorAndRefusesEveryoneElse(t *testing.T)
 	if i := indexOf(answer.Rows, "Admin route -- failed"); i < 0 || answer.Rows[i].SendFailure != ReasonNoServer {
 		t.Fatalf("the listed rows are %+v, want the fixture row with its code", answer.Rows)
 	}
+}
+
+// operatorPassword is what these rows carry in the password column. It is not an
+// argon2id string on purpose: a session cookie carries a print of the stored
+// value, so a stable string proves the binding without a slow hash.
+const operatorPassword = "x"
+
+// sessionCookieFor mints the cookie a signed-in browser holds for one operator,
+// bound to the hash in their row: the route refuses a cookie minted for another.
+func sessionCookieFor(t *testing.T, sessions *auth.Sessions, op operator) *http.Cookie {
+	t.Helper()
+	value, err := sessions.Seal(sessions.New(op.userID, "person@plmail.test", op.passwordHash))
+	if err != nil {
+		t.Fatalf("seal session: %v", err)
+	}
+	return &http.Cookie{Name: auth.CookieName, Value: value}
 }

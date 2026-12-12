@@ -13,7 +13,7 @@ func signedInHandler(t *testing.T) (*Handler, *fakeConsole, *http.Cookie) {
 	t.Helper()
 	h, svc := testHandler(t)
 	svc.setupNeeded = false
-	svc.users[1] = User{ID: 1, Email: "owner@plmail.test"}
+	svc.users[1] = User{ID: 1, Email: "owner@plmail.test", PasswordHash: fakeHash}
 	svc.passwords["owner@plmail.test"] = "correct horse"
 	svc.accounts = []AccountSettings{{
 		ID: 1, Label: "Work", Email: "owner@plmail.test", IsPrimary: true,

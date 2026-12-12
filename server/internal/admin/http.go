@@ -71,7 +71,7 @@ func (h *Handler) admit(w http.ResponseWriter, r *http.Request) (int32, bool) {
 		return 0, false
 	}
 
-	admin, err := IsAdmin(r.Context(), h.Source, sess.UserID)
+	operator, hash, err := Credential(r.Context(), h.Source, sess.UserID)
 	if errors.Is(err, ErrNoUser) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Sign in first."})
 		return 0, false
@@ -81,7 +81,13 @@ func (h *Handler) admit(w http.ResponseWriter, r *http.Request) (int32, bool) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "The server could not read the roles."})
 		return 0, false
 	}
-	if !admin {
+	// A real cookie minted for a password that has since been replaced is no
+	// session, and says so before the role is judged.
+	if !h.Sessions.Match(sess, hash) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Sign in first."})
+		return 0, false
+	}
+	if !operator {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "This screen is for the server's operator."})
 		return 0, false
 	}

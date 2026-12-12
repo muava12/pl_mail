@@ -241,7 +241,9 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 
 // logout clears the cookie. The cookie is the session, so there is no server
 // side row to delete; a client that kept a copy still holds it until it expires,
-// which is why the TTL is bounded.
+// which is why the TTL is bounded. A reset is the one thing that reaches such a
+// copy: the cookie carries a print of the password it was minted for, and the
+// next request against a newer hash refuses it (see Sessions.Match).
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Set-Cookie", ClearedCookie(h.secure(r)))
 	w.WriteHeader(http.StatusNoContent)
@@ -515,7 +517,9 @@ func (h *Handler) startImport(r *http.Request, userID int32) {
 // --- helpers ---
 
 // session reads the cookie and loads the user it names. A cookie for a user that
-// no longer exists is no session: the address may have been removed since.
+// no longer exists is no session: the address may have been removed since. A
+// cookie minted for a password that has since been replaced is no session either,
+// which is what ends every browser session at a reset.
 func (h *Handler) session(r *http.Request) (User, bool) {
 	cookie, err := r.Cookie(CookieName)
 	if err != nil {
@@ -532,6 +536,9 @@ func (h *Handler) session(r *http.Request) (User, bool) {
 		}
 		return User{}, false
 	}
+	if !h.sessions.Match(sess, user.PasswordHash) {
+		return User{}, false
+	}
 	return user, true
 }
 
@@ -546,7 +553,7 @@ func (h *Handler) requireUser(w http.ResponseWriter, r *http.Request) (User, boo
 }
 
 func (h *Handler) signIn(w http.ResponseWriter, r *http.Request, user User) bool {
-	cookie, err := h.sessions.Cookie(h.sessions.New(user.ID, user.Email), h.secure(r))
+	cookie, err := h.sessions.Cookie(h.sessions.New(user.ID, user.Email, user.PasswordHash), h.secure(r))
 	if err != nil {
 		h.serverError(w, "sign in", err)
 		return false

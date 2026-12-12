@@ -45,12 +45,15 @@ type BadInput struct{ Message string }
 
 func (e *BadInput) Error() string { return e.Message }
 
-// User is the row the session names.
+// User is the row the session names. PasswordHash is filled by the two lookups
+// that decide a login or check a cookie, and is empty elsewhere: a user read for
+// a screen has no use for it.
 type User struct {
-	ID        int32
-	Email     string
-	NameFirst string
-	NameLast  string
+	ID           int32
+	Email        string
+	NameFirst    string
+	NameLast     string
+	PasswordHash string
 }
 
 // SetupInput is the first-run form: one person, one mail account.
@@ -166,6 +169,9 @@ func (s *Service) Setup(ctx context.Context, in SetupInput) (User, error) {
 	if err != nil {
 		return User{}, fmt.Errorf("insert user: %w", err)
 	}
+	// The hash that was just written travels with the user, so the session setup
+	// mints is bound to it exactly as a login's is.
+	user.PasswordHash = hash
 
 	_, err = tx.Exec(ctx, `
 		INSERT INTO account (username, email, auth_type, password, imap_host, imap_port,
@@ -239,6 +245,9 @@ func (s *Service) Login(ctx context.Context, email, password string) (User, erro
 		// must not read as one.
 		return User{}, fmt.Errorf("login %s: %w", user.Email, verr)
 	}
+	// Only a verified password travels with the user: the session it mints is
+	// bound to the hash that just answered.
+	user.PasswordHash = hash
 
 	if _, err := s.db.Exec(ctx, `UPDATE "user" SET last_login = now() WHERE id = $1`, user.ID); err != nil {
 		return User{}, fmt.Errorf("stamp last_login: %w", err)
@@ -247,13 +256,15 @@ func (s *Service) Login(ctx context.Context, email, password string) (User, erro
 }
 
 // UserByID loads the user a session cookie names, so a deleted row or a renamed
-// address is noticed on the next request instead of at the next login.
+// address is noticed on the next request instead of at the next login. The
+// password hash comes with it, because the cookie is only a session while that
+// hash is the one it was minted for.
 func (s *Service) UserByID(ctx context.Context, id int32) (User, error) {
 	var user User
 	err := s.db.QueryRow(ctx, `
-		SELECT id, email, name_first, name_last FROM "user"
+		SELECT id, email, name_first, name_last, password FROM "user"
 		WHERE id = $1 AND deleted_at IS NULL`, id).
-		Scan(&user.ID, &user.Email, &user.NameFirst, &user.NameLast)
+		Scan(&user.ID, &user.Email, &user.NameFirst, &user.NameLast, &user.PasswordHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrNoUser
 	}

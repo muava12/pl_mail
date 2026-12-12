@@ -80,18 +80,30 @@ var ErrNoUser = errors.New("no such user")
 
 // LoadAppearance reads one user's three settings.
 func LoadAppearance(ctx context.Context, src Source, userID int32) (Appearance, error) {
-	var a Appearance
+	a, _, err := LoadAppearanceFor(ctx, src, userID)
+	return a, err
+}
+
+// LoadAppearanceFor reads the painted columns and the stored password hash in one
+// round trip. The shell asks on every page load, and the session it arrives with
+// is only current while that hash is the one it was minted for, so the second
+// question costs no second query.
+func LoadAppearanceFor(ctx context.Context, src Source, userID int32) (Appearance, string, error) {
+	var (
+		a    Appearance
+		hash string
+	)
 	err := src.QueryRow(ctx, `
-		SELECT appearance_theme, appearance_density, appearance_font_scale
+		SELECT appearance_theme, appearance_density, appearance_font_scale, password
 		FROM "user" WHERE id = $1 AND deleted_at IS NULL`, userID).
-		Scan(&a.Theme, &a.Density, &a.FontScale)
+		Scan(&a.Theme, &a.Density, &a.FontScale, &hash)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return DefaultAppearance, ErrNoUser
+		return DefaultAppearance, "", ErrNoUser
 	}
 	if err != nil {
-		return DefaultAppearance, fmt.Errorf("load appearance: %w", err)
+		return DefaultAppearance, "", fmt.Errorf("load appearance: %w", err)
 	}
-	return a.normalise(), nil
+	return a.normalise(), hash, nil
 }
 
 // SaveAppearance writes one user's three settings and reports whether the row
@@ -144,17 +156,23 @@ func (h *Handler) appearanceFrom(r *http.Request) Appearance {
 	if !ok || h.prefs == nil {
 		return out
 	}
-	stored, err := LoadAppearance(r.Context(), h.prefs, sess.UserID)
+	stored, hash, err := LoadAppearanceFor(r.Context(), h.prefs, sess.UserID)
 	if err != nil {
 		// A missing row is a stale cookie; a database that is down must paint
 		// something rather than answer 500 for the whole app.
+		return out
+	}
+	if !h.sessions.Match(sess, hash) {
+		// A cookie minted before the password was reset paints the signed-out
+		// page, which is what every other route answers it with.
 		return out
 	}
 	return stored
 }
 
 // signedIn reads the session cookie. It resolves the cookie only, because the
-// shell needs three columns, not a whole user row.
+// shell needs three columns, not a whole user row. Whether the cookie is still
+// current is the next question, asked against the row those columns come from.
 func (h *Handler) signedIn(r *http.Request) (auth.Session, bool) {
 	if h.sessions == nil {
 		return auth.Session{}, false
@@ -180,13 +198,17 @@ func (h *Handler) readAppearance(w http.ResponseWriter, r *http.Request) {
 		writeAppearanceJSON(w, http.StatusOK, DefaultAppearance)
 		return
 	}
-	current, err := LoadAppearance(r.Context(), h.prefs, sess.UserID)
+	current, hash, err := LoadAppearanceFor(r.Context(), h.prefs, sess.UserID)
 	if err != nil {
 		if errors.Is(err, ErrNoUser) {
 			writeAppearanceError(w, http.StatusUnauthorized, "Sign in first.")
 			return
 		}
 		writeAppearanceError(w, http.StatusInternalServerError, "The server could not read that.")
+		return
+	}
+	if !h.sessions.Match(sess, hash) {
+		writeAppearanceError(w, http.StatusUnauthorized, "Sign in first.")
 		return
 	}
 	writeAppearanceJSON(w, http.StatusOK, current)
@@ -200,6 +222,21 @@ func (h *Handler) writeAppearance(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.prefs == nil {
 		writeAppearanceError(w, http.StatusServiceUnavailable, "This server keeps no settings yet.")
+		return
+	}
+	// The row is read before it is written, because the write is only allowed to
+	// the password the cookie was minted for.
+	_, hash, err := LoadAppearanceFor(r.Context(), h.prefs, sess.UserID)
+	if err != nil {
+		if errors.Is(err, ErrNoUser) {
+			writeAppearanceError(w, http.StatusUnauthorized, "Sign in first.")
+			return
+		}
+		writeAppearanceError(w, http.StatusInternalServerError, "The server could not read that.")
+		return
+	}
+	if !h.sessions.Match(sess, hash) {
+		writeAppearanceError(w, http.StatusUnauthorized, "Sign in first.")
 		return
 	}
 	var body Appearance

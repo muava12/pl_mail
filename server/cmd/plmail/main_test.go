@@ -126,6 +126,11 @@ func (fakeAuthDB) Query(context.Context, string, ...any) (pgx.Rows, error) {
 }
 func (d fakeAuthDB) QueryRow(context.Context, string, ...any) pgx.Row { return fakeUserRow(d) }
 
+// guardHash is the stored password hash the fake row carries. The cookie these
+// tests mint is bound to it, and a cookie bound to another one is the session a
+// reset ends.
+const guardHash = "$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$a2V5"
+
 type fakeUserRow struct{ missing bool }
 
 func (r fakeUserRow) Scan(dest ...any) error {
@@ -136,6 +141,9 @@ func (r fakeUserRow) Scan(dest ...any) error {
 	*dest[1].(*string) = "guard@plmail.test"
 	*dest[2].(*string) = "Guard"
 	*dest[3].(*string) = "Test"
+	if len(dest) > 4 {
+		*dest[4].(*string) = guardHash
+	}
 	return nil
 }
 
@@ -163,7 +171,7 @@ func TestViewRoutesRequireTheSessionCookie(t *testing.T) {
 	})
 
 	t.Run("cookie for a deleted user", func(t *testing.T) {
-		sealed, err := sessions.Seal(sessions.New(7, "guard@plmail.test"))
+		sealed, err := sessions.Seal(sessions.New(7, "guard@plmail.test", guardHash))
 		if err != nil {
 			t.Fatalf("seal: %v", err)
 		}
@@ -181,7 +189,7 @@ func TestViewRoutesRequireTheSessionCookie(t *testing.T) {
 	})
 
 	t.Run("valid session", func(t *testing.T) {
-		sealed, err := sessions.Seal(sessions.New(7, "guard@plmail.test"))
+		sealed, err := sessions.Seal(sessions.New(7, "guard@plmail.test", guardHash))
 		if err != nil {
 			t.Fatalf("seal: %v", err)
 		}

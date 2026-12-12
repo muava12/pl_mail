@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"net/http/httptest"
@@ -13,13 +14,18 @@ import (
 	"github.com/muava12/pl_mail/server/internal/auth"
 )
 
+// fakePasswordHash is the hash the fake row carries and the cookies in these tests
+// are minted for. A row carrying another one is the stale session a reset makes.
+const fakePasswordHash = "$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$a2V5"
+
 // fakeSource is the persistence without a database: one canned row to read and a
 // record of what a save wrote, so the two routes can be driven as HTTP.
 type fakeSource struct {
-	theme   string
-	density string
-	scale   float64
-	rowErr  error
+	theme    string
+	density  string
+	scale    float64
+	password string
+	rowErr   error
 
 	saved    Appearance
 	savedFor int32
@@ -36,6 +42,11 @@ func (f *fakeSource) Scan(dest ...any) error {
 	*dest[0].(*string) = f.theme
 	*dest[1].(*string) = f.density
 	*dest[2].(*float64) = f.scale
+	if len(dest) > 3 {
+		// The row's password hash is what the cookie is checked against, so an
+		// unset fake answers the same one sessionCookie mints with.
+		*dest[3].(*string) = cmp.Or(f.password, fakePasswordHash)
+	}
 	return nil
 }
 
@@ -52,7 +63,7 @@ func (f *fakeSource) Exec(_ context.Context, _ string, args ...any) (pgconn.Comm
 // sessionCookie seals a session for userID and returns it as a request cookie.
 func sessionCookie(t *testing.T, sessions *auth.Sessions, userID int32) *http.Cookie {
 	t.Helper()
-	sealed, err := sessions.Seal(sessions.New(userID, "appearance@plmail.test"))
+	sealed, err := sessions.Seal(sessions.New(userID, "appearance@plmail.test", fakePasswordHash))
 	if err != nil {
 		t.Fatalf("seal session: %v", err)
 	}

@@ -33,6 +33,11 @@ type fakeConsole struct {
 	lastInput  *AccountInput
 }
 
+// fakeHash is the stored password hash the fake console answers with. A session
+// cookie carries a print of it, so the fake needs one value it always reports;
+// the real column holds an argon2id string this is not.
+const fakeHash = "$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$a2V5"
+
 func newFakeConsole() *fakeConsole {
 	return &fakeConsole{
 		setupNeeded: true,
@@ -53,7 +58,10 @@ func (f *fakeConsole) Setup(_ context.Context, in SetupInput) (User, error) {
 	}
 	f.setups++
 	f.setupNeeded = false
-	user := User{ID: int32(len(f.users) + 1), Email: in.Email, NameFirst: in.NameFirst, NameLast: in.NameLast}
+	user := User{
+		ID: int32(len(f.users) + 1), Email: in.Email, NameFirst: in.NameFirst, NameLast: in.NameLast,
+		PasswordHash: fakeHash,
+	}
 	f.users[user.ID] = user
 	f.passwords[in.Email] = in.Password
 	return user, nil
@@ -296,7 +304,7 @@ func TestSetupTwice(t *testing.T) {
 func TestLoginSetsSealedCookie(t *testing.T) {
 	h, svc := testHandler(t)
 	svc.setupNeeded = false
-	svc.users[1] = User{ID: 1, Email: "owner@plmail.test", NameFirst: "Muafa"}
+	svc.users[1] = User{ID: 1, Email: "owner@plmail.test", NameFirst: "Muafa", PasswordHash: fakeHash}
 	svc.passwords["owner@plmail.test"] = "correct horse"
 
 	rec := do(t, h, http.MethodPost, "/api/auth/login",
@@ -325,7 +333,7 @@ func TestLoginSetsSealedCookie(t *testing.T) {
 func TestLoginWrongPassword(t *testing.T) {
 	h, svc := testHandler(t)
 	svc.setupNeeded = false
-	svc.users[1] = User{ID: 1, Email: "owner@plmail.test"}
+	svc.users[1] = User{ID: 1, Email: "owner@plmail.test", PasswordHash: fakeHash}
 	svc.passwords["owner@plmail.test"] = "correct horse"
 
 	for _, body := range []string{
@@ -372,7 +380,7 @@ func signedIn(t *testing.T, h *Handler) *http.Cookie {
 func TestMintShowsSecretOnce(t *testing.T) {
 	h, svc := testHandler(t)
 	svc.setupNeeded = false
-	svc.users[1] = User{ID: 1, Email: "owner@plmail.test"}
+	svc.users[1] = User{ID: 1, Email: "owner@plmail.test", PasswordHash: fakeHash}
 	svc.passwords["owner@plmail.test"] = "correct horse"
 	cookie := signedIn(t, h)
 
@@ -414,7 +422,7 @@ func TestMintShowsSecretOnce(t *testing.T) {
 func TestRevokeAppPassword(t *testing.T) {
 	h, svc := testHandler(t)
 	svc.setupNeeded = false
-	svc.users[1] = User{ID: 1, Email: "owner@plmail.test"}
+	svc.users[1] = User{ID: 1, Email: "owner@plmail.test", PasswordHash: fakeHash}
 	svc.passwords["owner@plmail.test"] = "correct horse"
 	cookie := signedIn(t, h)
 
@@ -459,7 +467,7 @@ func TestAppPasswordsNeedSession(t *testing.T) {
 func TestSessionSurvivesRestart(t *testing.T) {
 	h, svc := testHandler(t)
 	svc.setupNeeded = false
-	svc.users[1] = User{ID: 1, Email: "owner@plmail.test"}
+	svc.users[1] = User{ID: 1, Email: "owner@plmail.test", PasswordHash: fakeHash}
 	svc.passwords["owner@plmail.test"] = "correct horse"
 	cookie := signedIn(t, h)
 

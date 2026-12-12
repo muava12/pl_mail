@@ -62,7 +62,7 @@ func TestContactAutocompleteRoute(t *testing.T) {
 	}
 
 	sessions := auth.NewSessions([32]byte{11})
-	sealed, err := sessions.Seal(sessions.New(userID, email))
+	sealed, err := sessions.Seal(sessions.New(userID, email, scopePassword))
 	if err != nil {
 		t.Fatalf("seal session: %v", err)
 	}

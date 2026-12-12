@@ -24,7 +24,7 @@ func sessionCookieOf(t *testing.T, u scopeUser) string {
 		t.Fatalf("session key: %v", err)
 	}
 	sessions := auth.NewSessions(key)
-	value, err := sessions.Seal(sessions.New(u.userID, u.email))
+	value, err := sessions.Seal(sessions.New(u.userID, u.email, u.passwordHash))
 	if err != nil {
 		t.Fatalf("seal session: %v", err)
 	}

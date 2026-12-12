@@ -55,13 +55,20 @@ func openScopeStore(t *testing.T) *store.Store {
 	return st
 }
 
+// scopePassword is what the rows these tests insert carry in the password column.
+// It is not an argon2id string on purpose: a session cookie carries a print of
+// this value, and one that answers it is all the guard needs to see.
+const scopePassword = "x"
+
 // scopeUser is one person with an app password, and the mail account they own
-// when hasAccount is true.
+// when hasAccount is true. passwordHash is the stored value a session cookie is
+// bound to, so a test that mints one mints it for this.
 type scopeUser struct {
-	userID    int32
-	accountID int32
-	email     string
-	secret    string
+	userID       int32
+	accountID    int32
+	email        string
+	secret       string
+	passwordHash string
 }
 
 // newScopeUser makes a user and one app password. With hasAccount it also makes
@@ -72,14 +79,15 @@ func newScopeUser(t *testing.T, st *store.Store, label string, hasAccount bool) 
 	ctx := context.Background()
 	nonce := time.Now().UnixNano()
 	u := scopeUser{
-		email:  fmt.Sprintf("%s-%d@plmail.test", label, nonce),
-		secret: fmt.Sprintf("plmail_%s%d", label, nonce),
+		email:        fmt.Sprintf("%s-%d@plmail.test", label, nonce),
+		secret:       fmt.Sprintf("plmail_%s%d", label, nonce),
+		passwordHash: scopePassword,
 	}
 
 	if err := st.DB().QueryRow(ctx, `
 		INSERT INTO "user" (email, roles, password, name_first, name_last, created_at, updated_at)
-		VALUES ($1, '["ROLE_USER"]'::json, 'x', 'Scope', 'Test', now(), now())
-		RETURNING id`, u.email).Scan(&u.userID); err != nil {
+		VALUES ($1, '["ROLE_USER"]'::json, $2, 'Scope', 'Test', now(), now())
+		RETURNING id`, u.email, scopePassword).Scan(&u.userID); err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
 
@@ -303,7 +311,7 @@ func TestViewRoutesAnswerTheSessionUsersAccount(t *testing.T) {
 	}
 	sessions := auth.NewSessions(key)
 	cookieFor := func(u scopeUser) *http.Cookie {
-		sealed, err := sessions.Seal(sessions.New(u.userID, u.email))
+		sealed, err := sessions.Seal(sessions.New(u.userID, u.email, u.passwordHash))
 		if err != nil {
 			t.Fatalf("seal: %v", err)
 		}

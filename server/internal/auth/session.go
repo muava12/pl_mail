@@ -3,7 +3,9 @@ package auth
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,6 +36,14 @@ type Session struct {
 	UserID int32     `json:"uid"`
 	Email  string    `json:"email"`
 	Expiry time.Time `json:"exp"`
+
+	// Password is the fingerprint of the password hash this cookie was minted
+	// for, not the hash itself. The frozen schema has no session table, so the
+	// cookie is the whole session and there is no row a reset could delete; this
+	// print is what makes a reset end the sessions the old password minted. A
+	// cookie with no print is one minted before the port wrote one, and is no
+	// session either.
+	Password string `json:"pw,omitempty"`
 }
 
 // Sessions seals and opens session cookies with one process key.
@@ -70,9 +80,40 @@ func KeyFromEnv() (key [32]byte, stable bool, err error) {
 	return sum, true, nil
 }
 
-// New mints a session that expires after SessionTTL.
-func (s *Sessions) New(userID int32, email string) Session {
-	return Session{UserID: userID, Email: email, Expiry: s.now().Add(SessionTTL)}
+// New mints a session that expires after SessionTTL, bound to the password hash
+// the login just verified.
+func (s *Sessions) New(userID int32, email, passwordHash string) Session {
+	return Session{
+		UserID:   userID,
+		Email:    email,
+		Expiry:   s.now().Add(SessionTTL),
+		Password: PasswordPrint(passwordHash),
+	}
+}
+
+// PasswordPrint is what a session carries instead of the stored hash: eight bytes
+// of SHA-256 over the PHC string. The comparison is all a request needs, and the
+// cookie stays a sealed box rather than a second copy of a credential.
+func PasswordPrint(passwordHash string) string {
+	if passwordHash == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(passwordHash))
+	return hex.EncodeToString(sum[:8])
+}
+
+// Match reports whether the session was minted for this stored password hash.
+//
+// False is the answer for an empty print and for an empty hash as well: a cookie
+// from before the port wrote one, and a row the caller could not read, are both
+// refusals. That is the whole revocation mechanism of a session, so it fails
+// closed.
+func (s *Sessions) Match(sess Session, passwordHash string) bool {
+	print := PasswordPrint(passwordHash)
+	if print == "" || sess.Password == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(sess.Password), []byte(print)) == 1
 }
 
 // Seal encodes the session as a cookie value: base64url of nonce||box, where the
