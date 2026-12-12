@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -383,4 +384,78 @@ type captureSender struct{ onSend func(password string) }
 func (c *captureSender) Send(_ context.Context, cfg smtp.Config, _ []byte) error {
 	c.onSend(cfg.Password)
 	return nil
+}
+
+// A reply stored with the chain it answers goes out carrying it: the columns the
+// composer writes on the draft reach In-Reply-To and References, so another mail
+// client files the reply in the conversation instead of a new one (#91).
+func TestWorkerSendsTheChainTheDraftStores(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(ctx, testDSN())
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer s.Close()
+
+	mailbox, accountID := fixture(t, s)
+	id, err := s.SaveMessage(ctx, mailbox, accountID, 1, mailparse.Parsed{
+		Subject:    "Re: Quarterly numbers",
+		To:         []string{"priya@example.test"},
+		Text:       "Thanks.\n\nOn Wed, Mar 4, 2026 at 3:07 pm, Priya wrote:\n> numbers",
+		Date:       time.Now(),
+		InReplyTo:  []string{"parent@example.test"},
+		References: []string{"root@example.test", "parent@example.test"},
+	})
+	if err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	if err := s.MarkSubmission(ctx, accountID, id, 0); err != nil {
+		t.Fatalf("mark: %v", err)
+	}
+
+	pending, err := s.PendingSubmissions(ctx, 10)
+	if err != nil {
+		t.Fatalf("pending: %v", err)
+	}
+	// The queue is the whole database, so the row is found by id: another test's
+	// pending send is not this test's business.
+	mine, found := store.PendingSubmission{}, false
+	for _, p := range pending {
+		if p.MessageID == id {
+			mine, found = p, true
+		}
+	}
+	if !found {
+		t.Fatalf("message %d is not pending", id)
+	}
+	if got := strings.Join(mine.InReplyTo, " "); got != "parent@example.test" {
+		t.Errorf("stored InReplyTo = %q, want parent@example.test", got)
+	}
+	if got := strings.Join(mine.References, " "); got != "root@example.test parent@example.test" {
+		t.Errorf("stored References = %q, want root@example.test parent@example.test", got)
+	}
+
+	sender := &fakeSender{}
+	if _, err := (&Worker{Store: s, Sender: sender}).RunOnce(ctx); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	sent := ""
+	for _, raw := range sender.sent {
+		if strings.Contains(raw, "Subject: Re: Quarterly numbers") {
+			sent = raw
+		}
+	}
+	if sent == "" {
+		t.Fatalf("the reply reached the transport in none of %d messages", len(sender.sent))
+	}
+	parsed, err := mailparse.Parse([]byte(sent[strings.Index(sent, "From:"):]))
+	if err != nil {
+		t.Fatalf("parse sent message: %v", err)
+	}
+	if got := strings.Join(parsed.InReplyTo, " "); got != "parent@example.test" {
+		t.Errorf("sent In-Reply-To = %q, want parent@example.test", got)
+	}
+	if got := strings.Join(parsed.References, " "); got != "root@example.test parent@example.test" {
+		t.Errorf("sent References = %q, want root@example.test parent@example.test", got)
+	}
 }

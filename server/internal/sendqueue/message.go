@@ -56,6 +56,7 @@ func BuildMessage(p store.PendingSubmission, blobs blobReader) ([]byte, error) {
 		writeHeader(&b, "Cc", strings.Join(p.Cc, ", "))
 	}
 	writeHeader(&b, "Subject", p.Subject)
+	writeThreading(&b, p.InReplyTo, p.References)
 	writeHeader(&b, "Date", time.Now().UTC().Format(time.RFC1123Z))
 	writeHeader(&b, "MIME-Version", "1.0")
 
@@ -114,6 +115,63 @@ func readAttachments(parts []store.PendingAttachment, blobs blobReader) ([]attac
 		})
 	}
 	return out, nil
+}
+
+// writeThreading writes In-Reply-To and References, the two headers another mail
+// client threads a reply by (#91).
+//
+// Nothing is written when the draft answers nothing: a message written from
+// scratch and a forward both start their own conversation, and a References
+// header on either would file it under mail it does not answer.
+func writeThreading(b *strings.Builder, inReplyTo, references []string) {
+	answered := messageIDs(inReplyTo)
+	if len(answered) == 0 {
+		return
+	}
+	writeHeader(b, "In-Reply-To", angleIDs(answered))
+	writeHeader(b, "References", angleIDs(referencesOf(references, answered)))
+}
+
+// referencesOf is the chain a reply carries: the ancestors the draft already
+// names, in their order, then the message it answers at the end (RFC 5322 3.6.4).
+//
+// An id is kept once. Replying to the same message twice, or to a message whose
+// chain already names itself, must not make the chain longer — the chain is what
+// a client walks to place the message, and a repeated id says nothing new.
+func referencesOf(references, answered []string) []string {
+	chain := make([]string, 0, len(references)+len(answered))
+	seen := make(map[string]bool, len(chain))
+	for _, id := range append(append([]string{}, references...), answered...) {
+		id = strings.TrimSpace(strings.Trim(id, "<>"))
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		chain = append(chain, id)
+	}
+	return chain
+}
+
+// messageIDs reads the ids of a stored header chain, dropping the empties and the
+// brackets a client may have kept.
+func messageIDs(ids []string) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id = strings.TrimSpace(strings.Trim(id, "<>")); id != "" {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// angleIDs renders ids as one header value. The angle brackets are the msg-id
+// delimiters of RFC 5322 3.6.2, and the stored column holds the bare id.
+func angleIDs(ids []string) string {
+	bracketed := make([]string, 0, len(ids))
+	for _, id := range ids {
+		bracketed = append(bracketed, "<"+id+">")
+	}
+	return strings.Join(bracketed, " ")
 }
 
 // writeHeader writes one unfolded header line.

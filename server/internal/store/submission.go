@@ -96,11 +96,17 @@ type PendingSubmission struct {
 	Signature string
 	// Attachments are the files hanging off the row, one MIME part each.
 	Attachments []PendingAttachment
-	SMTPHost    string
-	SMTPPort    int
-	SMTPUser    string
-	SMTPPass    string
-	SMTPMode    string
+	// InReplyTo names the message this one answers, and References is the chain
+	// above it, both read from the columns the composer stored on the draft. A
+	// message written from scratch and a forward carry neither, because a forward
+	// starts its own conversation instead of continuing one (#91).
+	InReplyTo  []string
+	References []string
+	SMTPHost   string
+	SMTPPort   int
+	SMTPUser   string
+	SMTPPass   string
+	SMTPMode   string
 }
 
 // PendingAttachment is one stored part the assembled message carries.
@@ -119,6 +125,7 @@ func (s *Store) PendingSubmissions(ctx context.Context, limit int) ([]PendingSub
 		SELECT m.id, m.account_id, COALESCE(a.email, a.username),
 		       COALESCE(m.to_addresses, '[]'::json), COALESCE(m.cc_addresses, '[]'::json),
 		       COALESCE(m.subject, ''), COALESCE(m.body_text, ''), COALESCE(u.signature, ''),
+		       m.in_reply_to, m.thread_references,
 		       COALESCE(a.smtp_host, ''), COALESCE(a.smtp_port, 0),
 		       COALESCE(a.smtp_username, a.username), COALESCE(a.smtp_password, ''),
 		       COALESCE(a.smtp_encryption, '')
@@ -139,13 +146,16 @@ func (s *Store) PendingSubmissions(ctx context.Context, limit int) ([]PendingSub
 	var out []PendingSubmission
 	for rows.Next() {
 		var p PendingSubmission
-		var toJSON, ccJSON []byte
+		var toJSON, ccJSON, inReplyJSON, refsJSON []byte
 		if err := rows.Scan(&p.MessageID, &p.AccountID, &p.From, &toJSON, &ccJSON, &p.Subject, &p.Body,
-			&p.Signature, &p.SMTPHost, &p.SMTPPort, &p.SMTPUser, &p.SMTPPass, &p.SMTPMode); err != nil {
+			&p.Signature, &inReplyJSON, &refsJSON,
+			&p.SMTPHost, &p.SMTPPort, &p.SMTPUser, &p.SMTPPass, &p.SMTPMode); err != nil {
 			return nil, err
 		}
 		p.To = recipientStrings(toJSON)
 		p.Cc = recipientStrings(ccJSON)
+		p.InReplyTo = idsOf(inReplyJSON)
+		p.References = idsOf(refsJSON)
 		out = append(out, p)
 	}
 	if err := rows.Err(); err != nil {
