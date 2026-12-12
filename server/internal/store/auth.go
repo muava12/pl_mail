@@ -40,6 +40,21 @@ func (s *Store) AuthAppPassword(ctx context.Context, username, token string) (in
 	return userID, true, nil
 }
 
+// PasswordHash reads the stored PHC string of one user. A browser session carries
+// a print of the hash it was minted for, so this is the value a request compares
+// it with: a cookie minted before the password was reset no longer matches and is
+// no session. A row that is gone answers pgx.ErrNoRows, which the caller treats
+// as a refusal like any other.
+func (s *Store) PasswordHash(ctx context.Context, userID int32) (string, error) {
+	var hash string
+	err := s.pool.QueryRow(ctx,
+		`SELECT password FROM "user" WHERE id = $1 AND deleted_at IS NULL`, userID).Scan(&hash)
+	if err != nil {
+		return "", fmt.Errorf("password hash of user %d: %w", userID, err)
+	}
+	return hash, nil
+}
+
 // AccountsList is every connected account, whatever user owns it. buildMux reads
 // it once at boot, only to warn when no account exists yet, so every JMAP request
 // answers 401 until first-run setup creates one. The accounts a request may act

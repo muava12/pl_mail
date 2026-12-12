@@ -284,6 +284,15 @@ func (m *MailSettings) session(r *http.Request) (auth.Session, int32, bool) {
 	if err != nil {
 		return auth.Session{}, 0, false
 	}
+	// The cookie is only a session while the password it was minted for is still
+	// the row's, which is what a reset changes.
+	hash, err := m.Store.PasswordHash(r.Context(), sess.UserID)
+	if err != nil {
+		return auth.Session{}, 0, false
+	}
+	if !m.Sessions.Match(sess, hash) {
+		return auth.Session{}, 0, false
+	}
 	account, err := m.Store.PrimaryAccount(r.Context(), sess.UserID)
 	if err != nil && !errors.Is(err, store.ErrNoAccountSetting) {
 		return auth.Session{}, 0, false
