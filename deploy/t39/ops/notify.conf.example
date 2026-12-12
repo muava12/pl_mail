@@ -1,0 +1,18 @@
+# Template for /data/home/appdata/plmail-go/ops/notify.conf (#118). Copy it
+# there, keep it mode 600, and fill in ONE channel. The real file is not in git.
+#
+# Until a value below is filled in, every failure is written as a FAIL line to
+# ../backups/alerts.log and reaches nobody else.
+#
+# ntfy, recommended: the phone gets the push and no bot has to be registered.
+# Create the topic in the ntfy app on the phone, then paste its name here.
+#
+# PLMAIL_NTFY_TOPIC=paste-topic-here
+# PLMAIL_NTFY_URL=https://ntfy.sh
+# PLMAIL_NTFY_TOKEN=
+#
+# Telegram, needs both lines: a bot from @BotFather and the chat id of the chat
+# it must post into.
+#
+# PLMAIL_TELEGRAM_BOT_TOKEN=
+# PLMAIL_TELEGRAM_CHAT_ID=

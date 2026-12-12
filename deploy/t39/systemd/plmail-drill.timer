@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly plMail restore drill, Sunday 04:30 box time (UTC)
+
+[Timer]
+OnCalendar=Sun 04:30:00
+Persistent=true
+AccuracySec=1min
+Unit=plmail-drill.service
+
+[Install]
+WantedBy=timers.target

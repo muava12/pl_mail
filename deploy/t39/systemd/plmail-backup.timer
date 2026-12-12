@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily plMail backup at 03:30 box time (UTC)
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+AccuracySec=1min
+Unit=plmail-backup.service
+
+[Install]
+WantedBy=timers.target
