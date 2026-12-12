@@ -99,14 +99,27 @@ func TestVerifyArgon2i(t *testing.T) {
 }
 
 // A tampered key must not verify.
+//
+// Flip a bit in a byte in the middle of the base64 key body, never in the last
+// character: the 43-character body of a 32-byte key carries only 2 data bits in
+// its last character, so replacing that character can leave the decoded key
+// equal and the assertion would ask for a rejection that cannot come (issue #70).
 func TestVerifyRejectsTamperedHash(t *testing.T) {
 	hash, err := HashPassword("correct horse battery")
 	if err != nil {
 		t.Fatal(err)
 	}
-	tampered := hash[:len(hash)-1] + "A"
+	parts := strings.Split(hash, "$")
+	body := len(parts) - 1 // the key, the field after the salt
+	key, err := base64.RawStdEncoding.DecodeString(parts[body])
+	if err != nil {
+		t.Fatal(err)
+	}
+	key[len(key)/2] ^= 0x01
+	parts[body] = base64.RawStdEncoding.EncodeToString(key)
+	tampered := strings.Join(parts, "$")
 	if tampered == hash {
-		tampered = hash[:len(hash)-1] + "B"
+		t.Fatal("tampered hash equals the original: the tamper changed no byte")
 	}
 	if err := VerifyPassword(tampered, "correct horse battery"); !errors.Is(err, ErrWrongPassword) {
 		t.Fatalf("tampered hash = %v, want ErrWrongPassword", err)
