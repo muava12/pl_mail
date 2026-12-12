@@ -11,15 +11,19 @@ name: Close issues merged into a milestone
 # linked-issue check in pr-hygiene.yml does for these pull requests. Only
 # `#N` in this repository; a reference to another repository is left alone.
 #
-# pull_request_target, for the reason pr-hygiene.yml gives: a fork's own run
-# gets a read-only token, and closing an issue needs a write. Safe ONLY
-# because nothing here checks out or runs the pull request's code: the
-# description is read as text, through an environment variable. Do not add a
-# checkout of the head to this file. It runs from the BASE branch, so a
-# milestone branch must be cut from a main that has it.
+# pull_request, not pull_request_target, for the reason pr-hygiene.yml gives
+# (#81): GitHub's default Actions event policy blocks pull_request_target in
+# public repositories, and this repository has no event policy allowing it, so
+# the run would never start and a merged issue would never close. A pull
+# request from a branch of this repository gets a write token under this event,
+# which is all closing an issue needs. Nothing here checks out or runs the pull
+# request's code: the description is read as text, through an environment
+# variable. Do not add a checkout of the head to this file. It runs from the
+# pull request's own copy of this file, so a milestone branch carries the check
+# its pull requests were opened against.
 
 on:
-    pull_request_target:
+    pull_request:
         types: [closed]
         branches: ['milestone/**']
 

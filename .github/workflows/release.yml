@@ -1,0 +1,57 @@
+name: Release
+
+# The GitHub Release of a `v*` tag, its notes cut out of CHANGELOG.md by
+# bin/release-notes.sh. Nothing is built or attached: the image is the release,
+# and this is the page that announces it — releases.atom and "Watch → Releases"
+# follow these, not tags (#226).
+#
+# A workflow of its own, not the `release` job of docker.yml (#80). It used to
+# run after that workflow's image `merge`, which tied every release to the PHP
+# tree and its workflow — and both are on their way out (#78). Decoupled, a
+# release fires on the tag itself, whichever image workflow exists that day.
+#
+# It no longer waits for the image, where the job did so that a feed never
+# announced a version nobody could pull yet. Publishing twice is safe: an
+# existing release is rewritten, never refused, so re-running a failed release
+# once its image is out is the way back.
+#
+# `workflow_dispatch` takes a tag, so the notes of one release can be rebuilt by
+# hand — the same reason bin/release-notes.sh exists for tags older than this
+# workflow.
+
+on:
+    push:
+        tags: ['v*']
+    workflow_dispatch:
+        inputs:
+            tag:
+                description: 'Tag whose release to write (v0.5.0)'
+                required: true
+
+permissions:
+    contents: write
+
+jobs:
+    release:
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v7
+              with:
+                  # The tag, not the branch a dispatch was started from.
+                  ref: ${{ github.event.inputs.tag || github.ref }}
+
+            - name: Publish the release
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  # `github.event.inputs` is empty on a tag push, which is what
+                  # makes one step serve both triggers.
+                  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+              run: |
+                  bin/release-notes.sh "$TAG" > "$RUNNER_TEMP/notes.md"
+                  if gh release view "$TAG" > /dev/null 2>&1; then
+                      gh release edit "$TAG" --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+                  else
+                      gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+                  fi
