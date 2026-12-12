@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/muava12/pl_mail/server/internal/mailparse"
 	"github.com/muava12/pl_mail/server/internal/store"
 )
 
@@ -249,4 +250,106 @@ func valueOf(t *testing.T, header, name string) string {
 	}
 	t.Fatalf("no %s header in:\n%s", name, header)
 	return ""
+}
+
+// parseAssembled reads the assembled bytes back the way a receiving client does.
+// The assertions below read the same headers that client threads by, so a header
+// the assembly does not really write cannot pass them.
+func parseAssembled(t *testing.T, p store.PendingSubmission) mailparse.Parsed {
+	t.Helper()
+	raw, err := BuildMessage(p, nil)
+	if err != nil {
+		t.Fatalf("BuildMessage: %v", err)
+	}
+	parsed, err := mailparse.Parse(raw)
+	if err != nil {
+		t.Fatalf("parse assembled message: %v", err)
+	}
+	return parsed
+}
+
+// A reply names the message it answers, in In-Reply-To and at the end of
+// References. Without both, Gmail, Outlook and Apple Mail show the reply as a new
+// conversation (#91).
+func TestReplyCarriesInReplyToAndReferences(t *testing.T) {
+	p := submission()
+	p.InReplyTo = []string{"parent@example.test"}
+
+	header, _ := splitMessage(t, mustBuild(t, p))
+	if got, want := valueOf(t, header, "In-Reply-To"), "<parent@example.test>"; got != want {
+		t.Errorf("In-Reply-To = %q, want %q", got, want)
+	}
+	if got, want := valueOf(t, header, "References"), "<parent@example.test>"; got != want {
+		t.Errorf("References = %q, want %q", got, want)
+	}
+}
+
+// A reply to a message that already has a chain keeps that chain in order and puts
+// the message answered last, which is what RFC 5322 3.6.4 asks a client to walk.
+func TestReplyKeepsTheChainAndAppendsTheParent(t *testing.T) {
+	p := submission()
+	p.InReplyTo = []string{"parent@example.test"}
+	p.References = []string{"root@example.test", "middle@example.test"}
+
+	header, _ := splitMessage(t, mustBuild(t, p))
+	if got, want := valueOf(t, header, "In-Reply-To"), "<parent@example.test>"; got != want {
+		t.Errorf("In-Reply-To = %q, want %q", got, want)
+	}
+	want := "<root@example.test> <middle@example.test> <parent@example.test>"
+	if got := valueOf(t, header, "References"); got != want {
+		t.Errorf("References = %q, want %q", got, want)
+	}
+}
+
+// A forward starts its own conversation, so it carries neither header even when
+// the message it forwards has a chain of its own.
+func TestForwardCarriesNoThreadingHeaders(t *testing.T) {
+	p := submission()
+	p.Body = "\n\n---------- Forwarded message ----------\nFrom: priya@example.test\n\nold text"
+
+	header, _ := splitMessage(t, mustBuild(t, p))
+	for _, name := range []string{"In-Reply-To", "References"} {
+		if strings.Contains(header, name+":") {
+			t.Errorf("a forward carries %s:\n%s", name, header)
+		}
+	}
+
+	parsed := parseAssembled(t, p)
+	if len(parsed.InReplyTo) != 0 || len(parsed.References) != 0 {
+		t.Errorf("parsed forward has In-Reply-To %v and References %v, want neither",
+			parsed.InReplyTo, parsed.References)
+	}
+}
+
+// Replying to the same message twice produces the same headers, and a chain that
+// already names the message answered does not gain a second copy of it: a longer
+// chain says nothing new and a client that walks it would see a message answering
+// itself.
+func TestRepeatedReplyDoesNotDuplicateTheParent(t *testing.T) {
+	p := submission()
+	p.InReplyTo = []string{"parent@example.test"}
+	p.References = []string{"root@example.test", "parent@example.test"}
+
+	first := parseAssembled(t, p)
+	second := parseAssembled(t, p)
+
+	wantRefs := []string{"root@example.test", "parent@example.test"}
+	for name, parsed := range map[string]mailparse.Parsed{"first": first, "second": second} {
+		if got := strings.Join(parsed.InReplyTo, " "); got != "parent@example.test" {
+			t.Errorf("%s send: In-Reply-To = %q, want parent@example.test", name, got)
+		}
+		if got := strings.Join(parsed.References, " "); got != strings.Join(wantRefs, " ") {
+			t.Errorf("%s send: References = %v, want %v", name, parsed.References, wantRefs)
+		}
+	}
+}
+
+// mustBuild assembles the message or fails the test.
+func mustBuild(t *testing.T, p store.PendingSubmission) []byte {
+	t.Helper()
+	raw, err := BuildMessage(p, nil)
+	if err != nil {
+		t.Fatalf("BuildMessage: %v", err)
+	}
+	return raw
 }
