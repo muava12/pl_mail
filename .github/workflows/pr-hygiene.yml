@@ -2,7 +2,8 @@ name: PR hygiene
 
 # Three small checks on every pull request, from CONTRIBUTING.md, "How work gets
 # in": label it by the areas it touches, refuse it when it links no issue, and
-# refuse it when it is not opened against the current milestone branch.
+# refuse it when it is not opened against the current milestone branch, or
+# against `main` where the repository runs no milestone branch at all.
 #
 # pull_request, and no longer pull_request_target (#81). GitHub's default
 # Actions event policy blocks pull_request_target in public repositories from
@@ -171,10 +172,23 @@ jobs:
                       fi
                   done < <(sort -V <<< "$titles")
 
+                  # No milestone branch is in use, so there is no branch to steer
+                  # work into and the default branch is the only place work can
+                  # go: allow it there. A branch counts only when an open
+                  # milestone names it, because a fork that mirrors this
+                  # repository copies the `milestone/*` branches without the
+                  # milestones that named them (muava12/pl_mail has three, and no
+                  # milestone at all), and those would keep `main` off limits
+                  # forever. Where a milestone is open and has its branch,
+                  # `current` is set above and `main` stays refused, as before.
+                  if [ -z "$current" ] && [ "$base" = "$DEFAULT_BRANCH" ]; then
+                      allow "No milestone branch is in use: allowing \`$base\`."
+                  fi
+
                   if [ -n "$current" ]; then
                       message="This pull request is opened against '$base'. Pull requests go into the current milestone branch, '$current': rebase yours onto it, then press Edit beside the title here and change the base branch. See CONTRIBUTING.md, 'How work gets in'."
                   else
-                      message="This pull request is opened against '$base'. Pull requests go into the current milestone branch, and there is none at the moment: a maintainer opens the next one after a release. See CONTRIBUTING.md, 'How work gets in'."
+                      message="This pull request is opened against '$base'. No milestone branch is in use here, so the only base accepted is '$DEFAULT_BRANCH': press Edit beside the title and change the base branch. See CONTRIBUTING.md, 'How work gets in'."
                   fi
                   echo "::error title=Wrong base branch::$message"
                   echo "### Wrong base branch" >> "$GITHUB_STEP_SUMMARY"
