@@ -9,7 +9,7 @@
 //
 // What it asserts:
 //   1. the avatar carries the signed-in address and lands on `/settings`;
-//   2. the settings screen is drawn: its heading is there, the accounts card is
+//   2. the settings screen is drawn: its tree is there, the accounts card is
 //      there, and the Add account form is there;
 //   3. the page is not empty: the shell is still mounted after the wait that
 //      used to end in a blank screen, and the body carries text;
@@ -62,7 +62,8 @@ check('the avatar lands on /settings', page.url().endsWith('/settings'), page.ur
 // 2. The screen is drawn, not just routed to.
 await page.waitForSelector('#accounts-head', { timeout: 20000 })
 check('the accounts card is drawn', (await page.locator('#accounts-head').count()) === 1)
-check('the Add account form is drawn', (await page.locator('.settings').count()) === 1)
+check('the settings tree is drawn', (await page.locator('.settings-page').count()) >= 29)
+check('every area of the tree is there', (await page.locator('.settings-area-heading').count()) === 10)
 
 // 3. The wait that used to end in a blank page leaves a page.
 await page.waitForTimeout(2000)
@@ -70,7 +71,7 @@ const text = (await page.locator('body').innerText()).replace(/\s+/g, ' ').trim(
 check('the body still carries text', text.length > 40, `${text.length} characters`)
 check('the shell is still mounted', (await page.locator('.app').count()) === 1)
 check('the top bar is still mounted', (await page.locator('header.topbar').count()) === 1)
-check('the settings screen is still drawn', (await page.locator('.settings').count()) === 1)
+check('the settings screen is still drawn', (await page.locator('.settings-screen').count()) === 1)
 check(
   'no error card is shown',
   (await page.locator('.route-error').count()) === 0,

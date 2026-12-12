@@ -158,11 +158,14 @@ function ShellBody({ query, onQueryChange }: { query: string; onQueryChange: (va
             <Route path="/threads/:id" element={<ThreadRoute />} />
             <Route path="/calendar" element={<CalendarMonth />} />
             <Route path="/settings" element={<Settings />} />
+            {/* Every page of the settings tree, one route (#123). The tree itself
+                decides what a slug means, and an address it does not have is sent
+                to the default page. */}
+            <Route path="/settings/*" element={<Settings />} />
             {/* The accounts are the first card of Settings and a route of their own
                 (#93), so a link from the inbox prompt lands on the list.
                 /settings/imap was the IMAP screen's address before the accounts
                 screen took it over: a bookmark still lands somewhere real (#83). */}
-            <Route path="/settings/accounts" element={<Settings />} />
             <Route path="/settings/imap" element={<Navigate to="/settings/accounts" replace />} />
             {/* The operator screen. It is a route of its own so a bookmark keeps
                 working, and it decides nothing here: the server answers 403 to a

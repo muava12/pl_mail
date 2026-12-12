@@ -1,0 +1,168 @@
+/*
+ * Settings: the tree beside the page (#123).
+ *
+ * The reference lays the tree and the page side by side and folds the tree into
+ * a panel below md (templates/settings/_nav.html.twig; app.css holds the
+ * settings-nav rules). This copies the arrangement, not the file: the tree is a
+ * column of 200px from 900px up, and above the page below that, because a phone
+ * has room for one column and the page is the reason the person came.
+ *
+ * Tokens only, from styles.css, so a theme switch restyles this too.
+ */
+
+.settings-screen {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+  min-height: 0;
+  padding: 16px 18px 24px;
+  overflow: auto;
+}
+
+/* One column below 900: the tree first, then the page. The tree keeps its own
+   scroll so opening a second area never hides the page behind it. */
+@media (max-width: 899px) {
+  .settings-screen {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 12px 12px 20px;
+  }
+
+  .settings-tree {
+    max-height: 40vh;
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    padding: 6px;
+  }
+}
+
+.settings-tree {
+  display: grid;
+  gap: 2px;
+  align-content: start;
+  min-width: 0;
+}
+
+/* The area row: a toggle, not a heading, because it folds. The marker a
+   <summary> draws is replaced by the chevron below so the glyph column lines up
+   with the page rows. */
+.settings-area-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--ink-muted);
+  list-style: none;
+  cursor: pointer;
+  border-radius: var(--radius-xs);
+}
+
+.settings-area-heading::-webkit-details-marker {
+  display: none;
+}
+
+.settings-area-heading:hover {
+  color: var(--ink);
+  background: var(--surface-2);
+}
+
+.settings-area[open] > .settings-area-heading {
+  color: var(--ink);
+}
+
+.settings-pages {
+  display: grid;
+  gap: 1px;
+  margin: 0 0 4px;
+  padding: 0 0 0 8px;
+  list-style: none;
+}
+
+.settings-page {
+  display: block;
+  padding: 5px 8px;
+  font-size: 13px;
+  color: var(--ink-muted);
+  text-decoration: none;
+  border-radius: var(--radius-xs);
+}
+
+.settings-page:hover {
+  color: var(--ink);
+  background: var(--surface-2);
+}
+
+/* The open page, the same weight the reference gives its own aria-current row. */
+.settings-page.current {
+  color: var(--ink);
+  font-weight: 600;
+  background: var(--surface-3);
+}
+
+.settings-area-outside {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.settings-page-body {
+  min-width: 0;
+  min-height: 0;
+}
+
+/* The page a live section keeps, unchanged: its own pane, its own cards. The
+   .settings grid it used to sit in stacked every card in one column, and that is
+   now one page at a time. */
+.settings-page-body > .settings {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  min-height: 0;
+}
+
+/*
+ * A page whose feature is not built yet. It must look finished: a heading, a
+ * marker in the accent colour, one sentence, one link. Nothing here is a form, so
+ * nothing here can fail.
+ */
+.coming-soon .pane-head {
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+}
+
+.coming-soon-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--accent);
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.coming-soon .pane-note {
+  max-width: 52ch;
+}
+
+.coming-soon-tracker {
+  color: var(--ink-muted);
+}
+
+.coming-soon-link {
+  color: var(--accent);
+  font-weight: 600;
+  text-underline-offset: 2px;
+}
