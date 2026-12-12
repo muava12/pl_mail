@@ -277,6 +277,10 @@ function SetupForm({ onSignedIn, onUnreachable }: { onSignedIn: SignedIn; onUnre
           </label>
         </fieldset>
 
+        {/* Setup starts the import (#75), so the form says so: the next screen
+            fills while it is open, and nobody waits for an empty inbox. */}
+        <p className="auth-note">Your inbox starts importing as soon as the account is created.</p>
+
         {error ? (
           <p className="auth-error" role="alert">
             {error}

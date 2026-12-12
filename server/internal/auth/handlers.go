@@ -31,6 +31,12 @@ type Handler struct {
 	svc      Console
 	sessions *Sessions
 	maxBody  int64
+
+	// Import starts the first import of the account setup has just made. It is a
+	// field and not a Console method because the import is not part of this
+	// package: the caller passes imap.Runner.StartForUser, and a test that has no
+	// mail server leaves it nil.
+	Import func(ctx context.Context, userID int32) error
 }
 
 // NewHandler wires the service and the cookie sealer.
@@ -135,6 +141,18 @@ func (h *Handler) setup(w http.ResponseWriter, r *http.Request) {
 
 	if !h.signIn(w, r, user) {
 		return
+	}
+
+	// The inbox is empty until something fetches it, and a new owner never runs
+	// `plmail imap-import` by hand. Setup is the one moment the stored host, user
+	// and password are the ones this person just typed, so the first import starts
+	// here (#75). It must not fail the setup: the account is made either way, and a
+	// mail server that is down when the form is sent is a retry, not a broken
+	// installation.
+	if h.Import != nil {
+		if err := h.Import(r.Context(), user.ID); err != nil {
+			log.Printf("auth: start the first import for user %d: %v", user.ID, err)
+		}
 	}
 	writeJSON(w, http.StatusOK, sessionPayload{User: toUserPayload(user)})
 }

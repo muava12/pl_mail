@@ -423,6 +423,52 @@ button {
   font-style: italic;
 }
 
+/* ---------- first import (#75) ---------- */
+
+/* The strip that says what the first import is doing. It sits under the top bar
+   and pushes the panes down, so a mailbox that is still filling never looks like
+   a mailbox that is empty. It is not drawn at all once the ledger has closed. */
+
+.import-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  align-items: center;
+  padding: 9px 20px;
+  font-size: 13px;
+  color: var(--ink-muted);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.import-text {
+  margin: 0;
+}
+
+.import-bar {
+  flex: 1 1 140px;
+  height: 4px;
+  overflow: hidden;
+  background: var(--border);
+  border-radius: 999px;
+}
+
+.import-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width var(--motion-base) var(--ease-standard);
+}
+
+.import-strip-failed {
+  color: #a3341f;
+}
+
+.import-btn {
+  padding: 5px 12px;
+  font-size: 12.5px;
+}
+
 /* ---------- mail list card ---------- */
 
 .list {

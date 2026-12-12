@@ -259,10 +259,25 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 		},
 	}
 	attachments.Register(mux)
+	// The import that fills the inbox runs in this process, and it is the same
+	// sync.Importer the `plmail imap-import` subcommand runs over the client in
+	// internal/imap. Setup starts it (#75), and the two routes below are what the
+	// progress strip and its retry button read and call. Both resolve the mailbox
+	// from the session's own account, never from a parameter.
+	importer := &imap.Runner{Store: st}
+	importer.Register(mux, func(r *http.Request) (int32, bool) {
+		user, ok := sessionUser(r, sessions, authService)
+		if !ok {
+			return 0, false
+		}
+		return user.ID, true
+	})
 	// The browser signs in with a password and gets a sealed cookie; a mail
 	// client keeps using an app password on the JMAP surface above. Neither
 	// surface accepts the other's credential.
-	auth.NewHandler(authService, sessions).Register(mux)
+	authHandler := auth.NewHandler(authService, sessions)
+	authHandler.Import = importer.StartForUser
+	authHandler.Register(mux)
 	// The shell paints the signed-in person's appearance from their user row, and
 	// these are the routes the settings screen saves it with.
 	ui.SetAppearance(st.DB(), sessions).Register(mux)
