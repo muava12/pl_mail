@@ -284,3 +284,148 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/*
+ * Settings → Encryption (#137): the keyring a person stands up and opens, the
+ * keys it holds, and the recipients' keys and policies the send path settles
+ * against.
+ *
+ * The seven cards draw in the reference's order, and the ones this build carries
+ * are the status, the keys, and the recipients' keys: the write path's surface.
+ * A card the port defers draws its heading, its "coming soon" marker, and the one
+ * sentence that says what it will do, and nothing that can save, because the
+ * feature it would save is not here yet.
+ */
+.settings-encryption {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+
+.encryption-card-later .pane-head {
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+}
+
+.encryption-state {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.encryption-state-word {
+  font-weight: 600;
+}
+
+.encryption-form {
+  max-width: 46ch;
+}
+
+.encryption-form .auth-field textarea,
+.encryption-form .auth-field select {
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 14px;
+  color: inherit;
+  border: 1px solid var(--line, #ddd7cc);
+  border-radius: 9px;
+  background: var(--surface, #fff);
+}
+
+.encryption-form .auth-field textarea {
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  min-height: 72px;
+  resize: vertical;
+}
+
+.encryption-form .auth-field select {
+  appearance: auto;
+}
+
+/* The keys card: one row per key, the fingerprint first, because it is what a
+   person compares by hand, and the public half is what the copy button gives. */
+.encryption-keys {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-width: 52ch;
+}
+
+.encryption-key {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.encryption-key-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.encryption-key-fingerprint {
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+}
+
+/* The recipients' keys: one row per contact, the address and the three words
+   the send path settles, and the wrap they go in. */
+.encryption-contacts {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.encryption-contact {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.encryption-contact-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.encryption-contact-email {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.encryption-contact-policy {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.encryption-contact-policy .auth-field {
+  flex: 0 1 auto;
+  min-width: 118px;
+}
+
+.encryption-contact-policy .auth-field select {
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 13px;
+  color: inherit;
+  border: 1px solid var(--line, #ddd7cc);
+  border-radius: 9px;
+  background: var(--surface, #fff);
+}

@@ -114,14 +114,11 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   // screen that took its place is the enrolment and nothing else (Security.tsx).
   { slug: 'security', area: 'account', label: 'Security', status: 'live' },
   { slug: 'app-passwords', area: 'account', label: 'App passwords', status: 'live' },
-  {
-    slug: 'encryption',
-    area: 'account',
-    label: 'Encryption',
-    status: 'coming-soon',
-    summary: 'Your keys, S/MIME, and whether a message arrived scrambled.',
-    ticket: PORT_TRACKER,
-  },
+  // The write path's surface (#137): the keyring a person stands up and opens,
+  // the keys it holds, and the recipients' keys and policies the send path
+  // settles against. The screen's other four cards are its hardening, and the
+  // screen says so on each.
+  { slug: 'encryption', area: 'account', label: 'Encryption', status: 'live' },
 
   // General.
   {

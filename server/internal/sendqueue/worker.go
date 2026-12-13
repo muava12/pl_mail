@@ -29,6 +29,13 @@ type Worker struct {
 	// Decrypt opens an account's stored credential. Nil means the reference's
 	// enc:v1 format via APP_ENCRYPTION_KEY; a test can pass its own.
 	Decrypt func(string) (string, error)
+
+	// Seal decides what a send goes out as and wraps it when its recipients'
+	// policies demand it, the write path's one place the bytes meet the keys.
+	// Nil means the send goes out as it was assembled, which is what an install
+	// without a keyring does, and a send whose seal is refused is marked
+	// failed with the refusal's word, not sent in the clear it must not be.
+	Seal func(ctx context.Context, p store.PendingSubmission, raw []byte) ([]byte, error)
 }
 
 // Result is what one pass did, so a caller can log or assert it.
@@ -103,6 +110,22 @@ func (w *Worker) RunOnce(ctx context.Context) (Result, error) {
 			_ = w.Store.MarkSubmissionFailed(ctx, p.MessageID, reasonAttachment)
 			result.Failed++
 			continue
+		}
+
+		// The seal, when the send carries one: the policy it settles and the wrap
+		// it puts on, decided against the recipients and keys the send carries
+		// now, not the bytes as they were built. A refusal is the row's word, and
+		// the send never goes out unsealed when its policy said it must not.
+		if w.Seal != nil {
+			sealed, sealErr := w.Seal(ctx, p, raw)
+			if sealErr != nil {
+				log.Printf("sendqueue: message %d will not be sealed (%s): %s",
+					p.MessageID, RefusalCode(sealErr), RefusalDetail(sealErr))
+				_ = w.Store.MarkSubmissionFailed(ctx, p.MessageID, RefusalCode(sealErr))
+				result.Failed++
+				continue
+			}
+			raw = sealed
 		}
 
 		cfg := smtp.Config{

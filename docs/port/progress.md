@@ -2,6 +2,12 @@
 
 One row per landed unit. Every row names the check that proved it. Times are WITA.
 
+## 2026-12-13
+
+| Unit | What landed | Check that proved it | Commit |
+| --- | --- | --- | --- |
+| T17b PGP write path (#137) | `mailcrypto` gains the write half: a keypair generated for the account's address (Ed25519 signing key, X25519 encryption subkey), locked and stored sealed under the person's encryption passphrase (`user_key.wrapped`, `address_key.token` sealed under the `KDF` of `user.passphrase_salt`); import of a key the person brings; the recipients' half on the frozen `contact_key` columns (`encrypt`, `sign`, `scheme`); and the seal step of the send queue, which settles the per-recipient policy at the moment of sending and wraps the message PGP/MIME (RFC 3156) or inline, signing inside the encryption when the plan says so. A send that must be encrypted or signed and cannot be is refused with the row's word (`no_key`, `locked`, `scheme`), never sent in the clear | `go test ./internal/mailcrypto/` (round trip: a generated key encrypts and decrypts; the signature checks as the sender's; the import comes back whole; the KDF root opens only its own key) + `go test ./internal/store/ ./internal/sendqueue/ -tags integration` (create/unlock/import against the frozen schema; the always-without-a-usable-key send is refused `no_key` and never reaches the transport; the auto fallback sends as written; the always-with-key send goes out PGP/MIME and opens under the recipient's key) + the Encryption screen's seven cards on the React settings tree | pending |
+
 ## 2026-12-10, unattended run
 
 | Unit | What landed | Check that proved it | Commit |
