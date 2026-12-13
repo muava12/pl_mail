@@ -247,6 +247,26 @@
   max-width: 52ch;
 }
 
+/* The password form sits under the same rule as the disable panel: one section
+   per promise the page makes, each with its own heading. */
+.two-factor-password {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.two-factor-password .pane-note {
+  max-width: 52ch;
+}
+
+.two-factor-password .settings-form {
+  width: 100%;
+  max-width: 46ch;
+}
+
 /* The codes: two columns where there is room, one on a phone. Monospace so a
    handwritten copy can be checked against it character by character. */
 .recovery-codes {

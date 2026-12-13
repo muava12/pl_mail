@@ -38,6 +38,14 @@ type fakeConsole struct {
 	// enrolmentBegins counts how often the enrolment panel asked for a QR, so the
 	// route's authorisation can be proved as well as its answer.
 	enrolmentBegins int
+
+	// The second step as Settings → Security reads it (#133): whether it is on,
+	// how many recovery codes are unspent, and how many password changes went
+	// through. twoFactorCode stays the one code the fake accepts, so disable and
+	// login are refused and accepted by the same value.
+	twoFactorOn     bool
+	recoveryCodes   int
+	passwordChanges int
 }
 
 // fakeHash is the stored password hash the fake console answers with. A session

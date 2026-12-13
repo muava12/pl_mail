@@ -20,6 +20,9 @@ type Console interface {
 	Login(ctx context.Context, in LoginInput) (User, error)
 	BeginTwoFactor(ctx context.Context, userID int32) (TwoFactorEnrolment, error)
 	ConfirmTwoFactor(ctx context.Context, userID int32, code string) ([]string, error)
+	TwoFactorStatus(ctx context.Context, userID int32) (TwoFactorStatus, error)
+	DisableTwoFactor(ctx context.Context, userID int32, code string) error
+	ChangePassword(ctx context.Context, userID int32, currentPassword, nextPassword string) (User, error)
 	UserByID(ctx context.Context, id int32) (User, error)
 	AppPasswords(ctx context.Context, userID int32) ([]AppPassword, error)
 	MintAppPassword(ctx context.Context, userID int32, name string) (AppPassword, string, error)
@@ -65,6 +68,13 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	// a session of its own.
 	mux.HandleFunc("POST /api/two-factor/begin", h.beginTwoFactor)
 	mux.HandleFunc("POST /api/two-factor/confirm", h.confirmTwoFactor)
+	// Settings → Security (#133): the state the screen reads on load, the disable
+	// that needs a current code, and the password change. The state is its own
+	// route because Begin stages a secret and clears a confirmation, so asking it
+	// whether the factor is on would switch it off.
+	mux.HandleFunc("GET /api/auth/twofactor", h.twoFactorStatus)
+	mux.HandleFunc("DELETE /api/auth/twofactor", h.disableTwoFactor)
+	mux.HandleFunc("POST /api/auth/password", h.changePassword)
 	mux.HandleFunc("GET /api/app-passwords", h.listAppPasswords)
 	mux.HandleFunc("POST /api/app-passwords", h.mintAppPassword)
 	mux.HandleFunc("DELETE /api/app-passwords/{id}", h.revokeAppPassword)
@@ -128,6 +138,13 @@ func toAccountPayload(a AccountSettings) accountPayload {
 		IMAP: accountServerPayload(a.IMAP),
 		SMTP: accountServerPayload(a.SMTP),
 	}
+}
+
+// twoFactorStatusPayload is Settings → Security's answer: whether the second step
+// is on, and how many recovery codes the account can still use.
+type twoFactorStatusPayload struct {
+	Enabled                bool `json:"enabled"`
+	RecoveryCodesRemaining int  `json:"recoveryCodesRemaining"`
 }
 
 // checkPayload is the Test connection answer. A refused login is a 200 with the
@@ -296,6 +313,82 @@ func (h *Handler) confirmTwoFactor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"recoveryCodes": codes})
+}
+
+// twoFactorStatus is what the Security screen draws on load. It never stages
+// anything, so a page that asks cannot change the setting it is asking about.
+func (h *Handler) twoFactorStatus(w http.ResponseWriter, r *http.Request) {
+	user, ok := h.requireUser(w, r)
+	if !ok {
+		return
+	}
+
+	status, err := h.svc.TwoFactorStatus(r.Context(), user.ID)
+	if err != nil {
+		h.serverError(w, "read two-factor state", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, twoFactorStatusPayload(status))
+}
+
+// disableTwoFactor turns the second step off after a current code. It answers the
+// state the server now has, so the screen draws an answer instead of assuming one.
+func (h *Handler) disableTwoFactor(w http.ResponseWriter, r *http.Request) {
+	user, ok := h.requireUser(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Code string `json:"code"`
+	}
+	if !h.decode(w, r, &body) {
+		return
+	}
+
+	switch err := h.svc.DisableTwoFactor(r.Context(), user.ID, body.Code); {
+	case errors.Is(err, ErrNoSecondFactor):
+		writeError(w, http.StatusConflict, "Two-step sign-in is not on for this account.")
+	case err != nil:
+		h.formError(w, "disable two-step sign-in", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, twoFactorStatusPayload(TwoFactorStatus{Enabled: false}))
+}
+
+// changePassword is the signed-in person's own change. The new hash ends every
+// cookie that was minted for the old one, this browser's included, so the route
+// mints one for the hash it just wrote: the person stays signed in where they
+// stand and every other session stops answering on its next request.
+func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {
+	user, ok := h.requireUser(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		CurrentPassword string `json:"currentPassword"`
+		NewPassword     string `json:"newPassword"`
+	}
+	if !h.decode(w, r, &body) {
+		return
+	}
+
+	changed, err := h.svc.ChangePassword(r.Context(), user.ID, body.CurrentPassword, body.NewPassword)
+	switch {
+	case errors.Is(err, ErrWrongPassword):
+		// A 400 and not a 401: the session is fine, the field is not. A 401 here
+		// would tell the shell the person is signed out, and draw the login form
+		// over a screen that is still signed in.
+		writeError(w, http.StatusBadRequest, "That is not your current password.")
+		return
+	case err != nil:
+		h.formError(w, "change password", err)
+		return
+	}
+
+	if !h.signIn(w, r, changed) {
+		return
+	}
+	writeJSON(w, http.StatusOK, sessionPayload{User: toUserPayload(changed)})
 }
 
 // logout clears the cookie. The cookie is the session, so there is no server
