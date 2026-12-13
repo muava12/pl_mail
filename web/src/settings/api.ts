@@ -203,7 +203,7 @@ export type FilterCondition = {
 }
 
 export type FilterAction = {
-  type: 'moveToFolder' | 'markRead' | 'applyLabel'
+  type: 'moveToFolder' | 'markRead' | 'applyLabel' | 'trash'
   mailboxId?: number
   labelId?: number
 }

@@ -10,8 +10,8 @@ import {
 
 /**
  * Settings → Filters. A rule matches arriving mail on its sender, its subject or
- * the fact that it carries an attachment, and files it, marks it read or labels
- * it.
+ * the fact that it carries an attachment, and files it, marks it read, labels it
+ * or discards it into the account's trash.
  *
  * The rule is stored in the frozen schema's mail_rule row and evaluated by the
  * same code that runs during the import, so a filter saves here and files the next
@@ -31,6 +31,7 @@ type Draft = {
   attachment: '' | 'yes' | 'no'
   moveTo: number
   markRead: boolean
+  trash: boolean
   labelId: number
 }
 
@@ -41,6 +42,7 @@ const EMPTY: Draft = {
   attachment: '',
   moveTo: 0,
   markRead: false,
+  trash: false,
   labelId: 0,
 }
 
@@ -61,6 +63,7 @@ function draftOf(rule: FilterRule): Draft {
           : 'no',
     moveTo: move?.mailboxId ?? 0,
     markRead: actions.some((action) => action.type === 'markRead'),
+    trash: actions.some((action) => action.type === 'trash'),
     labelId: label?.labelId ?? 0,
   }
 }
@@ -82,6 +85,7 @@ function ruleOf(draft: Draft): {
   const actions: FilterAction[] = []
   if (draft.moveTo) actions.push({ type: 'moveToFolder', mailboxId: draft.moveTo })
   if (draft.markRead) actions.push({ type: 'markRead' })
+  if (draft.trash) actions.push({ type: 'trash' })
   if (draft.labelId) actions.push({ type: 'applyLabel', labelId: draft.labelId })
 
   return {
@@ -278,6 +282,16 @@ export function Filters() {
           <span>Mark it read</span>
         </label>
 
+        <label className="appearance-choice">
+          <input
+            type="checkbox"
+            checked={draft.trash}
+            onChange={(event) => setDraft({ ...draft, trash: event.target.checked })}
+            data-testid="filter-trash"
+          />
+          <span>Discard it</span>
+        </label>
+
         <div className="composer-actions">
           <button
             type="button"
@@ -348,6 +362,7 @@ function describe(rule: FilterRule): string {
   for (const action of rule.actions ?? []) {
     if (action.type === 'moveToFolder') actions.push('file it')
     if (action.type === 'markRead') actions.push('mark it read')
+    if (action.type === 'trash') actions.push('discard it')
     if (action.type === 'applyLabel') actions.push('label it')
   }
   const when = parts.length > 0 ? `when ${parts.join(' and ')}` : 'always'
