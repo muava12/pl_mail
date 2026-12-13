@@ -29,6 +29,12 @@ type MessageRow struct {
 	SeenAt         *time.Time
 	StarredAt      *time.Time
 	Flags          []byte // the json column: the IMAP mirror of $draft/$answered
+	// What the message is wrapped in and what checking its signature found.
+	// Null for a plain message and for one no check has run on, which is the
+	// one distinction the frozen schema makes (SignatureState's own docblock).
+	Crypto         *string
+	SignatureState *string
+	Signer         *string
 }
 
 // messagesByIDQuery is the Email/get read. It is scoped to the account, so a
@@ -40,7 +46,7 @@ type MessageRow struct {
 const messagesByIDQuery = `
 	SELECT id, thread_id, subject, from_address, from_name, to_addresses,
 	       received_at, sent_at, created_at, preview, has_attachments,
-	       seen_at, starred_at, flags
+	       seen_at, starred_at, flags, crypto, signature_state, signer
 	  FROM message
 	 WHERE account_id = $1 AND id = ANY($2)
 	 ORDER BY id`
@@ -64,7 +70,8 @@ func (s *Store) MessagesByID(ctx context.Context, accountID int32, ids []int32) 
 		var m MessageRow
 		if err := rows.Scan(&m.ID, &m.ThreadID, &m.Subject, &m.FromAddress, &m.FromName,
 			&m.ToAddresses, &m.ReceivedAt, &m.SentAt, &m.CreatedAt, &m.Preview,
-			&m.HasAttachments, &m.SeenAt, &m.StarredAt, &m.Flags); err != nil {
+			&m.HasAttachments, &m.SeenAt, &m.StarredAt, &m.Flags,
+			&m.Crypto, &m.SignatureState, &m.Signer); err != nil {
 			return nil, err
 		}
 		messages = append(messages, m)

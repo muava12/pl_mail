@@ -72,9 +72,10 @@ func (s *Store) SaveMessage(ctx context.Context, mailboxID, accountID int32, uid
 			mailbox_id, account_id, imap_uid, message_id, subject, from_address, from_name,
 			to_addresses, cc_addresses, in_reply_to, thread_references, body_text, body_html,
 			body_html_safe, preview, preview_key, headers, size, rfc822_size, has_attachments,
-			received_at, sent_at, flags, cancelled, created_at, updated_at, synced_at)
+			received_at, sent_at, flags, cancelled, created_at, updated_at, synced_at,
+			crypto, signature_state, signer)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$18,$19,$20,
-		        $20,'[]'::json,false, now(), now(), now())
+		        $20,'[]'::json,false, now(), now(), now(), $21,$22,$23)
 		ON CONFLICT (mailbox_id, imap_uid) DO UPDATE SET
 			subject = EXCLUDED.subject,
 			message_id = EXCLUDED.message_id,
@@ -96,13 +97,20 @@ func (s *Store) SaveMessage(ctx context.Context, mailboxID, accountID int32, uid
 			has_attachments = EXCLUDED.has_attachments,
 			received_at = EXCLUDED.received_at,
 			sent_at = EXCLUDED.sent_at,
+			-- The check is re-run on a replay like the preview is: the keys the
+			-- person holds may have changed since the first pass, and a message is
+			-- not the richer for keeping a stale verdict.
+			crypto = EXCLUDED.crypto,
+			signature_state = EXCLUDED.signature_state,
+			signer = EXCLUDED.signer,
 			updated_at = now(),
 			synced_at = now()
 		RETURNING id`,
 		mailboxID, accountID, uid, nullIfEmpty(p.MessageID), nullIfEmpty(p.Subject),
 		nullIfEmpty(p.FromAddress), nullIfEmpty(p.FromName), to, cc, inReply, refs,
 		nullIfEmpty(p.Text), nullIfEmpty(p.HTML), nullIfEmpty(p.BodyHTMLSafe),
-		preview, previewKey, headers, p.Size, p.HasAttachments, received).Scan(&id)
+		preview, previewKey, headers, p.Size, p.HasAttachments, received,
+		nullIfEmpty(p.Crypto), nullIfEmpty(p.SignatureState), nullIfEmpty(p.Signer)).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("save message uid %d: %w", uid, err)
 	}

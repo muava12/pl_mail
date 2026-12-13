@@ -13,6 +13,7 @@ import { ApiError } from '../auth/api'
 import { useCompose } from '../compose/Composer'
 import { readThread, type ThreadAnswer } from '../mail/api'
 import { formatRowDate, senderInitial, senderShade } from './MailRow'
+import { signatureOf } from './signature'
 import { ThreadView, type ThreadMessage } from './ThreadView'
 
 /** One answer message in the shape the framed document draws. */
@@ -27,6 +28,12 @@ export function threadMessages(answer: ThreadAnswer, now = new Date()): ThreadMe
     bodyHtml: '',
     color: senderShade(message.senderAddress),
     initials: senderInitial(message.sender, message.senderAddress),
+    signature: signatureOf({
+      fromAddress: message.senderAddress,
+      crypto: message.crypto,
+      signatureState: message.signatureState,
+      signer: message.signer,
+    }),
   }))
 }
 

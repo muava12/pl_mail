@@ -37,6 +37,14 @@ export type ThreadHeader = {
   receivedAt: string
   unread: boolean
   subject: string
+  /**
+   * What the server recorded when it ingested the message: the PGP wrapping it
+   * found, what checking the signature concluded, and the signing key. All null
+   * for a plain or unsigned message, and for one no check has run on yet.
+   */
+  crypto: string | null
+  signatureState: string | null
+  signer: string | null
 }
 
 export type ThreadAnswer = {
@@ -76,7 +84,10 @@ export function listFolder(folderId: string, signal?: AbortSignal): Promise<Inbo
   return read<InboxAnswer>(`/api/mail/list?mailbox=${encodeURIComponent(folderId)}`, signal)
 }
 
-/** One thread's headers. Bodies are not ported yet, so the view draws none. */
+/**
+ * One thread's headers, and what checking each message's signature found.
+ * Bodies are not ported yet, so the view draws none.
+ */
 export function readThread(threadId: string, signal?: AbortSignal): Promise<ThreadAnswer> {
   return read<ThreadAnswer>(`/api/mail/thread?threadId=${encodeURIComponent(threadId)}`, signal)
 }

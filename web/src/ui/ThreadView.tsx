@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { ComposeMode } from '../compose/api'
 import { Icons } from './icons'
+import type { SignatureVerdict } from './signature'
 
 // One message in a thread, in the shape the reference renders inside its framed
 // document (templates/mail/_frame_document.html.twig, _thread_message.html.twig):
@@ -18,6 +19,12 @@ export type ThreadMessage = {
   quoteHtml?: string
   color: string
   initials: string
+  /**
+   * What the server's signature check found, or null for a plain message. The
+   * badge is the only thing on the page that says a message is signed: the mail
+   * itself cannot draw it, or a forged message would draw it too.
+   */
+  signature: SignatureVerdict | null
 }
 
 type Props = {
@@ -47,6 +54,19 @@ function Message({
           <span className="message-meta">
             {message.fromAddress} → {message.to}
           </span>
+          {/* The badge belongs under the sender, not beside it: on a phone the
+              sender line has no width to spare for a second pill, and who
+              signed a message is read once, after who wrote it. */}
+          {message.signature ? (
+            <span
+              className={`message-signature is-${message.signature.state}`}
+              data-testid="message-signature"
+              data-state={message.signature.state}
+              title={message.signature.detail}
+            >
+              {message.signature.label}
+            </span>
+          ) : null}
         </div>
         <time className="message-time">{message.receivedAt}</time>
         {/* The three answers a message can be given. They only seed the dock:

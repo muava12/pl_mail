@@ -33,6 +33,12 @@
   /* Depth belongs to shadows, structure to borders (better-ui). */
   --shadow-card: 0 1px 2px rgba(36, 34, 29, 0.04);
   --shadow-raise: 0 1px 1px rgba(36, 34, 29, 0.04), 0 4px 10px rgba(36, 34, 29, 0.06);
+  /* The two states a message's signature can be in, and the only two colours
+     this file had to invent: the reference reads them from Tailwind's emerald
+     and danger scales. Contrast is against the surface each theme sets, not
+     against white. */
+  --ok: #2f6b4f;
+  --alert: #9c3b2f;
   --ring: 0 0 0 3px rgba(134, 118, 78, 0.35);
   --row-y: 0.5rem;
   --shadow-card: 0 1px 2px rgba(36, 34, 29, 0.04);
@@ -55,6 +61,8 @@
   --accent-ink: #191710;
   --shadow-card: none;
   --row-unread: rgba(255, 255, 255, 0.05);
+  --ok: #79c9a0;
+  --alert: #e79a8d;
 }
 
 [data-theme='midnight'] {
@@ -71,6 +79,8 @@
   --accent-ink: #0b1020;
   --shadow-card: none;
   --row-unread: rgba(255, 255, 255, 0.06);
+  --ok: #7fd2a8;
+  --alert: #ff9f92;
 }
 
 /*
@@ -973,7 +983,11 @@ button {
 
 .message-who {
   display: flex;
+  flex: 1;
   flex-direction: column;
+  /* The column fills the room it has, so the recipients truncate instead of
+     running under the time; the badge then opts back out to its own width. */
+  align-items: stretch;
   min-width: 0;
 }
 
@@ -988,6 +1002,35 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* What the server's signature check found, under the sender line. A pill rather
+   than a sentence: the sender line has no room for either on a phone, and the
+   whole sentence is in the title. */
+.message-signature {
+  align-self: flex-start;
+  margin-top: 3px;
+  padding: 1px 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--ink-muted);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.message-signature.is-valid {
+  border-color: color-mix(in srgb, var(--ok) 40%, transparent);
+  background: color-mix(in srgb, var(--ok) 10%, transparent);
+  color: var(--ok);
+}
+
+.message-signature.is-invalid,
+.message-signature.is-key_changed {
+  border-color: color-mix(in srgb, var(--alert) 45%, transparent);
+  background: color-mix(in srgb, var(--alert) 10%, transparent);
+  color: var(--alert);
 }
 
 .message-time {

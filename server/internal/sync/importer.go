@@ -92,6 +92,10 @@ func (im *Importer) Run(ctx context.Context, mailboxID int32) error {
 		responder = &vacation.Responder{Store: im.Store}
 	}
 
+	// One signature check for the run, so the keys held for one sender are read
+	// once rather than once per message.
+	var signatures signCheck
+
 	validity, err := im.Source.UIDValidity(ctx)
 	if err != nil {
 		return fmt.Errorf("uid validity: %w", err)
@@ -154,6 +158,8 @@ func (im *Importer) Run(ctx context.Context, mailboxID int32) error {
 				cut := render.WithoutQuote(parsed.HTML)
 				parsed.Preview = mailparse.Preview(mailparse.TextFromHTML(cut), mailparse.PreviewLength)
 			}
+
+			signatures.apply(ctx, im, ledger.AccountID, &parsed)
 
 			messageID, err := im.Store.SaveMessage(ctx, mailboxID, ledger.AccountID, uid, parsed)
 			if err != nil {
