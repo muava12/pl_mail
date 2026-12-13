@@ -84,10 +84,24 @@ func (s Summariser) Summarise(ctx context.Context, turns []Turn) (Summary, error
 		return Summary{}, err
 	}
 
-	answer, err := client.Chat(ctx, s.Config.ChatModel, []Message{
+	messages := []Message{
 		{Role: "system", Content: summaryPrompt},
 		{Role: "user", Content: transcript},
-	})
+	}
+
+	// A transcript that had to be cut is the long answer, and a long answer is
+	// what a proxy in front of the model cuts off: it sees a POST that says
+	// nothing for a hundred seconds and closes it, which arrives here as a
+	// timeout with no model at the other end of it. So the cut threads are asked
+	// for token by token, and the whole thread — one or two hundred words, one
+	// round trip — is asked for whole. Same Answer either way; nothing below this
+	// line knows which was used.
+	var answer Answer
+	if IsPartial(transcript) {
+		answer, err = client.ChatStream(ctx, s.Config.ChatModel, messages, nil)
+	} else {
+		answer, err = client.Chat(ctx, s.Config.ChatModel, messages)
+	}
 	if err != nil {
 		return Summary{}, err
 	}

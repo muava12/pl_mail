@@ -60,15 +60,16 @@ func (s Store) Load(ctx context.Context) (Config, error) {
 
 	var (
 		baseURL, token, chat, embed *string
+		provider                    *string
 		minSimilarity               *float64
 		instruction                 *string
 	)
 	err := s.Src.QueryRow(ctx, `
-		SELECT is_enabled, base_url, api_token, chat_model, embedding_model,
+		SELECT is_enabled, provider, base_url, api_token, chat_model, embedding_model,
 		       search_enabled, summary_enabled, semantic_min_similarity,
 		       search_query_instruction
 		FROM ai_settings ORDER BY singleton LIMIT 1`).
-		Scan(&cfg.Enabled, &baseURL, &token, &chat, &embed,
+		Scan(&cfg.Enabled, &provider, &baseURL, &token, &chat, &embed,
 			&cfg.SearchEnabled, &cfg.SummaryEnabled, &minSimilarity, &instruction)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return cfg, nil
@@ -77,6 +78,11 @@ func (s Store) Load(ctx context.Context) (Config, error) {
 		return Config{}, fmt.Errorf("load ai settings: %w", err)
 	}
 
+	// The column defaults to 'ollama' in the frozen schema, which is the
+	// reference's first dialect. A row that says so is not a mistake here: it is
+	// a row nobody has saved a dialect into yet, and the screen shows it as the
+	// choice it currently is.
+	cfg.Provider = Provider(deref(provider)).orDefault()
 	cfg.BaseURL = deref(baseURL)
 	cfg.ChatModel = deref(chat)
 	cfg.EmbeddingModel = deref(embed)
@@ -140,16 +146,16 @@ func (s Store) Save(ctx context.Context, cfg Config, apiKey *string) error {
 		minSimilarity = DefaultMinSimilarity
 	}
 
-	// provider is 'openai' because that is the dialect this client speaks. The
-	// column has a default of 'ollama' for the reference's first dialect, and a
-	// row that says ollama while this server sends /chat/completions would be a
-	// lie the next reader has to discover.
+	// provider is written from the row's own answer rather than hardcoded. It was
+	// 'openai' while there was one dialect; with two, a save that forgot it would
+	// silently move an Ollama installation onto /chat/completions and report the
+	// 404 that followed as a wrong model name.
 	_, err := s.Src.Exec(ctx, `
 		INSERT INTO ai_settings
 			(singleton, is_enabled, provider, base_url, api_token, chat_model, embedding_model,
 			 search_enabled, summary_enabled, semantic_min_similarity, search_query_instruction,
 			 created_at, updated_at)
-		VALUES (1, $1, 'openai', $2, $3, $4, $5, $6, $7, $8, $9, now(), now())
+		VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now(), now())
 		ON CONFLICT (singleton) DO UPDATE SET
 			is_enabled = EXCLUDED.is_enabled,
 			provider = EXCLUDED.provider,
@@ -162,9 +168,9 @@ func (s Store) Save(ctx context.Context, cfg Config, apiKey *string) error {
 			semantic_min_similarity = EXCLUDED.semantic_min_similarity,
 			search_query_instruction = EXCLUDED.search_query_instruction,
 			updated_at = now()`,
-		cfg.Enabled, nullable(cfg.BaseURL), sealed, nullable(cfg.ChatModel),
-		nullable(cfg.EmbeddingModel), cfg.SearchEnabled, cfg.SummaryEnabled, minSimilarity,
-		exact(cfg.QueryInstruction))
+		cfg.Enabled, string(cfg.Provider.orDefault()), nullable(cfg.BaseURL), sealed,
+		nullable(cfg.ChatModel), nullable(cfg.EmbeddingModel), cfg.SearchEnabled,
+		cfg.SummaryEnabled, minSimilarity, exact(cfg.QueryInstruction))
 	if err != nil {
 		return fmt.Errorf("save ai settings: %w", err)
 	}

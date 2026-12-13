@@ -13,11 +13,14 @@ import test from 'node:test'
 
 import {
   DEFAULT_FORM,
+  PROVIDER_CHOICES,
+  addressField,
   addressIsUseable,
   featureOf,
   formOf,
   missingWords,
   prefsBody,
+  providersOf,
   saveIsReady,
   searchNotice,
   semanticLabel,
@@ -30,6 +33,7 @@ import {
 function config(overrides = {}) {
   return {
     enabled: false,
+    provider: 'openai',
     baseUrl: '',
     hasKey: false,
     chatModel: '',
@@ -143,6 +147,33 @@ test('semantic matches are labelled as such and counted', () => {
   assert.match(semanticLabel({ hits: [hit, { ...hit, messageId: 2 }] }), /2 matches by meaning/)
   assert.equal(semanticLabel({ hits: [] }), 'No matches by meaning.')
   assert.equal(hit.match, 'semantic')
+})
+
+test('the form carries the dialect, and a row with none means the compatible one', () => {
+  assert.equal(formOf(config({ provider: 'ollama' })).provider, 'ollama')
+  assert.equal(formOf(config({ provider: undefined })).provider, 'openai')
+  assert.equal(DEFAULT_FORM.provider, 'openai')
+  assert.deepEqual(
+    PROVIDER_CHOICES.map((choice) => choice.value),
+    ['openai', 'ollama'],
+  )
+})
+
+test('the select offers the server list, and its own two when the server sent none', () => {
+  assert.deepEqual(providersOf(config({ providers: [{ value: 'ollama', label: 'Ollama (its own API)' }] })), [
+    { value: 'ollama', label: 'Ollama (its own API)' },
+  ])
+  assert.deepEqual(
+    providersOf(config()).map((choice) => choice.value),
+    ['openai', 'ollama'],
+  )
+})
+
+test('the address field says what each dialect expects of it', () => {
+  assert.match(addressField('openai').label, /version segment/)
+  assert.match(addressField('openai').placeholder, /\/v1$/)
+  assert.match(addressField('ollama').label, /no \/v1/)
+  assert.match(addressField('ollama').placeholder, /:11434$/)
 })
 
 test('the person switches travel as two booleans', () => {

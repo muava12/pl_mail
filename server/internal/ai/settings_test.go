@@ -80,8 +80,9 @@ func settingsRow(cfg Config, sealedToken *string) []any {
 	base, chat, embed := cfg.BaseURL, cfg.ChatModel, cfg.EmbeddingModel
 	similarity := cfg.MinSimilarity
 	instruction := cfg.QueryInstruction
+	provider := string(cfg.Provider.orDefault())
 	return []any{
-		enabled, &base, sealedToken, &chat, &embed,
+		enabled, &provider, &base, sealedToken, &chat, &embed,
 		cfg.SearchEnabled, cfg.SummaryEnabled, &similarity, &instruction,
 	}
 }
@@ -109,9 +110,9 @@ func TestConfigRoundTripKeepsTheTokenSealed(t *testing.T) {
 	if source.execArgs == nil {
 		t.Fatal("no row was written")
 	}
-	sealed, ok := source.execArgs[2].(*string)
+	sealed, ok := source.execArgs[3].(*string)
 	if !ok || sealed == nil {
-		t.Fatalf("api_token argument is %T, want the sealed string", source.execArgs[2])
+		t.Fatalf("api_token argument is %T, want the sealed string", source.execArgs[3])
 	}
 	if *sealed == plaintext {
 		t.Fatal("the token was written in the clear")
@@ -173,8 +174,8 @@ func TestRoundTripOfAnEmptyFieldKeepsTheStoredToken(t *testing.T) {
 	if err := store.Save(t.Context(), cfg, nil); err != nil {
 		t.Fatalf("save: %v", err)
 	}
-	if source.execArgs[2] != (*string)(nil) {
-		t.Errorf("api_token argument = %v, want nil so the upsert keeps the stored one", source.execArgs[2])
+	if source.execArgs[3] != (*string)(nil) {
+		t.Errorf("api_token argument = %v, want nil so the upsert keeps the stored one", source.execArgs[3])
 	}
 }
 
@@ -271,5 +272,45 @@ func TestPrefsAreSubtractions(t *testing.T) {
 	prefs = prefs.Set(FeatureSearch, true)
 	if prefs.SearchOff {
 		t.Error("switching search back on left it stored as off")
+	}
+}
+
+func TestTheDialectIsStoredAndComesBack(t *testing.T) {
+	source := &memSource{}
+	store := Store{Src: source, Key: func() ([32]byte, error) { return testKey, nil }}
+
+	cfg := DefaultConfig()
+	cfg.Enabled = true
+	cfg.Provider = ProviderOllama
+	cfg.BaseURL = "http://192.168.1.9:11434"
+	if err := store.Save(t.Context(), cfg, nil); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+
+	// provider is the second argument: is_enabled, provider, base_url, …
+	if got, _ := source.execArgs[1].(string); got != string(ProviderOllama) {
+		t.Errorf("provider argument = %q, want %q", got, ProviderOllama)
+	}
+
+	source.row = settingsRow(cfg, nil)
+	loaded, err := store.Load(t.Context())
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if loaded.Provider != ProviderOllama {
+		t.Errorf("loaded provider = %q, want %q", loaded.Provider, ProviderOllama)
+	}
+
+	// A row saved with no dialect at all is the compatible one, which is what
+	// every row written before there were two meant.
+	unset := DefaultConfig()
+	unset.Provider = ""
+	source.row = settingsRow(unset, nil)
+	loaded, err = store.Load(t.Context())
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if loaded.Provider != ProviderOpenAI {
+		t.Errorf("loaded provider = %q, want %q for a row that names none", loaded.Provider, ProviderOpenAI)
 	}
 }

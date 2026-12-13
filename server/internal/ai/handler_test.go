@@ -130,6 +130,22 @@ func TestScreenSaysTheInstallationIsOffAndNeverPrintsTheToken(t *testing.T) {
 		t.Error("hasKey = true, want false: nothing is stored")
 	}
 
+	// The select is drawn from the server's list, so a dialect this release does
+	// not implement can never be chosen on a screen that does.
+	providers, _ := config["providers"].([]any)
+	if len(providers) != 2 {
+		t.Fatalf("providers = %v, want the two dialects", config["providers"])
+	}
+	for i, want := range []string{string(ProviderOpenAI), string(ProviderOllama)} {
+		entry, _ := providers[i].(map[string]any)
+		if value, _ := entry["value"].(string); value != want {
+			t.Errorf("providers[%d] = %q, want %q", i, value, want)
+		}
+		if label, _ := entry["label"].(string); label == "" {
+			t.Errorf("providers[%d] has no label to draw", i)
+		}
+	}
+
 	features, _ := body["features"].([]any)
 	if len(features) != 2 {
 		t.Fatalf("features = %d, want the two this port runs", len(features))
@@ -335,4 +351,74 @@ func TestProbeListsTheModelNames(t *testing.T) {
 		t.Errorf("models = %v, want the sorted list", models)
 	}
 	_ = server
+}
+
+func TestOperatorSavesTheDialectAndAnUnknownOneIsRefused(t *testing.T) {
+	repo := &fakeRepo{cfg: DefaultConfig(), hash: "hash-1", operator: true}
+	server, _, cookie := handlerUnderTest(t, repo, "hash-1")
+
+	status, body := call(t, server, cookie, http.MethodPut, "/api/settings/ai", map[string]any{
+		"enabled":   true,
+		"provider":  "ollama",
+		"baseUrl":   "http://192.168.1.9:11434",
+		"chatModel": "qwen3:8b",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (%v)", status, body)
+	}
+	if repo.savedConfig == nil || repo.savedConfig.Provider != ProviderOllama {
+		t.Fatalf("saved provider = %v, want the dialect the operator chose", repo.savedConfig)
+	}
+
+	// The screen reads the dialect back, because the form it draws depends on it:
+	// an Ollama's address is the root of its port and the other's carries /v1.
+	config, _ := body["config"].(map[string]any)
+	if provider, _ := config["provider"].(string); provider != string(ProviderOllama) {
+		t.Errorf("answer provider = %q, want %q", provider, ProviderOllama)
+	}
+
+	// A dialect nothing implements is refused here: stored, it would be a 404 the
+	// next summary would blame on the model name.
+	before := repo.savedConfig
+	status, body = call(t, server, cookie, http.MethodPut, "/api/settings/ai", map[string]any{
+		"enabled":  true,
+		"provider": "gemini",
+		"baseUrl":  "http://model.test/v1",
+	})
+	if status != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400 (%v)", status, body)
+	}
+	if message, _ := body["error"].(string); !strings.Contains(message, "OpenAI-compatible or Ollama") {
+		t.Errorf("error = %q, want it to name the two dialects there are", message)
+	}
+	if repo.savedConfig != before {
+		t.Error("an unknown dialect was written")
+	}
+}
+
+func TestProbeOfAnOllamaHostListsItsModels(t *testing.T) {
+	fake := newFakeOllama(t)
+	repo := &fakeRepo{cfg: fake.configured(), hash: "hash-1", operator: true}
+
+	mux := http.NewServeMux()
+	sessions := auth.NewSessions([32]byte{3: 9})
+	cookie := signedIn(t, sessions, "hash-1")
+	(&Handler{Repo: repo, Sessions: sessions, HTTP: &http.Client{}}).Register(mux)
+	probe := httptest.NewServer(mux)
+	defer probe.Close()
+
+	status, body := call(t, probe, cookie, http.MethodPost, "/api/settings/ai/test", nil)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	if reachable, _ := body["reachable"].(bool); !reachable {
+		t.Fatalf("reachable = false, want true (%v)", body)
+	}
+	models, _ := body["models"].([]any)
+	if len(models) != 2 || models[0] != "llama3.1:8b" {
+		t.Errorf("models = %v, want the Ollama host's own sorted list", models)
+	}
+	if fake.calls.Load() != 1 {
+		t.Errorf("the host was asked %d times, want once: one Test button press, one request", fake.calls.Load())
+	}
 }

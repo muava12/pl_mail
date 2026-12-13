@@ -1,12 +1,12 @@
 // Package ai is the port's one door to a language model.
 //
-// One configuration, one request format, two features: search by meaning over
-// the signed-in person's own mail, and a summary of one conversation. The
-// endpoint is any server that speaks the OpenAI request format — llama.cpp,
-// vLLM, LM Studio, LiteLLM, a hosted provider, Ollama under /v1 — because
-// /chat/completions and /embeddings are the part of that format all of them
-// implement. Reaching for anything past those two would work against one server
-// and be reported as broken by the rest.
+// One configuration, two features: search by meaning over the signed-in person's
+// own mail, and a summary of one conversation. The endpoint speaks one of two
+// dialects — the OpenAI request format (llama.cpp, vLLM, LM Studio, LiteLLM, a
+// hosted provider, Ollama under /v1) or Ollama's own API — and asks it three
+// things: a completion (whole or streamed), an embedding, and a model list. Those
+// three are what every one of those servers implements; reaching past them would
+// work against one server and be reported as broken by the rest.
 //
 // OFF BY DEFAULT, AND OFF IS A REAL STATE
 // ---------------------------------------
@@ -104,20 +104,91 @@ const (
 // in, which is also what a thread id that does not exist answers.
 var ErrNoThread = errors.New("ai: no such conversation")
 
+// Provider is which wire format a model host speaks.
+//
+// Two, because there are two that matter to somebody running their own mail
+// client, and they are two spellings of the same three requests rather than two
+// vendors. Ollama is the one whose own API is at the root of its port; the other
+// is the request shape OpenAI published, which nearly everything else has since
+// copied — llama.cpp's server, vLLM, LM Studio, LiteLLM, the hosted providers,
+// and Ollama itself under /v1.
+//
+// WHY "COMPATIBLE" AND NOT A LIST OF VENDORS. A list goes stale between releases
+// and refuses a server that works. What is being chosen is a wire format, and an
+// operator who knows their endpoint speaks it does not need this port to have
+// heard of it.
+type Provider string
+
+const (
+	// ProviderOpenAI is anything that answers /chat/completions, /embeddings and
+	// /models. It is also what an empty Provider means: that is what this port
+	// shipped before there were two, and a row written then named no dialect.
+	ProviderOpenAI Provider = "openai"
+
+	// ProviderOllama is Ollama's own API: /api/chat, /api/embed, /api/tags.
+	ProviderOllama Provider = "ollama"
+)
+
+// Providers is every dialect the settings screen offers, in the order it draws
+// them: the compatible one first, because it is the one almost everybody points
+// this at.
+var Providers = []Provider{ProviderOpenAI, ProviderOllama}
+
+// Label is what the screen calls this dialect.
+func (p Provider) Label() string {
+	switch p {
+	case ProviderOllama:
+		return "Ollama (its own API)"
+	case ProviderOpenAI:
+		return "OpenAI-compatible (/chat/completions)"
+	}
+	return string(p)
+}
+
+// Known reports whether this is a dialect this server speaks. It is asked at the
+// boundary, where a browser's value arrives, and the answer is a 400 rather than
+// a row that names a dialect nothing implements.
+func (p Provider) Known() bool {
+	switch p {
+	case "", ProviderOpenAI, ProviderOllama:
+		return true
+	}
+	return false
+}
+
+// orDefault is what a row with no dialect in it means.
+func (p Provider) orDefault() Provider {
+	if p == "" {
+		return ProviderOpenAI
+	}
+	return p
+}
+
+// Dialect is the client that speaks this wire format. An unknown provider answers
+// the compatible one, which is the only defensible fallback: it is what every
+// caller and every stored row meant before the second dialect existed.
+func (p Provider) Dialect() Dialect {
+	if p.orDefault() == ProviderOllama {
+		return ollamaDialect{}
+	}
+	return openAIDialect{}
+}
+
 // Config is the ai_settings singleton as this port reads it.
 //
 // The key is absent deliberately: it lives in key, unexported, so no answer and
 // no encoding can carry it to a browser by accident. WasKeySet says whether one
 // is stored, and the screen masks with that.
 type Config struct {
-	Enabled          bool    `json:"enabled"`
-	BaseURL          string  `json:"baseUrl"`
-	ChatModel        string  `json:"chatModel"`
-	EmbeddingModel   string  `json:"embeddingModel"`
-	SearchEnabled    bool    `json:"searchEnabled"`
-	SummaryEnabled   bool    `json:"summaryEnabled"`
-	MinSimilarity    float64 `json:"minSimilarity"`
-	QueryInstruction string  `json:"queryInstruction"`
+	Enabled          bool     `json:"enabled"`
+	Provider         Provider `json:"provider"`
+	BaseURL          string   `json:"baseUrl"`
+	ChatModel        string   `json:"chatModel"`
+	EmbeddingModel   string   `json:"embeddingModel"`
+	SearchEnabled    bool     `json:"searchEnabled"`
+	SummaryEnabled   bool     `json:"summaryEnabled"`
+	MinSimilarity    float64  `json:"minSimilarity"`
+	QueryInstruction string   `json:"queryInstruction"`
 
 	// HasKey is whether a token is stored. It is not the token.
 	HasKey bool `json:"hasKey"`
@@ -277,7 +348,7 @@ func (c Config) Endpoint() (*Client, error) {
 	if strings.TrimSpace(c.BaseURL) == "" {
 		return nil, fmt.Errorf("%w: no address is configured", ErrNotConfigured)
 	}
-	return &Client{BaseURL: c.BaseURL, Key: c.key}, nil
+	return &Client{BaseURL: c.BaseURL, Key: c.key, Provider: c.Provider.orDefault()}, nil
 }
 
 // ErrNotConfigured is returned where a caller needs a client and there is no

@@ -15,8 +15,23 @@
 
 export type AiFeatureName = 'search' | 'summary'
 
+/**
+ * Which wire format the endpoint speaks (#138).
+ *
+ * Two, and they are two spellings of the same three requests rather than two
+ * vendors: an Ollama's own API is at the root of its port, and everything else —
+ * llama.cpp, vLLM, LM Studio, LiteLLM, a hosted provider, Ollama itself under
+ * /v1 — answers the shape OpenAI published. The choice is stored with the
+ * address, because the same host can speak one at its root and the other under
+ * /v1.
+ */
+export type AiProvider = 'openai' | 'ollama'
+
 export type AiConfig = {
   enabled: boolean
+  provider: AiProvider
+  /** Every dialect the server speaks. Absent from an older server, hence the fallback. */
+  providers?: { value: AiProvider; label: string }[]
   baseUrl: string
   hasKey: boolean
   chatModel: string
@@ -73,6 +88,7 @@ export type AiSearchResult = {
 /** The endpoint form. The token is write-only, so it always starts empty. */
 export type AiForm = {
   enabled: boolean
+  provider: AiProvider
   baseUrl: string
   apiKey: string
   chatModel: string
@@ -87,6 +103,7 @@ export const SECRET_MASK = '••••••••'
 
 export const DEFAULT_FORM: AiForm = {
   enabled: false,
+  provider: 'openai',
   baseUrl: '',
   apiKey: '',
   chatModel: '',
@@ -100,6 +117,7 @@ export const DEFAULT_FORM: AiForm = {
 export function formOf(config: AiConfig): AiForm {
   return {
     enabled: config.enabled,
+    provider: config.provider ?? 'openai',
     baseUrl: config.baseUrl,
     apiKey: '',
     chatModel: config.chatModel,
@@ -107,6 +125,48 @@ export function formOf(config: AiConfig): AiForm {
     searchEnabled: config.searchEnabled,
     summaryEnabled: config.summaryEnabled,
     queryInstruction: config.queryInstruction,
+  }
+}
+
+/** The two dialects, in the order the screen offers them, with what each expects of the address. */
+export const PROVIDER_CHOICES: { value: AiProvider; label: string; address: string }[] = [
+  {
+    value: 'openai',
+    label: 'OpenAI-compatible (/chat/completions)',
+    address: 'The address with its version segment, usually ending in /v1',
+  },
+  {
+    value: 'ollama',
+    label: "Ollama (its own API)",
+    address: 'The root of the Ollama port, with no /v1 on the end',
+  },
+]
+
+/**
+ * The dialects the select offers.
+ *
+ * The server's own list where it sent one, because a screen with its own copy
+ * would offer a dialect a release behind it, or one nothing implements. The
+ * fallback is what an older server answered, and it is the two this screen was
+ * built with.
+ */
+export function providersOf(config: AiConfig): { value: AiProvider; label: string }[] {
+  const sent = config.providers
+  if (sent && sent.length > 0) return sent
+  return PROVIDER_CHOICES.map(({ value, label }) => ({ value, label }))
+}
+
+/** What the address field is called for this dialect, and the example in it. */
+export function addressField(provider: AiProvider): { label: string; placeholder: string } {
+  if (provider === 'ollama') {
+    return {
+      label: 'Base URL (the root of the port, with no /v1)',
+      placeholder: 'http://192.168.1.9:11434',
+    }
+  }
+  return {
+    label: 'Base URL (with its version segment, usually ending in /v1)',
+    placeholder: 'http://192.168.1.9:11434/v1',
   }
 }
 

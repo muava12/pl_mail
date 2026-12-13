@@ -55,18 +55,29 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/ai/search", h.search)
 }
 
+// providerAnswer is one dialect, as the select draws it.
+type providerAnswer struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+}
+
 // configAnswer is the server's configuration as the screen reads it.
 type configAnswer struct {
-	Enabled          bool     `json:"enabled"`
-	BaseURL          string   `json:"baseUrl"`
-	HasKey           bool     `json:"hasKey"`
-	ChatModel        string   `json:"chatModel"`
-	EmbeddingModel   string   `json:"embeddingModel"`
-	SearchEnabled    bool     `json:"searchEnabled"`
-	SummaryEnabled   bool     `json:"summaryEnabled"`
-	MinSimilarity    float64  `json:"minSimilarity"`
-	QueryInstruction string   `json:"queryInstruction"`
-	Missing          []string `json:"missing"`
+	Enabled  bool   `json:"enabled"`
+	Provider string `json:"provider"`
+	// Providers is every dialect this server speaks, so the select is drawn from
+	// the server's own list: a screen with its own copy would offer a dialect a
+	// release behind it, or one nothing implements.
+	Providers        []providerAnswer `json:"providers"`
+	BaseURL          string           `json:"baseUrl"`
+	HasKey           bool             `json:"hasKey"`
+	ChatModel        string           `json:"chatModel"`
+	EmbeddingModel   string           `json:"embeddingModel"`
+	SearchEnabled    bool             `json:"searchEnabled"`
+	SummaryEnabled   bool             `json:"summaryEnabled"`
+	MinSimilarity    float64          `json:"minSimilarity"`
+	QueryInstruction string           `json:"queryInstruction"`
+	Missing          []string         `json:"missing"`
 }
 
 // featureAnswer is one feature, its two switches, and why it cannot run.
@@ -93,6 +104,7 @@ type screenAnswer struct {
 // keeps the stored token, which is what a screen showing a mask needs.
 type configRequest struct {
 	Enabled          bool    `json:"enabled"`
+	Provider         string  `json:"provider"`
 	BaseURL          string  `json:"baseUrl"`
 	APIKey           string  `json:"apiKey"`
 	ChatModel        string  `json:"chatModel"`
@@ -158,6 +170,8 @@ func (h *Handler) answer(ctx context.Context, userID int32, operator bool) (scre
 		Operator: operator,
 		Config: configAnswer{
 			Enabled:          cfg.Enabled,
+			Provider:         string(cfg.Provider.orDefault()),
+			Providers:        providerChoices(),
 			BaseURL:          cfg.BaseURL,
 			HasKey:           cfg.HasKey,
 			ChatModel:        cfg.ChatModel,
@@ -212,8 +226,18 @@ func (h *Handler) write(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The dialect decides which paths every request gets, so a value nothing
+	// implements is refused here rather than stored and discovered by the next
+	// summary as a 404 the screen would blame on the model name.
+	provider := Provider(strings.TrimSpace(body.Provider)).orDefault()
+	if !provider.Known() {
+		writeError(w, http.StatusBadRequest, "That is not a dialect this server speaks: choose OpenAI-compatible or Ollama.")
+		return
+	}
+
 	cfg := Config{
 		Enabled:          body.Enabled,
+		Provider:         provider,
 		BaseURL:          strings.TrimSpace(body.BaseURL),
 		ChatModel:        strings.TrimSpace(body.ChatModel),
 		EmbeddingModel:   strings.TrimSpace(body.EmbeddingModel),
@@ -529,6 +553,15 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 
 func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"error": message})
+}
+
+// providerChoices is the dialects as the select draws them.
+func providerChoices() []providerAnswer {
+	out := make([]providerAnswer, 0, len(Providers))
+	for _, p := range Providers {
+		out = append(out, providerAnswer{Value: string(p), Label: p.Label()})
+	}
+	return out
 }
 
 // unique keeps the missing-field list free of a name both features share.
