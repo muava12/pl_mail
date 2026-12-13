@@ -6,9 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -42,11 +40,13 @@ type Answer struct {
 	CompletionTokens int
 }
 
-// Client talks to one endpoint that speaks the OpenAI request format.
+// Client talks to one endpoint, in whichever of the two dialects that endpoint
+// speaks.
 //
 // The address is used as typed, with the path appended, because it already
 // carries its version segment: not every server calls it /v1, and guessing one
-// on would break the ones that do not.
+// on would break the ones that do not. An Ollama's own API is at the root, and
+// the dialect is what decides which paths a request gets.
 type Client struct {
 	// HTTP is the client to use. Nil means one that never follows a redirect:
 	// every request here carries somebody's mail, and a 301 names an address it
@@ -55,6 +55,76 @@ type Client struct {
 
 	BaseURL string
 	Key     string
+
+	// Provider is which wire format to speak. Empty means ProviderOpenAI, which
+	// is what this port shipped before there were two dialects; see Config.Endpoint.
+	Provider Provider
+}
+
+// Wire is where one request goes and what it carries at the door.
+//
+// A value, and not the client, so a dialect can only build a request: it cannot
+// keep a connection, hold the address, or decide whether a redirect is followed.
+// Those three are one rule each, and they stay here where every dialect gets
+// them the same.
+type Wire struct {
+	BaseURL string
+	Key     string
+	HTTP    *http.Client
+}
+
+// Dialect is one wire format, as the two servers this port talks to spell it.
+//
+// The methods are this port's own vocabulary — a chat, a streamed chat, one
+// vector, a model list — and every dialect answers all four, because those four
+// are what the port asks for. So Searcher, Summariser and the Test button hold
+// *Client and never learn which of the two is underneath: a summary that timed
+// out is a summary that timed out, and both report it as one *Error with the
+// same sentence.
+//
+// A dialect translates shapes and nothing else. It does not own the key, the
+// redirect rule, the timeouts or the six error categories; it is handed those
+// through Wire and the client's methods.
+type Dialect interface {
+	Chat(ctx context.Context, w Wire, model string, messages []Message) (Answer, error)
+	ChatStream(ctx context.Context, w Wire, model string, messages []Message, onToken func(string)) (Answer, error)
+	Embed(ctx context.Context, w Wire, model, text string) ([]float32, error)
+	Models(ctx context.Context, w Wire) ([]string, error)
+}
+
+// dialect is the one this client was configured with.
+func (c *Client) dialect() Dialect { return c.Provider.Dialect() }
+
+// wire is this client's address, key and HTTP client, for one request.
+func (c *Client) wire() Wire {
+	return Wire{BaseURL: c.BaseURL, Key: c.Key, HTTP: c.HTTP}
+}
+
+// Chat asks for one completion, whole and not streamed.
+func (c *Client) Chat(ctx context.Context, model string, messages []Message) (Answer, error) {
+	return c.dialect().Chat(ctx, c.wire(), model, messages)
+}
+
+// ChatStream asks for the same completion token by token: onToken is called with
+// each piece as it arrives, and the whole answer comes back when the stream ends.
+//
+// It exists for the long answers. A POST that says nothing for a hundred seconds
+// is what a proxy in front of the model cuts off, and bytes that keep arriving
+// are what keeps it open; the caller gets the same Answer either way, so nothing
+// above this has to care which of the two it asked for.
+func (c *Client) ChatStream(ctx context.Context, model string, messages []Message, onToken func(string)) (Answer, error) {
+	return c.dialect().ChatStream(ctx, c.wire(), model, messages, onToken)
+}
+
+// Embed turns one piece of text into one vector.
+func (c *Client) Embed(ctx context.Context, model, text string) ([]float32, error) {
+	return c.dialect().Embed(ctx, c.wire(), model, text)
+}
+
+// Models asks the endpoint which models it offers, which is what the Test button
+// does.
+func (c *Client) Models(ctx context.Context) ([]string, error) {
+	return c.dialect().Models(ctx, c.wire())
 }
 
 // Kind is which of the five things went wrong. They are separate because each
@@ -118,9 +188,9 @@ func (e *Error) Error() string {
 func (e *Error) Unwrap() error { return e.Err }
 
 // client returns the HTTP client to use, and a fresh one is not built per call.
-func (c *Client) client() *http.Client {
-	if c.HTTP != nil {
-		return c.HTTP
+func (w Wire) client() *http.Client {
+	if w.HTTP != nil {
+		return w.HTTP
 	}
 	return defaultHTTP
 }
@@ -131,215 +201,57 @@ var defaultHTTP = &http.Client{
 }
 
 // endpoint is the address as typed, with the path on the end.
-func (c *Client) endpoint(path string) (string, error) {
-	base := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
+func (w Wire) endpoint(path string) (string, error) {
+	base := strings.TrimRight(strings.TrimSpace(w.BaseURL), "/")
 	if base == "" {
 		return "", fmt.Errorf("%w: no address is configured", ErrNotConfigured)
 	}
 	return base + path, nil
 }
 
-// Chat asks for one completion, whole and not streamed.
-func (c *Client) Chat(ctx context.Context, model string, messages []Message) (Answer, error) {
-	if strings.TrimSpace(model) == "" {
-		return Answer{}, fmt.Errorf("%w: no chat model is configured", ErrNotConfigured)
-	}
-	url, err := c.endpoint("/chat/completions")
-	if err != nil {
-		return Answer{}, err
-	}
-
-	payload := map[string]any{
-		"model":       model,
-		"messages":    scrubbed(messages),
-		"stream":      false,
-		"temperature": 0,
-	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return Answer{}, fmt.Errorf("ai: encode chat request: %w", err)
-	}
-
-	ctx, cancel := context.WithTimeout(ctx, chatTimeout)
-	defer cancel()
-
-	resp, err := c.post(ctx, url, body)
-	if err != nil {
-		return Answer{}, err
-	}
-	defer resp.Body.Close()
-
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return Answer{}, &Error{Kind: KindUnreachable, Err: err}
-	}
-	if resp.StatusCode != http.StatusOK {
-		return Answer{}, &Error{Kind: KindRefused, Status: resp.StatusCode, Detail: refusal(raw)}
-	}
-
-	var decoded struct {
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
-		Usage struct {
-			PromptTokens     int `json:"prompt_tokens"`
-			CompletionTokens int `json:"completion_tokens"`
-		} `json:"usage"`
-	}
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		return Answer{}, &Error{Kind: KindNotAnAPI, Err: err}
-	}
-	if len(decoded.Choices) == 0 || strings.TrimSpace(decoded.Choices[0].Message.Content) == "" {
-		return Answer{}, &Error{Kind: KindBadResponse, Detail: "the answer carried no text"}
-	}
-
-	return Answer{
-		Text:             strings.TrimSpace(decoded.Choices[0].Message.Content),
-		PromptTokens:     decoded.Usage.PromptTokens,
-		CompletionTokens: decoded.Usage.CompletionTokens,
-	}, nil
-}
-
-// Embed turns one piece of text into one vector.
-//
-// One input, one vector, and a server that answers anything other than exactly
-// one entry for one input has not done what was asked: taking the first of
-// several would store a vector against a piece of text it may not belong to.
-func (c *Client) Embed(ctx context.Context, model, text string) ([]float32, error) {
-	if strings.TrimSpace(model) == "" {
-		return nil, fmt.Errorf("%w: no embedding model is configured", ErrNotConfigured)
-	}
-	url, err := c.endpoint("/embeddings")
-	if err != nil {
-		return nil, err
-	}
-
-	body, err := json.Marshal(map[string]any{"model": model, "input": scrub(text)})
-	if err != nil {
-		return nil, fmt.Errorf("ai: encode embedding request: %w", err)
-	}
-
-	ctx, cancel := context.WithTimeout(ctx, embedTimeout)
-	defer cancel()
-
-	resp, err := c.post(ctx, url, body)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if err != nil {
-		return nil, &Error{Kind: KindUnreachable, Err: err}
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, &Error{Kind: KindRefused, Status: resp.StatusCode, Detail: refusal(raw)}
-	}
-
-	var decoded struct {
-		Data []struct {
-			Embedding []float64 `json:"embedding"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		return nil, &Error{Kind: KindNotAnAPI, Err: err}
-	}
-	if len(decoded.Data) != 1 || len(decoded.Data[0].Embedding) == 0 {
-		return nil, &Error{Kind: KindBadResponse, Detail: "the answer carried no single vector"}
-	}
-
-	vector := make([]float32, len(decoded.Data[0].Embedding))
-	for i, component := range decoded.Data[0].Embedding {
-		vector[i] = float32(component)
-	}
-	return vector, nil
-}
-
-// Models asks the endpoint which models it offers, which is what the Test
-// button does.
-//
-// A 404 is its own answer rather than a failure: not every server implements
-// the list, and one that does not can still write perfectly well.
-func (c *Client) Models(ctx context.Context) ([]string, error) {
-	url, err := c.endpoint("/models")
-	if err != nil {
-		return nil, err
-	}
-
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
-	defer cancel()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, fmt.Errorf("ai: build model list request: %w", err)
-	}
-	req.Header.Set("Accept", "application/json")
-	if c.Key != "" {
-		req.Header.Set("Authorization", "Bearer "+c.Key)
-	}
-
-	resp, err := c.client().Do(req)
-	if err != nil {
-		return nil, transportError(ctx, err)
-	}
-	defer resp.Body.Close()
-
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return nil, &Error{Kind: KindUnreachable, Err: err}
-	}
-
-	switch resp.StatusCode {
-	case http.StatusOK:
-	case http.StatusNotFound:
-		return nil, &Error{Kind: KindNoModelList, Status: resp.StatusCode}
-	default:
-		return nil, &Error{Kind: KindRefused, Status: resp.StatusCode, Detail: refusal(raw)}
-	}
-
-	var decoded struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		return nil, &Error{Kind: KindNotAnAPI, Err: err}
-	}
-
-	names := make([]string, 0, len(decoded.Data))
-	for _, entry := range decoded.Data {
-		if name := strings.TrimSpace(entry.ID); name != "" {
-			names = append(names, name)
-		}
-	}
-	sort.Strings(names)
-	return names, nil
-}
-
 // post sends one JSON body and translates the transport's failure into a
 // sentence. A status is not judged here; each caller reads its own.
-func (c *Client) post(ctx context.Context, url string, body []byte) (*http.Response, error) {
+//
+// Both dialects send through this, which is what keeps the token, the two Accept
+// and Content-Type headers and the no-redirect rule in one place: a second
+// spelling of them in the other dialect is how one of them quietly stops sending
+// the key.
+func (w Wire) post(ctx context.Context, url string, body []byte) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("ai: build request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	if c.Key != "" {
-		req.Header.Set("Authorization", "Bearer "+c.Key)
+	if w.Key != "" {
+		req.Header.Set("Authorization", "Bearer "+w.Key)
 	}
 
-	resp, err := c.client().Do(req)
+	resp, err := w.client().Do(req)
 	if err != nil {
 		return nil, transportError(ctx, err)
 	}
 	return resp, nil
 }
 
-// transportError is the reason a request never got an answer, in the two shapes
-// a person acts on differently.
+// get is the same, for the two model lists, which are the only reads.
+func (w Wire) get(ctx context.Context, url string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("ai: build request: %w", err)
+	}
+	req.Header.Set("Accept", "application/json")
+	if w.Key != "" {
+		req.Header.Set("Authorization", "Bearer "+w.Key)
+	}
+
+	resp, err := w.client().Do(req)
+	if err != nil {
+		return nil, transportError(ctx, err)
+	}
+	return resp, nil
+}
+
 func transportError(ctx context.Context, err error) error {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
 		return &Error{Kind: KindTimeout, Err: err}

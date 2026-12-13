@@ -30,16 +30,20 @@ import { ApiError } from '../auth/api'
 import { messageOf } from '../auth/AuthGate'
 import {
   DEFAULT_FORM,
+  PROVIDER_CHOICES,
   SECRET_MASK,
+  addressField,
   featureOf,
   formOf,
   missingWords,
+  providersOf,
   saveIsReady,
   switchDisabled,
   switchNote,
   whyUnusable,
   type AiFeatureName,
   type AiForm,
+  type AiProvider,
   type AiScreen,
 } from './ai'
 
@@ -117,6 +121,7 @@ export function Ai() {
         headers: json,
         body: JSON.stringify({
           enabled: form.enabled,
+          provider: form.provider,
           baseUrl: form.baseUrl,
           apiKey: form.apiKey,
           chatModel: form.chatModel,
@@ -205,9 +210,9 @@ export function Ai() {
         </h2>
       </div>
       <p className="pane-note">
-        Works with any server that speaks the OpenAI request format: a model on your own network, a
-        hosted provider, or Ollama behind <code>/v1</code>. Both features start off and stay off
-        until they are switched on here.
+        Works with two dialects: the OpenAI request format (a model on your own network, a hosted
+        provider, or Ollama behind <code>/v1</code>) and Ollama's own API. Both features start off
+        and stay off until they are switched on here.
       </p>
 
       {error ? (
@@ -261,11 +266,29 @@ export function Ai() {
           ) : null}
 
           <label className="composer-field">
-            <span>Base URL (with its version segment, usually ending in /v1)</span>
+            <span>Dialect</span>
+            <select
+              value={form.provider}
+              onChange={(event) => change('provider', event.target.value as AiProvider)}
+              data-testid="ai-provider"
+            >
+              {providersOf(screen.config).map((choice) => (
+                <option key={choice.value} value={choice.value}>
+                  {choice.label}
+                </option>
+              ))}
+            </select>
+            <span className="pane-note">
+              {PROVIDER_CHOICES.find((choice) => choice.value === form.provider)?.address}
+            </span>
+          </label>
+
+          <label className="composer-field">
+            <span>{addressField(form.provider).label}</span>
             <input
               value={form.baseUrl}
               onChange={(event) => change('baseUrl', event.target.value)}
-              placeholder="http://192.168.1.9:11434/v1"
+              placeholder={addressField(form.provider).placeholder}
               autoComplete="off"
               spellCheck={false}
               data-testid="ai-base-url"

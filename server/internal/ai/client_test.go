@@ -51,6 +51,22 @@ func newFakeEndpoint(t *testing.T) *fakeEndpoint {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		f.lastChatBody = body
 
+		// The same answer, in the shape the request asked for. A streamed call
+		// gets server-sent events, one delta of two or three words each, and the
+		// terminator: a client that reads only whole answers would fail here, and
+		// that is the point of driving the real client.
+		if streamed, _ := body["stream"].(bool); streamed {
+			w.Header().Set("Content-Type", "text/event-stream")
+			for _, delta := range deltaChunks(f.chatAnswer) {
+				event, _ := json.Marshal(map[string]any{
+					"choices": []any{map[string]any{"delta": map[string]any{"content": delta}}},
+				})
+				_, _ = w.Write([]byte("data: " + string(event) + "\n\n"))
+			}
+			_, _ = w.Write([]byte("data: [DONE]\n\n"))
+			return
+		}
+
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"choices": []any{map[string]any{"message": map[string]any{"content": f.chatAnswer}}},
@@ -87,6 +103,31 @@ func newFakeEndpoint(t *testing.T) *fakeEndpoint {
 	f.Server = httptest.NewServer(mux)
 	t.Cleanup(f.Close)
 	return f
+}
+
+// deltaChunks cuts an answer into the pieces a streamed call sends it in: two or
+// three words at a time, which is what makes reassembly a real step rather than
+// one chunk that happens to be the whole answer.
+func deltaChunks(answer string) []string {
+	words := strings.SplitAfter(answer, " ")
+	if len(words) < 2 {
+		return []string{answer}
+	}
+	chunks := make([]string, 0, len(words)/2+1)
+	for i := 0; i < len(words); i += 2 {
+		chunk := words[i]
+		if i+1 < len(words) {
+			chunk += words[i+1]
+		}
+		chunks = append(chunks, chunk)
+	}
+	return chunks
+}
+
+// client is one of these in the compatible dialect, as the settings screen would
+// build it.
+func (f *fakeEndpoint) client() *Client {
+	return &Client{BaseURL: f.baseURL(), Key: "secret-token", Provider: ProviderOpenAI}
 }
 
 // baseURL is the address as a person would type it, with the version segment.

@@ -185,14 +185,41 @@ func TestSettingsRoundTripThroughPostgres(t *testing.T) {
 		t.Errorf("ai_settings rows = %d, want 1", rows)
 	}
 
-	// provider is the dialect this client speaks, so a later reader is not told
-	// the row is an Ollama one.
+	// provider is the dialect the row names, and a row that names none is the
+	// compatible one — every row written before there were two dialects meant
+	// that. The column defaults to 'ollama' in the frozen schema, so a save that
+	// forgot to write it would silently move this installation onto Ollama's
+	// paths and report the 404 that followed as a bad model name.
 	var provider string
 	if err := tx.QueryRow(t.Context(), `SELECT provider FROM ai_settings`).Scan(&provider); err != nil {
 		t.Fatalf("read provider: %v", err)
 	}
-	if provider != "openai" {
-		t.Errorf("provider = %q, want openai", provider)
+	if provider != string(ProviderOpenAI) {
+		t.Errorf("provider = %q, want %q for a configuration that names no dialect", provider, ProviderOpenAI)
+	}
+
+	// And a row that does name one keeps it, both in the column and back through
+	// the screen's own read.
+	cfg.Provider = ProviderOllama
+	cfg.BaseURL = "http://192.168.1.9:11434"
+	if err := store.Save(t.Context(), cfg, nil); err != nil {
+		t.Fatalf("save as Ollama: %v", err)
+	}
+	if err := tx.QueryRow(t.Context(), `SELECT provider FROM ai_settings`).Scan(&provider); err != nil {
+		t.Fatalf("read provider: %v", err)
+	}
+	if provider != string(ProviderOllama) {
+		t.Errorf("provider = %q, want %q", provider, ProviderOllama)
+	}
+	loaded, err = store.Load(t.Context())
+	if err != nil {
+		t.Fatalf("load as Ollama: %v", err)
+	}
+	if loaded.Provider != ProviderOllama {
+		t.Errorf("loaded provider = %q, want %q", loaded.Provider, ProviderOllama)
+	}
+	if endpoint, err := loaded.Endpoint(); err != nil || endpoint.Provider != ProviderOllama {
+		t.Errorf("endpoint = %+v (%v), want the Ollama dialect", endpoint, err)
 	}
 }
 
