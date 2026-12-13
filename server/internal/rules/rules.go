@@ -2,9 +2,10 @@
 // what it asks for.
 //
 // The vocabulary is the reference's (src/Domain/Filter/FilterVocabulary.php), cut
-// to what #89 needs: a message is matched on its sender, its subject and whether
-// it carries an attachment, and a match can file the message, mark it read or put
-// a label on it. A stored rule says which comparison it makes by its key alone, so
+// to what #89 and #136 need: a message is matched on its sender, its subject
+// and whether it carries an attachment, and a match can file the message,
+// mark it read, put a label on it or send it to the account's trash. A stored
+// rule says which comparison it makes by its key alone, so
 // a wider vocabulary later is a new key and never a mode on an old one.
 //
 // One engine, not two: the import and every later sync call the same Apply, so a
@@ -35,6 +36,10 @@ const (
 	ActionMoveToFolder = "moveToFolder"
 	ActionMarkRead     = "markRead"
 	ActionApplyLabel   = "applyLabel"
+	// Trash is the reference's discard (RuleActionExecutor::TRASH): the message
+	// leaves for the account's trash mailbox, on the server too. It is not a
+	// permanent delete; that is the disposal screen's job, not a rule's.
+	ActionTrash = "trash"
 )
 
 // ErrBadRule is a rule this port cannot store or carry out. The message says
@@ -207,6 +212,10 @@ func ParseActions(raw []byte) ([]Action, error) {
 				return nil, fmt.Errorf("%w: applyLabel needs a label", ErrBadRule)
 			}
 			out = append(out, Action{Type: entry.Type, LabelID: entry.LabelID})
+		case ActionTrash:
+			// The target is the account's own trash mailbox, so the action carries
+			// nothing to check, like markRead.
+			out = append(out, Action{Type: entry.Type})
 		default:
 			return nil, fmt.Errorf("%w: %q is not an action this port carries out", ErrBadRule, entry.Type)
 		}
@@ -379,6 +388,18 @@ func (e *Engine) act(ctx context.Context, messageID int32, action Action) error 
 		return err
 	case ActionApplyLabel:
 		return e.store.AddMessageLabel(ctx, e.account, messageID, action.LabelID)
+	case ActionTrash:
+		// The reference pushes the whole move to the provider as one operation
+		// (LabelChangePropagator::trash: the IMAP \Trash folder, the Gmail TRASH
+		// label, the Graph Trash role, the JMAP $trash mailbox). This port files
+		// by the account's trash mailbox, and the filing is the same write as
+		// any move: one location row, out of the folder the message arrived in.
+		mailboxID, err := e.store.EnsureTrashMailbox(ctx, e.account)
+		if err != nil {
+			return err
+		}
+		_, err = e.store.MoveMessage(ctx, e.account, messageID, mailboxID)
+		return err
 	default:
 		return fmt.Errorf("%w: %q", ErrBadRule, action.Type)
 	}

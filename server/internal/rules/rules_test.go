@@ -82,19 +82,23 @@ func TestActionsParsed(t *testing.T) {
 	actions, err := ParseActions([]byte(`[
 		{"type":"moveToFolder","mailboxId":7},
 		{"type":"applyLabel","labelId":3},
-		{"type":"markRead"}
+		{"type":"markRead"},
+		{"type":"trash"}
 	]`))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	if len(actions) != 3 {
-		t.Fatalf("%d actions, want 3", len(actions))
+	if len(actions) != 4 {
+		t.Fatalf("%d actions, want 4", len(actions))
 	}
 	if actions[0].Type != ActionMoveToFolder || actions[0].MailboxID != 7 {
 		t.Fatalf("first action = %+v", actions[0])
 	}
 	if actions[1].LabelID != 3 || actions[1].Type != ActionApplyLabel {
 		t.Fatalf("second action = %+v", actions[1])
+	}
+	if actions[3].Type != ActionTrash {
+		t.Fatalf("fourth action = %+v, want trash", actions[3])
 	}
 
 	// A rule the reference wrote files by label. Its id is kept, so the engine can
