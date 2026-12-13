@@ -415,6 +415,10 @@ func runEmailGet(c methodCaller, account string, ids []string) ([]listMessage, e
 // are not ported yet (internal/jmap/mail/email.go:302-317 publishes no htmlBody),
 // so the answer carries the headers and an empty body, and the view prints no
 // invented text.
+//
+// The signature verdict rides along, because the browser has no keys: crypto,
+// signatureState and signer are what ingest recorded when it checked the message
+// (internal/mailcrypto), and null means plain, unsigned, or not checked yet.
 
 type threadMessage struct {
 	ID            string `json:"id"`
@@ -424,6 +428,12 @@ type threadMessage struct {
 	ReceivedAt    string `json:"receivedAt"`
 	Unread        bool   `json:"unread"`
 	Subject       string `json:"subject"`
+	// The signature verdict the server recorded at ingest, so the thread can say
+	// "signed by" rather than making the browser check a PGP signature it has no
+	// key for. Null means plain, unsigned, or not checked yet.
+	Crypto         *string `json:"crypto"`
+	SignatureState *string `json:"signatureState"`
+	Signer         *string `json:"signer"`
 }
 
 type threadAnswer struct {
@@ -481,9 +491,10 @@ func runThread(c methodCaller, account, threadID string) (threadAnswer, bool, er
 	}
 
 	emailArgs, err := json.Marshal(map[string]any{
-		"accountId":  account,
-		"ids":        thread.List[0].EmailIDs,
-		"properties": []string{"id", "subject", "from", "to", "receivedAt", "keywords"},
+		"accountId": account,
+		"ids":       thread.List[0].EmailIDs,
+		"properties": []string{"id", "subject", "from", "to", "receivedAt", "keywords",
+			"cryptoType", "signatureState", "signer"},
 	})
 	if err != nil {
 		return answer, false, err
@@ -494,12 +505,15 @@ func runThread(c methodCaller, account, threadID string) (threadAnswer, bool, er
 	}
 	var emails struct {
 		List []struct {
-			ID         string          `json:"id"`
-			Subject    *string         `json:"subject"`
-			From       []listAddress   `json:"from"`
-			To         []listAddress   `json:"to"`
-			ReceivedAt string          `json:"receivedAt"`
-			Keywords   map[string]bool `json:"keywords"`
+			ID             string          `json:"id"`
+			Subject        *string         `json:"subject"`
+			From           []listAddress   `json:"from"`
+			To             []listAddress   `json:"to"`
+			ReceivedAt     string          `json:"receivedAt"`
+			Keywords       map[string]bool `json:"keywords"`
+			CryptoType     *string         `json:"cryptoType"`
+			SignatureState *string         `json:"signatureState"`
+			Signer         *string         `json:"signer"`
 		} `json:"list"`
 	}
 	if err := remarshal(emailResult, &emails); err != nil {
@@ -516,7 +530,8 @@ func runThread(c methodCaller, account, threadID string) (threadAnswer, bool, er
 	sort.SliceStable(emails.List, func(i, j int) bool { return order[emails.List[i].ID] < order[emails.List[j].ID] })
 
 	for _, email := range emails.List {
-		message := threadMessage{ID: email.ID, ReceivedAt: email.ReceivedAt, Unread: !email.Keywords["$seen"]}
+		message := threadMessage{ID: email.ID, ReceivedAt: email.ReceivedAt, Unread: !email.Keywords["$seen"],
+			Crypto: email.CryptoType, SignatureState: email.SignatureState, Signer: email.Signer}
 		if email.Subject != nil {
 			message.Subject = *email.Subject
 			if answer.Subject == "" {

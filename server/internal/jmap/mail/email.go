@@ -313,6 +313,14 @@ func fullEmail(row store.MessageRow, mailboxIDs []string) map[string]any {
 		"receivedAt":    receivedAt(row),
 		"preview":       preview(row.Preview),
 		"hasAttachment": row.HasAttachments,
+		// plMail extensions, `urn:plmail:params:jmap:keys`, with the names the
+		// reference's mapper gives them (src/Jmap/Mapper/EmailMapper.php:142-145):
+		// what the message is wrapped in, and what checking the signature found.
+		// Null means plain, unsigned, or not checked, which the reference also
+		// does not tell apart on the wire.
+		"cryptoType":     row.Crypto,
+		"signatureState": row.SignatureState,
+		"signer":         row.Signer,
 	}
 }
 

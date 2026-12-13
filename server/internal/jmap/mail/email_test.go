@@ -53,10 +53,11 @@ func TestEmailObjectFullProperties(t *testing.T) {
 
 	got := marshal(t, emailObject(row, []string{"11", "12"}, nil))
 
-	want := `{"from":[{"email":"billing@example.com","name":"Billing"}],` +
+	want := `{"cryptoType":null,"from":[{"email":"billing@example.com","name":"Billing"}],` +
 		`"hasAttachment":true,"id":"42","keywords":{"$draft":true,"$seen":true},` +
 		`"mailboxIds":{"11":true,"12":true},"preview":"Hi Ana, the invoice is attached.",` +
-		`"receivedAt":"2026-12-10T06:03:04Z","subject":"Quarterly invoice","threadId":"7",` +
+		`"receivedAt":"2026-12-10T06:03:04Z","signatureState":null,"signer":null,` +
+		`"subject":"Quarterly invoice","threadId":"7",` +
 		`"to":[{"email":"ana@example.com","name":"Ana"},{"email":"bob@example.com","name":null}]}`
 
 	if got != want {
@@ -78,9 +79,10 @@ func TestEmailObjectSparseRow(t *testing.T) {
 
 	got := marshal(t, emailObject(row, nil, nil))
 
-	want := `{"from":null,"hasAttachment":false,"id":"1","keywords":{"$flagged":true},` +
-		`"mailboxIds":{},"preview":"","receivedAt":"2025-01-02T03:04:05Z","subject":null,` +
-		`"threadId":null,"to":null}`
+	want := `{"cryptoType":null,"from":null,"hasAttachment":false,"id":"1",` +
+		`"keywords":{"$flagged":true},"mailboxIds":{},"preview":"",` +
+		`"receivedAt":"2025-01-02T03:04:05Z","signatureState":null,"signer":null,` +
+		`"subject":null,"threadId":null,"to":null}`
 
 	if got != want {
 		t.Errorf("sparse object\n got: %s\nwant: %s", got, want)

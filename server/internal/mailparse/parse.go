@@ -59,6 +59,19 @@ type Parsed struct {
 	Size           int
 	HasAttachments bool
 	Parts          []Part
+	// Crypto is the PGP wrapping Parse found, or empty for a plain message. An
+	// encrypted or S/MIME message is not classified here yet.
+	Crypto string
+	// Signature carries the bytes to check when Crypto is a signed value. Parse
+	// does not verify: the key comes from the database, which Parse never reads
+	// (see internal/mailcrypto).
+	Signature *Signature
+	// SignatureState and Signer are what checking the signature concluded, and
+	// are set by the caller that holds the keys — the importer. Empty means the
+	// message is unsigned, or that no check ran, and the row keeps the NULL the
+	// frozen schema documents for both (migrations/Version20261013090000.php).
+	SignatureState string
+	Signer         string
 }
 
 // Parse reads raw bytes into Parsed. A message that cannot be read as MIME still
@@ -76,6 +89,13 @@ func Parse(raw []byte) (Parsed, error) {
 				p.Headers[strings.ToLower(k)] = vs[0]
 			}
 		}
+	}
+
+	// The PGP/MIME signature is read off the raw bytes before anything is
+	// decoded, because the signature covers the part as it arrived.
+	p.Signature = detectPGPSignature(p.Headers["content-type"], raw)
+	if p.Signature != nil {
+		p.Crypto = p.Signature.Crypto
 	}
 
 	mr, err := gomail.CreateReader(bytes.NewReader(raw))
@@ -104,6 +124,11 @@ func Parse(raw []byte) (Parsed, error) {
 		// A part with no Content-Type is text/plain by default. Treating an empty
 		// header as an attachment is how a mail client shows blank messages.
 		switch ct := ContentType(part.Header.Get("Content-Type")); ct {
+		case "application/pgp-signature":
+			// The signature is the wrapping, not something to open: the
+			// reference never offers it as an attachment
+			// (MessageCryptoDetector::isWrapping), and a reader that sees
+			// "signature.asc" concludes the mail is broken.
 		case "text/html":
 			if p.HTML == "" {
 				p.HTML = string(body)
@@ -134,6 +159,15 @@ func Parse(raw []byte) (Parsed, error) {
 			p.Parts = append(p.Parts, partRow)
 		}
 	}
+	// A clearsigned body is inline PGP: the block is in the text, not in a
+	// MIME structure of its own.
+	if p.Signature == nil {
+		if inline := detectInlineSignature(p.Text); inline != nil {
+			p.Signature = inline
+			p.Crypto = inline.Crypto
+		}
+	}
+
 	fillPreview(&p)
 	return p, nil
 }
