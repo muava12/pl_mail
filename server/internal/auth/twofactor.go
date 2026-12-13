@@ -190,6 +190,88 @@ func (s *Service) ConfirmTwoFactor(ctx context.Context, userID int32, code strin
 	return plain, nil
 }
 
+// TwoFactorStatus is what Settings → Security reads on load: whether the second
+// step is on, and how many recovery codes are still unspent.
+type TwoFactorStatus struct {
+	Enabled bool
+	// RecoveryCodesRemaining counts the codes the row still holds a digest of. A
+	// spent code is removed, so this is the number a person can still use.
+	RecoveryCodesRemaining int
+}
+
+// ErrNoSecondFactor means the account has no confirmed second factor, so there is
+// nothing to report and nothing to turn off.
+var ErrNoSecondFactor = errors.New("no second factor is on")
+
+// TwoFactorStatus answers a screen's question: is the second step on, and how
+// many recovery codes are left. It writes nothing.
+//
+// Read-only on purpose, and BeginTwoFactor is why. Begin exists for an enrolment
+// panel, and on an account that already has a factor it clears totp_confirmed_at
+// before it answers, which suspends the prompt until the new secret is proved. A
+// screen that called Begin to find out whether the factor was on would switch it
+// off by asking: the first page load after enabling it would leave the account on
+// its password alone, and nothing on that page would say so. The state has to be
+// readable without that side effect, so it is a SELECT and nothing else.
+func (s *Service) TwoFactorStatus(ctx context.Context, userID int32) (TwoFactorStatus, error) {
+	row, err := s.twoFactorState(ctx, userID)
+	if err != nil {
+		return TwoFactorStatus{}, err
+	}
+	// An enrolment nobody proved carries no codes yet, and a half-written row is
+	// not a second factor either, so both answer zero rather than a number that
+	// would promise codes the account cannot use.
+	if !row.Enabled() {
+		return TwoFactorStatus{Enabled: false}, nil
+	}
+	return TwoFactorStatus{Enabled: true, RecoveryCodesRemaining: len(row.BackupCodes)}, nil
+}
+
+// DisableTwoFactor turns the second step off for one account, after a current
+// TOTP code or an unspent recovery code.
+//
+// The code is spent before anything is cleared, in this order and not the other:
+// the code is the proof, so a disable that cannot prove one must leave the account
+// exactly as it was. Clearing first would let a wrong code turn the factor off,
+// which is the one thing this route has to refuse. The cost is that a clear which
+// fails after the spend needs the next code, which is what single use means.
+func (s *Service) DisableTwoFactor(ctx context.Context, userID int32, code string) error {
+	row, err := s.twoFactorState(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if !row.Enabled() {
+		return ErrNoSecondFactor
+	}
+	if strings.TrimSpace(code) == "" {
+		return &BadInput{"Enter a code from your authenticator app, or one of your recovery codes."}
+	}
+	if err := s.checkSecondFactor(ctx, userID, row, code); err != nil {
+		return err
+	}
+
+	// The step counter goes with the secret it counts: a code from the next
+	// enrolment has nothing to do with the one being removed here.
+	tag, err := s.db.Exec(ctx, `
+		UPDATE "user"
+		SET totp_secret = NULL,
+		    totp_confirmed_at = NULL,
+		    backup_codes = '[]'::jsonb,
+		    settings = COALESCE(settings, '{}'::jsonb) - '`+totpLastStepKey+`',
+		    updated_at = now()
+		WHERE id = $1 AND totp_confirmed_at IS NOT NULL`, userID)
+	if err != nil {
+		return fmt.Errorf("disable the second factor of user %d: %w", userID, err)
+	}
+	if tag.RowsAffected() != 1 {
+		// Another tab disabled it between the read and this write. The account is
+		// already where this call wanted it, so the sentence is about the state,
+		// not about a failure.
+		return ErrNoSecondFactor
+	}
+	return nil
+}
+
 // checkSecondFactor decides the code half of a password login: nothing to check
 // when the account has no second factor, otherwise a TOTP code or a recovery code.
 //

@@ -42,6 +42,16 @@ export type TwoFactorEnrolment = {
 }
 
 /**
+ * What Settings → Security reads on load (#133): whether the second step is on, and
+ * how many recovery codes the account can still use. Reading it stages nothing, so a
+ * page load cannot turn the factor off the way a call to begin would.
+ */
+export type TwoFactorStatus = {
+  enabled: boolean
+  recoveryCodesRemaining: number
+}
+
+/**
  * An answer the server refused. status is the HTTP code, message is the sentence to
  * show. twoFactorRequired marks the one refusal that is not a refusal: the password
  * was right and the account still needs its code.
@@ -130,5 +140,24 @@ export const api = {
     call<{ recoveryCodes: string[] }>('/api/two-factor/confirm', {
       method: 'POST',
       body: JSON.stringify({ code }),
+    }),
+
+  // The state the screen draws on load, read without staging a secret.
+  twoFactorStatus: () => call<TwoFactorStatus>('/api/auth/twofactor'),
+
+  // Off needs a current TOTP code or an unspent recovery code, and answers the
+  // state the account is in afterwards.
+  disableTwoFactor: (code: string) =>
+    call<TwoFactorStatus>('/api/auth/twofactor', {
+      method: 'DELETE',
+      body: JSON.stringify({ code }),
+    }),
+
+  // The signed-in person's own change. The server re-signs this browser and ends
+  // every session minted for the old password.
+  changePassword: (currentPassword: string, newPassword: string) =>
+    call<SessionState>('/api/auth/password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
     }),
 }

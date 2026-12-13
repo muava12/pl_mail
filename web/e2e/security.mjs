@@ -1,29 +1,32 @@
-// Browser proof for Settings → Security (#121).
+// Browser proof for Settings → Security (#121, #133).
 //
 //   node web/e2e/security.mjs
 //
-// PR #125 left this page as a Coming soon placeholder and #126 built the routes
-// behind it. This walks the page a person actually gets: the placeholder is gone,
-// the real screen is drawn at /settings/security, a whole enrolment runs end to
-// end, and the ten recovery codes are shown once and then are gone.
+// #126 built the routes behind this page, #131 drew the screen, and #133 gave it
+// the state route. This walks the page a person actually gets: the state on load is
+// the server's answer, a whole enrolment runs end to end, the ten recovery codes are
+// shown once, the factor is turned off again after a current code, and the password
+// is changed so that a session minted before the change stops working.
 //
 // What it asserts:
 //   1. /settings/security draws the Security screen, and no Coming soon page for
 //      it survives anywhere on the page;
-//   2. the screen says what it knows: a fresh load cannot read the setting, so it
-//      does not claim the factor is off;
+//   2. a fresh load says what the server says — off for an account with no second
+//      factor — instead of "not known here";
 //   3. Begin answers a QR image and the key to type, both from the server;
 //   4. a six-digit code computed from that key confirms the enrolment, and exactly
 //      ten recovery codes appear under the once-only sentence;
-//   5. dismissing the codes removes them from the page, and no reload brings them
-//      back — the state is `on` for this visit and the codes are gone;
-//   6. the disable panel asks for a current code and says why its button cannot
-//      work yet.
+//   5. dismissing the codes removes them from the page, and a reload draws the
+//      factor as on, which is the server's own state and not this visit's memory;
+//   6. turning it off needs a current code, and after it the reload says off;
+//   7. a password change goes through, this browser stays signed in across a
+//      reload, and a browser that signs in with the old password is refused.
 //
 // Env:
 //   GO_BASE      default http://127.0.0.1:18200
 //   SEC_EMAIL    default security-owner@plmail.test
 //   SEC_PASSWORD default security-password-1
+//   SEC_PASSWORD_NEW default security-password-2
 //
 // The account it makes is fresh, so run it against a stack whose database has no
 // users; setup answers 409 otherwise and the script says so.
@@ -34,6 +37,7 @@ import { chromium } from 'playwright'
 const BASE = process.env.GO_BASE ?? 'http://127.0.0.1:18200'
 const EMAIL = process.env.SEC_EMAIL ?? 'security-owner@plmail.test'
 const PASSWORD = process.env.SEC_PASSWORD ?? 'security-password-1'
+const NEW_PASSWORD = process.env.SEC_PASSWORD_NEW ?? 'security-password-2'
 
 const problems = []
 function check(name, ok, detail) {
@@ -60,14 +64,31 @@ function base32(input) {
 }
 
 /** RFC 6238, SHA-1, six digits, thirty seconds: what the server checks. */
-function totp(secret, period = 30, digits = 6) {
-  const counter = Math.floor(Date.now() / 1000 / period)
+function totpAt(secret, step, period = 30, digits = 6) {
   const message = Buffer.alloc(8)
-  message.writeBigUInt64BE(BigInt(counter))
+  message.writeBigUInt64BE(BigInt(step))
   const digest = createHmac('sha1', base32(secret)).update(message).digest()
   const offset = digest[digest.length - 1] & 0x0f
   const value = digest.readUInt32BE(offset) & 0x7fffffff
   return String(value % 10 ** digits).padStart(digits, '0')
+}
+
+/** The code for the window now. */
+function totp(secret) {
+  return totpAt(secret, Math.floor(Date.now() / 1000 / 30))
+}
+
+/**
+ * The code for the window after this one, waiting for it to arrive. A code is
+ * single use, so the digits that confirmed the enrolment cannot turn the factor off
+ * again: the next window is the first one nobody has spent.
+ */
+async function nextTotp(secret) {
+  const now = Math.floor(Date.now() / 1000 / 30)
+  const wait = 30 - (Math.floor(Date.now() / 1000) % 30) + 1
+  console.log(`  waiting ${wait}s for the next code window`)
+  await new Promise((resolve) => setTimeout(resolve, wait * 1000))
+  return totpAt(secret, now + 1)
 }
 
 const thrown = []
@@ -100,6 +121,14 @@ if (!setup.ok()) {
   process.exit(1)
 }
 
+// The state route is also read away from the screen, so the two apples are the
+// same one: what the page draws has to match the endpoint.
+async function serverStatus(status = 200) {
+  const answer = await context.request.get(`${BASE}/api/auth/twofactor`)
+  check(`GET /api/auth/twofactor answers ${status}`, answer.status() === status, `${answer.status()}`)
+  return answer.status() === 200 ? answer.json() : null
+}
+
 // 1. The placeholder is gone and the real screen is drawn.
 await page.goto(`${BASE}/settings/security`, { waitUntil: 'domcontentloaded' })
 await page.waitForSelector('[data-testid="security-screen"]', { timeout: 20000 })
@@ -120,16 +149,20 @@ await page.goto(`${BASE}/settings/profile`, { waitUntil: 'domcontentloaded' })
 await page.waitForSelector('[data-coming-soon="profile"]', { timeout: 20000 })
 check('another page keeps its placeholder', (await page.locator('[data-coming-soon="profile"]').count()) === 1)
 
-// 2. What the screen knows on a fresh load.
+// 2. What the screen knows on a fresh load: the server's answer, not a guess. An
+// account with no second factor reads off.
 await page.goto(`${BASE}/settings/security`, { waitUntil: 'domcontentloaded' })
-await page.waitForSelector('[data-testid="two-factor-status"]', { timeout: 20000 })
-const status = await page.locator('[data-testid="two-factor-status"]').innerText()
-check('the status says it cannot read the setting', status.includes('not known here'), status.split('\n')[0])
-check(
-  'the status does not claim the factor is off',
-  !/\boff\b/i.test(status.replace(/cannot read/gi, '')),
-  status.split('\n')[0],
+await page.waitForSelector('[data-testid="two-factor-state"]', { timeout: 20000 })
+const offNow = await serverStatus()
+check('the server says the factor is off before any enrolment', offNow?.enabled === false, JSON.stringify(offNow))
+await page.waitForFunction(
+  () => document.querySelector('[data-testid="two-factor-state"]')?.textContent?.includes('off'),
+  undefined,
+  { timeout: 20000 },
 )
+const offShown = await page.locator('[data-testid="two-factor-state"]').innerText()
+check('the screen says off, which is what the server says', /\boff\b/.test(offShown), offShown)
+check('the screen no longer says it cannot read the setting', !/not read yet/.test(offShown), offShown)
 
 // 3. Begin answers the QR and the key.
 await page.locator('[data-testid="two-factor-begin"]').click()
@@ -147,8 +180,7 @@ const secret = (await page.locator('[data-testid="two-factor-secret"]').innerTex
 check('the key to type is shown, and is base32', /^[A-Z2-7]{16,}$/.test(secret), `${secret.length} characters`)
 
 // 4. A real code confirms, and the ten codes appear once.
-const code = totp(secret)
-await page.locator('[data-testid="two-factor-code"]').fill(code)
+await page.locator('[data-testid="two-factor-code"]').fill(totp(secret))
 await page.locator('[data-testid="two-factor-confirm"]').click()
 await page.waitForSelector('[data-testid="two-factor-codes"]', { timeout: 20000 })
 
@@ -161,24 +193,7 @@ check(
 )
 check('the codes have a copy button', (await page.locator('[data-testid="two-factor-copy"]').count()) === 1)
 
-const afterConfirm = await page.locator('[data-testid="two-factor-status"]').innerText()
-check(
-  'the status says the factor is on, for this visit',
-  /on/i.test(afterConfirm.split('\n')[0]),
-  afterConfirm.split('\n')[0],
-)
-
-// 6. The disable panel asks for a code and says it cannot work yet.
-check(
-  'the disable panel asks for a current code',
-  (await page.locator('[data-testid="two-factor-disable-code"]').count()) === 1,
-)
-check(
-  'the disable button is off, not a submit that fails',
-  await page.locator('[data-testid="two-factor-disable"]').isDisabled(),
-)
-
-// 5. The codes go when the person says so, and a reload does not bring them back.
+// 5. The codes go when the person says so, and the reload draws the server's state.
 await page.locator('[data-testid="two-factor-codes-done"]').click()
 await page.waitForSelector('[data-testid="two-factor-codes"]', { state: 'detached', timeout: 5000 })
 check(
@@ -188,11 +203,95 @@ check(
 
 await page.reload({ waitUntil: 'domcontentloaded' })
 await page.waitForSelector('[data-testid="security-screen"]', { timeout: 20000 })
+await page.waitForFunction(
+  () => document.querySelector('[data-testid="two-factor-state"]')?.textContent?.includes('on'),
+  undefined,
+  { timeout: 20000 },
+)
 check('a reload does not show the codes again', (await page.locator('[data-testid="two-factor-codes"]').count()) === 0)
 check(
-  'a reload does not claim the factor is off',
-  (await page.locator('[data-testid="two-factor-status"]').innerText()).includes('not known here'),
+  'a reload draws the factor as on, which is the server state and not this visit',
+  /\bon\b/.test(await page.locator('[data-testid="two-factor-state"]').innerText()),
 )
+const onNow = await serverStatus()
+check('the server agrees it is on', onNow?.enabled === true, JSON.stringify(onNow))
+check(
+  'the screen counts the recovery codes the account still has',
+  (await page.locator('[data-testid="two-factor-codes-left"]').innerText()).includes(String(onNow?.recoveryCodesRemaining)),
+  String(onNow?.recoveryCodesRemaining),
+)
+
+// 6. Turning it off needs a current code, and the reload says off.
+check(
+  'the disable button waits for a code',
+  await page.locator('[data-testid="two-factor-disable"]').isDisabled(),
+)
+check(
+  'a wrong code is refused and leaves the factor on',
+  await (async () => {
+    await page.locator('[data-testid="two-factor-disable-code"]').fill('000000')
+    await page.locator('[data-testid="two-factor-disable"]').click()
+    await page.waitForSelector('.auth-error', { timeout: 20000 })
+    const still = await serverStatus()
+    return still?.enabled === true
+  })(),
+)
+
+await page.locator('[data-testid="two-factor-disable-code"]').fill(await nextTotp(secret))
+await page.locator('[data-testid="two-factor-disable"]').click()
+await page.waitForFunction(
+  () => document.querySelector('[data-testid="two-factor-state"]')?.textContent?.includes('off'),
+  undefined,
+  { timeout: 20000 },
+)
+const offAfter = await serverStatus()
+check('the server turns the factor off after a current code', offAfter?.enabled === false, JSON.stringify(offAfter))
+
+await page.reload({ waitUntil: 'domcontentloaded' })
+await page.waitForSelector('[data-testid="security-screen"]', { timeout: 20000 })
+await page.waitForFunction(
+  () => document.querySelector('[data-testid="two-factor-state"]')?.textContent?.includes('off'),
+  undefined,
+  { timeout: 20000 },
+)
+check(
+  'the reload after a disable says off, which is the server state',
+  /\boff\b/.test(await page.locator('[data-testid="two-factor-state"]').innerText()),
+)
+check(
+  'turning it off a second time is not offered',
+  (await page.locator('[data-testid="two-factor-disable"]').count()) === 0,
+)
+
+// 7. The password change, which is the reason this ticket exists: the owner signed
+// in with a temporary password that was printed in a chat.
+await page.locator('[data-testid="password-current"]').fill(PASSWORD)
+await page.locator('[data-testid="password-new"]').fill(NEW_PASSWORD)
+await page.locator('[data-testid="password-repeat"]').fill(NEW_PASSWORD)
+await page.locator('[data-testid="password-submit"]').click()
+await page.waitForSelector('[data-testid="password-says"]', { timeout: 20000 })
+check(
+  'the change is confirmed on screen',
+  (await page.locator('[data-testid="password-says"]').innerText()).includes('Password changed'),
+)
+
+// The route re-signs this browser, so a reload stays signed in; a browser that was
+// signed in before the change does not.
+await page.reload({ waitUntil: 'domcontentloaded' })
+await page.waitForSelector('[data-testid="security-screen"]', { timeout: 20000 })
+check('the browser that changed the password stays signed in across a reload', true)
+
+const stranger = await browser.newContext()
+const oldLogin = await stranger.request.post(`${BASE}/api/auth/login`, {
+  data: { email: EMAIL, password: PASSWORD },
+})
+check('the replaced password no longer signs in', oldLogin.status() === 401, `${oldLogin.status()}`)
+const newLogin = await stranger.request.post(`${BASE}/api/auth/login`, {
+  data: { email: EMAIL, password: NEW_PASSWORD },
+})
+check('the new password signs in', newLogin.status() === 200, `${newLogin.status()}`)
+await stranger.close()
+
 check('nothing threw across the whole run', thrown.length === 0, thrown[0])
 
 await browser.close()
