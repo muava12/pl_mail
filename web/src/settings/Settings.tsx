@@ -26,6 +26,7 @@ import { Accounts } from './Accounts'
 import { Ai } from './Ai'
 import { Appearance } from './Appearance'
 import { ComingSoon } from './ComingSoon'
+import { Encryption } from './Encryption'
 import { Filters } from './Filters'
 import { Integrations } from './Integrations'
 import { DEFAULT_SECTION, resolveSettingsPath, sectionPath } from './sections'
@@ -48,6 +49,7 @@ const LIVE: Record<string, () => React.ReactNode> = {
   appearance: Appearance,
   signature: Signature,
   'app-passwords': AppPasswords,
+  encryption: Encryption,
   security: Security,
 }
 

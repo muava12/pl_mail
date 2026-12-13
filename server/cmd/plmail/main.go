@@ -36,6 +36,7 @@ import (
 	"github.com/muava12/pl_mail/server/internal/imap"
 	calendarjmap "github.com/muava12/pl_mail/server/internal/jmap/calendar"
 	mailjmap "github.com/muava12/pl_mail/server/internal/jmap/mail"
+	"github.com/muava12/pl_mail/server/internal/mailcrypto"
 	"github.com/muava12/pl_mail/server/internal/selftest"
 	"github.com/muava12/pl_mail/server/internal/sendqueue"
 	"github.com/muava12/pl_mail/server/internal/smtp"
@@ -232,6 +233,14 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 	// resent — so a crash costs a retry, not a duplicate. It reads attached files
 	// through the same blob store the upload route writes them to.
 	worker := &sendqueue.Worker{Store: st, Sender: smtp.Client{}, Blobs: blobs}
+	// The write path's crypto step: the keyring this process holds open, and the
+	// policies a send settles against before it reaches the transport. The cache
+	// is the one the Encryption screen's unlock writes to, so a send that signs
+	// and the screen that opens the keyring are the same open, in the same
+	// process, and a restart is a keyring that is shut again, which is the
+	// state the database has.
+	keyringCache := mailcrypto.NewKeyringCache()
+	worker.Seal = (&sendqueue.Sealer{Store: st, Keys: keyringCache}).SealForSend
 	go func() {
 		for {
 			if _, werr := worker.RunOnce(context.Background()); werr != nil {
@@ -303,6 +312,12 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 	// redirect URI the screen prints is built from the origin this server answers
 	// on, the same one the JMAP session document names.
 	(&webui.Integrations{Store: st, Sessions: sessions, BaseURL: requestBaseURL}).Register(mux)
+	// Settings → Encryption (#137): the keyring a person stands up and opens, the
+	// keys it holds, and the recipients' keys and policies the send path seals
+	// against. The same session cookie, the same rule that the person comes from
+	// the session, and the keyring cache the worker's seal step reads, so the
+	// screen's unlock and the send's signature are the one open this process holds.
+	(&webui.Crypto{Store: st, Sessions: sessions, Keys: keyringCache}).Register(mux)
 	// Settings → Assistant (#38): the model endpoint, its token and the two feature
 	// switches, plus the summary and search-by-meaning routes the same card calls.
 	// The same session cookie as the settings routes above; the write route refuses
