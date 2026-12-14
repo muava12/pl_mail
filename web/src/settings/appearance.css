@@ -1,0 +1,441 @@
+/*
+ * Settings → Appearance (#160): the twelve control groups.
+ *
+ * ── Why a file of its own ─────────────────────────────────────────────────
+ * The page is one card of four kinds of control — a tile, a segmented strip, a
+ * slider and a colour well — and none of them existed in this build. styles.css
+ * is the app's own sheet and settings.css the shell's; neither should grow a
+ * hundred lines that exactly one screen draws. The classes are prefixed
+ * `appearance-`, so nothing here can reach another page. The names the old
+ * three-radio page used (`appearance-group`, `appearance-choices`,
+ * `appearance-choice`, `swatch` in styles.css) are deliberately NOT reused:
+ * Filters, Vacation and Assistant draw with them.
+ *
+ * ── Where the numbers come from ───────────────────────────────────────────
+ * The reference's Tailwind steps, converted at 16px: a heading is `text-sm`
+ * (14px), the line under it `text-xs` (12px), a segment's word `text-[11px]`, a
+ * group's gap `space-y-8` (32px), a tile `w-full h-10` (40px), an icon 48px.
+ * Nothing here is nudged to move a pixel diff; it is the reference's own scale.
+ *
+ * Tokens only, from styles.css, so a theme switch restyles this too.
+ */
+
+/* ── The card's foot note ────────────────────────────────────────────────── */
+
+/* What saves and what does not. A footnote, because it is about the whole card
+   rather than about one group, and because the reference has no such line: the
+   groups have to line up with the reference's from the first heading down. */
+.appearance-foot-note {
+  margin: 20px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-faint);
+}
+
+/* ── The stack of groups ─────────────────────────────────────────────────── */
+
+/* The reference's `space-y-8`: 32px between one group and the next, so a
+   heading is always further from the control above it than from its own. */
+.appearance-stack {
+  display: grid;
+  gap: 32px;
+  align-content: start;
+  padding-bottom: 16px;
+}
+
+.appearance-section {
+  display: grid;
+  gap: 0;
+  align-content: start;
+  min-width: 0;
+}
+
+/* The heading block, and the anchor the settings tree scrolls to. */
+.appearance-head {
+  margin-bottom: 16px;
+  scroll-margin-top: 16px;
+}
+
+.appearance-heading {
+  display: block;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.appearance-subheading {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink-faint);
+}
+
+/* A control's own label, and the smaller line a slider carries under it. */
+.appearance-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.appearance-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.appearance-label-row .appearance-label {
+  margin-bottom: 0;
+}
+
+.appearance-hint {
+  display: block;
+  margin: 4px 0 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ink-faint);
+}
+
+/* One control under another: the reference's `space-y-4`. */
+.appearance-rows {
+  display: grid;
+  gap: 16px;
+}
+
+/* A group whose answer the server does not keep. A fieldset carries `disabled`
+   to every control inside it, and none of the browser's own fieldset chrome is
+   wanted here: the border and the margin are the element's, not the design's. */
+.appearance-set {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.appearance-set[disabled] {
+  opacity: 0.55;
+}
+
+.appearance-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ── A segmented control ─────────────────────────────────────────────────── */
+
+/* A strip of equal segments, the checked one filled with the accent
+   (`_partials/_segmented.html.twig`). The radios are hidden, not removed: arrow
+   keys inside a group are the browser's, and a group is one tab stop. */
+.appearance-seg {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  max-width: 28rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.appearance-seg-option {
+  display: grid;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.appearance-seg-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.appearance-seg-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 6px 8px;
+  font-size: 11px;
+  line-height: 1.25;
+  text-align: center;
+  color: var(--ink-muted);
+  transition: background var(--motion-fast, 120ms) var(--ease-standard, ease);
+}
+
+/* The input is invisible, so the focus ring has to be drawn on the segment. */
+.appearance-seg-input:focus-visible + .appearance-seg-label {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.appearance-seg-option:hover .appearance-seg-label {
+  background: var(--surface-2);
+}
+
+/* After the hover rule on purpose: a checked segment stays checked-looking
+   under the pointer, and that is the whole point of it being checked. */
+.appearance-seg-input:checked + .appearance-seg-label,
+.appearance-seg-option:hover .appearance-seg-input:checked + .appearance-seg-label {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.appearance-seg-input:disabled + .appearance-seg-label {
+  cursor: not-allowed;
+}
+
+/* ── Tiles: a theme, a logo, a background ────────────────────────────────── */
+
+/* `auto-fill` with a 5.5rem floor, the reference's own grid: the count falls out
+   of the width that is available instead of being asserted about a breakpoint,
+   and the longest name ("Midnight") fits the floor. */
+.appearance-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr));
+  gap: 12px;
+}
+
+.appearance-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background var(--motion-fast, 120ms) var(--ease-standard, ease);
+}
+
+.appearance-tile:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+.appearance-tile.selected {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.appearance-tile:disabled {
+  cursor: not-allowed;
+}
+
+/* The preview: the theme's ground with its ink and its accent as two dots. The
+   swatch wears the theme's own colours inline because previewing a palette is
+   its whole job — the tile's own text stays the page's ink, or "Nord" would be
+   written in Nord's ink on Solar's cream. */
+.appearance-tile-swatch {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  width: 100%;
+  height: 40px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.appearance-tile-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+}
+
+.appearance-tile-name {
+  font-size: 12px;
+  line-height: 1.25;
+  text-align: center;
+  color: var(--ink-muted);
+}
+
+/* The logo tile's picture: the reference's `size-12 rounded-[22%] ring-1`. 22%
+   is the icon's own corner (16 of 72 units), so the hairline follows the
+   picture's edge — a pale icon on a pale card has no other edge to read. */
+.appearance-icon {
+  border-radius: 22%;
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+/* A background tile is a picture's worth of area with a word in it, so its grid
+   floor is wider than a theme tile's: the reference lays these five to a row and
+   "Theme default" does not fit in the 5.5rem a theme name needs. */
+.appearance-tiles-wide {
+  grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
+}
+
+.appearance-bg-tile {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 64px;
+  font-size: 12px;
+  color: var(--ink-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.appearance-bg-tile.selected {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+/* The flat colour's tile: the swatch IS the tile, and the caption sits in a chip
+   because the colour is the user's and no fixed ink reads on all of them. */
+.appearance-bg-solid {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-sm);
+}
+
+.appearance-bg-chip {
+  position: absolute;
+  bottom: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 6px;
+  font-size: 10px;
+  color: var(--ink-muted);
+  background: var(--surface);
+  border-radius: var(--radius-xs);
+  white-space: nowrap;
+}
+
+/* ── Sliders ─────────────────────────────────────────────────────────────── */
+
+.appearance-slider {
+  display: block;
+}
+
+.appearance-range {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.appearance-range:disabled {
+  cursor: not-allowed;
+}
+
+/* ── Colour wells ────────────────────────────────────────────────────────── */
+
+.appearance-swatches {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* The colour well: the native control's own chrome is replaced, so the round
+   well shows the colour it holds — which a disabled input would otherwise draw
+   as an empty box. */
+.appearance-colour {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.appearance-colour::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.appearance-colour::-webkit-color-swatch {
+  border: 0;
+  border-radius: 999px;
+}
+
+.appearance-colour::-moz-color-swatch {
+  border: 0;
+  border-radius: 999px;
+}
+
+.appearance-colour:disabled {
+  cursor: not-allowed;
+}
+
+/* The eight accents the reference offers before the picker. */
+.appearance-accent-dot {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: transform var(--motion-fast, 120ms) var(--ease-standard, ease);
+}
+
+.appearance-accent-dot:hover:not(:disabled) {
+  transform: scale(1.1);
+}
+
+.appearance-accent-dot:disabled {
+  cursor: not-allowed;
+}
+
+/* The derived half of the text group, dimmed as one block outside Custom. */
+.appearance-ink-derived {
+  display: grid;
+  gap: 8px;
+}
+
+.appearance-link {
+  padding: 0;
+  font: inherit;
+  font-size: 11px;
+  color: var(--accent);
+  background: none;
+  border: 0;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.appearance-link:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+/* ── The action buttons' sample ──────────────────────────────────────────── */
+
+/* Nothing else on this page has a toolbar button, so the group draws two. They
+   are decoration for the choice, not controls: `aria-hidden` on the row. */
+.appearance-action-sample {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.appearance-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 13px;
+  color: var(--ink-muted);
+  border-radius: var(--radius-sm);
+}
