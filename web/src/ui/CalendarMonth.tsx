@@ -1,30 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+
 import { Icons } from './icons'
+import { CalendarEditor } from './CalendarEditor'
+import { draftFromEvent, draftFromOccurrence, newDraft, type EditorDraft } from './calendarEditor'
+import {
+  coveredDays,
+  dayKey,
+  dayRows,
+  gridDates,
+  formatTime,
+  monthKey,
+  viewerZone,
+  type DayRow,
+  type MonthCalendar,
+  type MonthOccurrence,
+} from './calendarLayout'
 
-// One occurrence as GET /api/calendar/events answers it. The server has already
-// expanded the event's recurrence rule and converted the times, so the grid places
-// an occurrence by startDate and never re-derives a date from an instant.
-export type MonthOccurrence = {
-  eventId: string
-  calendarId: string
-  title: string
-  location?: string
-  color: string
-  start: string
-  end: string
-  startDate: string
-  endDate: string
-  allDay: boolean
-  timeZone?: string
-  recurrenceId?: string
-}
-
-export type MonthCalendar = {
-  id: string
-  name: string
-  color: string
-  visible: boolean
-}
+export type { MonthCalendar, MonthOccurrence } from './calendarLayout'
 
 type MonthPayload = {
   month: string
@@ -39,68 +31,20 @@ type Props = {
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
-// The viewer's zone, sent to the server so the month it draws is the month the
-// user is looking at and not the UTC one.
-function viewerZone(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
-  } catch {
-    return 'UTC'
-  }
-}
-
-function monthKey(date: Date): string {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
-}
-
-function dayKey(date: Date): string {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
-    date.getDate(),
-  ).padStart(2, '0')}`
-}
-
-/** Every date an all-day or multi-day occurrence covers, as day keys. */
-function coveredDays(occurrence: MonthOccurrence): string[] {
-  const days: string[] = []
-  const start = new Date(`${occurrence.startDate}T12:00:00`)
-  // An all-day event's endDate is the day after it ends, the way a half-open
-  // range reads, so the last covered day is the day before.
-  const lastCovered = new Date(`${occurrence.endDate}T12:00:00`)
-  if (!occurrence.allDay && occurrence.startDate === occurrence.endDate) {
-    return [occurrence.startDate]
-  }
-  lastCovered.setDate(lastCovered.getDate() - 1)
-  for (let cursor = new Date(start); cursor <= lastCovered; cursor.setDate(cursor.getDate() + 1)) {
-    days.push(dayKey(cursor))
-  }
-  return days.length > 0 ? days : [occurrence.startDate]
-}
-
-function formatTime(iso: string): string {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return ''
-  return date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
-}
-
-/** The cells of a month grid that starts on Monday and covers whole weeks. */
-function gridDates(month: Date): Date[] {
-  const first = new Date(month.getFullYear(), month.getMonth(), 1)
-  const offset = (first.getDay() + 6) % 7 // Monday is 0
-  const days = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate()
-  const cells = Math.ceil((offset + days) / 7) * 7
-  const start = new Date(first)
-  start.setDate(start.getDate() - offset)
-
-  return Array.from({ length: cells }, (_, index) => {
-    const date = new Date(start)
-    date.setDate(start.getDate() + index)
-    return date
-  })
-}
+/** How many rows a cell draws before it says how many are left. */
+const ROWS_PER_CELL = 3
 
 // The month view: one query per month, drawn as a grid of days. It reads
 // /api/calendar/events, which expands every rule server-side, so this component
 // never repeats a recurrence and never computes a month boundary in UTC.
+//
+// Two meetings at the same hour are two lanes of one row rather than two rows of
+// one list (calendarLayout.ts): stacked, they read as one after the other, which is
+// the one thing they are not.
+//
+// A click on a day opens the editor on that day, and a click on a chip opens it on
+// that event; both write through /api/calendar/events, which calls
+// CalendarEvent/set inside the server.
 export function CalendarMonth({ initial }: Props) {
   const [month, setMonth] = useState(() => {
     const base = initial ?? new Date()
@@ -109,6 +53,8 @@ export function CalendarMonth({ initial }: Props) {
   const [payload, setPayload] = useState<MonthPayload | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+  const [editor, setEditor] = useState<EditorDraft | null>(null)
+  const [opening, setOpening] = useState(false)
 
   const zone = useMemo(viewerZone, [])
 
@@ -144,19 +90,18 @@ export function CalendarMonth({ initial }: Props) {
     return () => controller.abort()
   }, [load])
 
-  // Occurrences indexed by the days they cover, so a cell is one lookup.
+  // Occurrences indexed by the days they cover, and arranged into rows with lanes:
+  // a cell is one lookup, and overlapping entries never share a line.
   const byDay = useMemo(() => {
-    const map = new Map<string, MonthOccurrence[]>()
+    const grouped = new Map<string, MonthOccurrence[]>()
     for (const occurrence of payload?.occurrences ?? []) {
       for (const day of coveredDays(occurrence)) {
-        map.set(day, [...(map.get(day) ?? []), occurrence])
+        grouped.set(day, [...(grouped.get(day) ?? []), occurrence])
       }
     }
-    for (const list of map.values()) {
-      list.sort((a, b) => {
-        if (a.allDay !== b.allDay) return a.allDay ? -1 : 1
-        return a.start.localeCompare(b.start)
-      })
+    const map = new Map<string, DayRow[]>()
+    for (const [day, list] of grouped) {
+      map.set(day, dayRows(list))
     }
     return map
   }, [payload])
@@ -164,15 +109,56 @@ export function CalendarMonth({ initial }: Props) {
   const cells = useMemo(() => gridDates(month), [month])
   const todayKey = dayKey(new Date())
 
+  /** The calendar a new event lands on: the first one the legend draws. */
+  const targetCalendar = useMemo(() => {
+    const calendars = payload?.calendars ?? []
+    return calendars.find((calendar) => calendar.visible) ?? calendars[0]
+  }, [payload])
+
   const step = (months: number) => {
     setMonth((current) => new Date(current.getFullYear(), current.getMonth() + months, 1))
   }
+
+  /** An empty day clicked: a new event, one hour long, in the picker's zone. */
+  const selectDay = (day: string) => {
+    if (targetCalendar === undefined) {
+      setError('There is no calendar to write on yet.')
+      return
+    }
+    setEditor(newDraft(day, zone))
+  }
+
+  /** A chip clicked: the event as the server publishes it, then the editor. */
+  const openEvent = useCallback(
+    async (occurrence: MonthOccurrence) => {
+      setOpening(true)
+      setError(null)
+      try {
+        const response = await fetch(`/api/calendar/events/${occurrence.eventId}`)
+        if (!response.ok) {
+          const body = (await response.json().catch(() => null)) as { error?: string } | null
+          throw new Error(body?.error ?? 'That event could not be opened.')
+        }
+        const event = (await response.json()) as Record<string, unknown>
+        setEditor(draftFromEvent(event))
+      } catch (cause) {
+        // An event that cannot be read is not an event that cannot be edited: the
+        // chip already says its title, its start and its end, so the form opens on
+        // what the month drew.
+        setEditor(draftFromOccurrence(occurrence, zone))
+        if (cause instanceof Error) setError(cause.message)
+      } finally {
+        setOpening(false)
+      }
+    },
+    [zone],
+  )
 
   const label = month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
   const occurrences = payload?.occurrences ?? []
 
   return (
-    <section className="cal-month" aria-label="Calendar month">
+    <section className={`cal-month${opening ? ' cal-month-busy' : ''}`} aria-label="Calendar month">
       <div className="cal-month-head">
         <button className="icon-btn small" aria-label="Previous month" onClick={() => step(-1)}>
           <Icons.ChevronLeft size={14} />
@@ -200,6 +186,14 @@ export function CalendarMonth({ initial }: Props) {
               {calendar.name}
             </span>
           ))}
+        <button
+          className="icon-btn small"
+          aria-label="New event"
+          title="New event"
+          onClick={() => selectDay(dayKey(new Date()))}
+        >
+          <Icons.Plus size={14} />
+        </button>
       </div>
 
       {error ? (
@@ -221,9 +215,11 @@ export function CalendarMonth({ initial }: Props) {
         {cells.map((date) => {
           const key = dayKey(date)
           const inMonth = date.getMonth() === month.getMonth()
-          const dayOccurrences = byDay.get(key) ?? []
-          const shown = dayOccurrences.slice(0, 3)
-          const hidden = dayOccurrences.length - shown.length
+          const rows = byDay.get(key) ?? []
+          const shown = rows.slice(0, ROWS_PER_CELL)
+          const hidden = rows
+            .slice(ROWS_PER_CELL)
+            .reduce((count, row) => count + row.entries.length, 0)
 
           return (
             <div
@@ -231,22 +227,49 @@ export function CalendarMonth({ initial }: Props) {
               className={`cal-cell${inMonth ? '' : ' cal-cell-outside'}${
                 key === todayKey ? ' cal-cell-today' : ''
               }`}
+              // The whole cell is the target for a new event, which is what makes
+              // the empty space in a month grid do something.
+              onClick={() => selectDay(key)}
             >
               <time className="cal-cell-num" dateTime={key}>
                 {date.getDate()}
               </time>
               <ul className="cal-cell-events">
-                {shown.map((occurrence) => (
+                {shown.map((row) => (
                   <li
-                    key={`${occurrence.eventId}-${occurrence.recurrenceId ?? occurrence.start}`}
-                    className="cal-event"
-                    title={occurrence.location ? `${occurrence.title} · ${occurrence.location}` : occurrence.title}
+                    key={row.entries.map((entry) => `${entry.eventId}-${entry.recurrenceId ?? entry.start}`).join('|')}
+                    className="cal-row"
+                    style={row.lanes > 1 ? { gridTemplateColumns: `repeat(${row.lanes}, minmax(0, 1fr))` } : undefined}
+                    data-lanes={row.lanes}
                   >
-                    <span className="cal-dot" style={{ background: occurrence.color }} aria-hidden="true" />
-                    <span className="cal-event-time">
-                      {occurrence.allDay ? 'All day' : formatTime(occurrence.start)}
-                    </span>
-                    <span className="cal-event-title">{occurrence.title}</span>
+                    {row.entries.map((occurrence) => (
+                      <button
+                        key={`${occurrence.eventId}-${occurrence.recurrenceId ?? occurrence.start}`}
+                        type="button"
+                        className="cal-event"
+                        title={
+                          occurrence.location
+                            ? `${occurrence.title} · ${occurrence.location}`
+                            : occurrence.title
+                        }
+                        onClick={(event) => {
+                          // The cell's own click opens a new event; a chip opens this
+                          // one instead.
+                          event.stopPropagation()
+                          void openEvent(occurrence)
+                        }}
+                      >
+                        <span
+                          className="cal-dot"
+                          style={{ background: occurrence.color }}
+                          aria-hidden="true"
+                        />
+                        <span className="cal-event-time">
+                          {occurrence.allDay ? 'All day' : formatTime(occurrence.start)}
+                        </span>
+                        <span className="cal-event-title">{occurrence.title}</span>
+                      </button>
+                    ))}
                   </li>
                 ))}
                 {hidden > 0 ? <li className="cal-more">+{hidden} more</li> : null}
@@ -258,6 +281,15 @@ export function CalendarMonth({ initial }: Props) {
 
       {!loading && !error && occurrences.length === 0 ? (
         <p className="cal-empty">Nothing on the calendar this month.</p>
+      ) : null}
+
+      {editor ? (
+        <CalendarEditor
+          draft={editor}
+          calendarId={targetCalendar?.id ?? ''}
+          onClose={() => setEditor(null)}
+          onChanged={() => load()}
+        />
       ) : null}
     </section>
   )
