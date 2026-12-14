@@ -39,6 +39,7 @@ import {
 import {
   CUSTOM,
   CUSTOM_NAME,
+  SMTP_TLS_OPTIONS,
   TLS_OPTIONS,
   applyPreset,
   presetFor,
@@ -420,10 +421,9 @@ export function Accounts() {
         <form className="settings-form" onSubmit={(event) => void submit(event)} noValidate>
           <h3 className="pane-subtitle">{editing === 0 ? 'Add an account' : 'Edit this account'}</h3>
 
-          {/* The reference's tab bar: how this account signs in. Only on the Add
-              form, because an account that exists already answered it, and the
-              edit form is the password one (an OAuth account is managed by its
-              connect flow, not here). */}
+          {/* The reference's tab bar (#206): how this account signs in. Only on the
+              Add form, because an account that exists already answered it, and the
+              edit form is the password one. */}
           {editing === 0 ? (
             <div className="account-tabs" role="tablist" aria-label="How this account signs in">
               <button
@@ -435,7 +435,7 @@ export function Accounts() {
                 className={way === 'password' ? 'account-tab account-tab-active' : 'account-tab'}
                 onClick={() => setWay('password')}
               >
-                Password (IMAP)
+                IMAP / SMTP
               </button>
               <button
                 type="button"
@@ -451,249 +451,49 @@ export function Accounts() {
             </div>
           ) : null}
 
-          {way === 'oauth' && editing === 0 ? (
-            <div id="account-panel-oauth" role="tabpanel" aria-labelledby="account-tab-oauth" className="account-oauth">
-              <p className="pane-note">
-                Connecting a provider links it to this server with its own consent screen. The consent
-                screen decides what the provider grants; the mailbox itself is added on the password tab
-                for now.
-              </p>
-              {integrationsProblem ? (
-                <p className="auth-error" role="alert">
-                  {integrationsProblem}
-                </p>
-              ) : null}
-              <ul className="account-oauth-list">
-                {OAUTH_PROVIDERS.map((offered) => {
-                  const provider = integrations?.providers.find((row) => row.provider === offered.key) ?? null
-                  return (
-                    <li className="account-oauth-row" key={offered.key}>
-                      <span className="account-oauth-name">{offered.label}</span>
-                      <OAuthButton provider={provider} loaded={integrations !== null} name={offered.label} />
-                    </li>
-                  )
-                })}
-              </ul>
-              <div className="account-actions">
-                <button className="btn-quiet" type="button" disabled={busy} onClick={close}>
-                  Cancel
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div
-              id="account-panel-password"
-              role="tabpanel"
-              aria-labelledby={editing === 0 ? 'account-tab-password' : undefined}
-              className="account-password-panel"
+          <div className="account-form-body">
+            {way === 'oauth' && editing === 0 ? (
+              <OAuthPanel
+                integrations={integrations}
+                problem={integrationsProblem}
+              />
+            ) : (
+              <PasswordPanel
+                editing={editing}
+                form={form}
+                issues={issues}
+                check={check}
+                preset={preset}
+                presetNote={presetEntry?.note ?? 'Custom keeps every field as you type it.'}
+                accounts={accounts}
+                busy={busy}
+                onPreset={choosePreset}
+                onChange={change}
+                onEmailBlur={detectPreset}
+              />
+            )}
+          </div>
+
+          {/* The reference pins Cancel and Save to the bottom of the window, with
+              Test connection as the secondary button on the left (#206). */}
+          <div className="account-form-footer">
+            <button
+              className="btn-quiet"
+              type="button"
+              disabled={busy}
+              onClick={() => void test()}
             >
-              {/* The provider preset. Grouped like the reference's dropdown, with
-                  Custom first so the starting state is "nothing is filled in". */}
-              {editing === 0 ? (
-                <div className="account-preset">
-                  <label className="auth-field">
-                    <span>Provider</span>
-                    <select
-                      name="preset"
-                      value={preset}
-                      onChange={(event) => choosePreset(event.target.value)}
-                    >
-                      <option value={CUSTOM}>{CUSTOM_NAME}</option>
-                      {presetGroups().map((group) => (
-                        <optgroup label={group.group} key={group.group}>
-                          {group.presets.map((entry) => (
-                            <option value={entry.key} key={entry.key}>
-                              {entry.name}
-                            </option>
-                          ))}
-                        </optgroup>
-                      ))}
-                    </select>
-                  </label>
-                  <p className="account-preset-note">
-                    {presetEntry?.note ?? 'Custom keeps every field as you type it.'}
-                  </p>
-                </div>
-              ) : null}
-
-              <div className="auth-row">
-                <label className="auth-field">
-                  <span>Label</span>
-                  <input
-                    name="label"
-                    placeholder="Work"
-                    value={form.label}
-                    onChange={(event) => change('label', event.target.value)}
-                  />
-                </label>
-                <label className="auth-field">
-                  <span>Email address</span>
-                  <input
-                    name="email"
-                    type="email"
-                    placeholder="you@example.com"
-                    value={form.email}
-                    onChange={(event) => change('email', event.target.value)}
-                    onBlur={detectPreset}
-                    aria-invalid={issues.email !== undefined}
-                  />
-                </label>
-              </div>
-              <FieldIssue message={issues.email} />
-
-              <fieldset className="auth-fieldset">
-                <legend>Incoming (IMAP)</legend>
-                <div className="auth-row">
-                  <label className="auth-field">
-                    <span>Host</span>
-                    <input
-                      name="imapHost"
-                      placeholder="mail.example.com"
-                      value={form.imapHost}
-                      onChange={(event) => change('imapHost', event.target.value)}
-                      aria-invalid={issues.imapHost !== undefined}
-                    />
-                  </label>
-                  <label className="auth-field auth-field-narrow">
-                    <span>Port</span>
-                    <input
-                      name="imapPort"
-                      type="number"
-                      inputMode="numeric"
-                      min={1}
-                      max={65535}
-                      value={form.imapPort}
-                      onChange={(event) => change('imapPort', Number(event.target.value))}
-                      aria-invalid={issues.imapPort !== undefined}
-                    />
-                  </label>
-                </div>
-                <FieldIssue message={issues.imapHost ?? issues.imapPort} />
-                <label className="auth-field">
-                  <span>TLS</span>
-                  <select
-                    name="imapEncryption"
-                    value={form.imapEncryption === '' ? 'ssl' : form.imapEncryption}
-                    onChange={(event) => change('imapEncryption', event.target.value)}
-                  >
-                    {TLS_OPTIONS.map((option) => (
-                      <option value={option.value} key={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <FieldIssue message={issues.imapEncryption} />
-                <label className="auth-field">
-                  <span>Username</span>
-                  <input
-                    name="imapUsername"
-                    autoComplete="off"
-                    value={form.imapUsername}
-                    onChange={(event) => change('imapUsername', event.target.value)}
-                    aria-invalid={issues.imapUsername !== undefined}
-                  />
-                </label>
-                <FieldIssue message={issues.imapUsername} />
-                <label className="auth-field">
-                  <span>Password</span>
-                  <input
-                    name="imapPassword"
-                    type="password"
-                    autoComplete="new-password"
-                    placeholder={savedPasswordHint(editing !== 0 && storedPassword(accounts, editing, 'imap'))}
-                    value={form.imapPassword}
-                    onChange={(event) => change('imapPassword', event.target.value)}
-                  />
-                </label>
-              </fieldset>
-
-              <fieldset className="auth-fieldset">
-                <legend>Outgoing (SMTP)</legend>
-                <div className="auth-row">
-                  <label className="auth-field">
-                    <span>Host</span>
-                    <input
-                      name="smtpHost"
-                      placeholder="smtp.example.com"
-                      value={form.smtpHost}
-                      onChange={(event) => change('smtpHost', event.target.value)}
-                      aria-invalid={issues.smtpHost !== undefined}
-                    />
-                  </label>
-                  <label className="auth-field auth-field-narrow">
-                    <span>Port</span>
-                    <input
-                      name="smtpPort"
-                      type="number"
-                      inputMode="numeric"
-                      min={1}
-                      max={65535}
-                      value={form.smtpPort}
-                      onChange={(event) => change('smtpPort', Number(event.target.value))}
-                      aria-invalid={issues.smtpPort !== undefined}
-                    />
-                  </label>
-                </div>
-                <FieldIssue message={issues.smtpHost ?? issues.smtpPort} />
-                <label className="auth-field">
-                  <span>TLS</span>
-                  <select
-                    name="smtpEncryption"
-                    value={form.smtpEncryption === '' ? 'starttls' : form.smtpEncryption}
-                    onChange={(event) => change('smtpEncryption', event.target.value)}
-                  >
-                    {TLS_OPTIONS.map((option) => (
-                      <option value={option.value} key={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <FieldIssue message={issues.smtpEncryption} />
-                <label className="auth-field">
-                  <span>Username</span>
-                  <input
-                    name="smtpUsername"
-                    autoComplete="off"
-                    placeholder="Same as the incoming username"
-                    value={form.smtpUsername}
-                    onChange={(event) => change('smtpUsername', event.target.value)}
-                  />
-                </label>
-                <label className="auth-field">
-                  <span>Password</span>
-                  <input
-                    name="smtpPassword"
-                    type="password"
-                    autoComplete="new-password"
-                    placeholder={outgoingPasswordHint(editing !== 0 && storedPassword(accounts, editing, 'smtp'))}
-                    value={form.smtpPassword}
-                    onChange={(event) => change('smtpPassword', event.target.value)}
-                  />
-                </label>
-              </fieldset>
-
-              <p className="pane-note">
-                Leave a password empty to keep the one already saved. The outgoing password follows the
-                incoming one when it is empty.
-              </p>
-
-              {check ? <CheckReport result={check} /> : null}
-
-              <div className="account-actions">
-                <button className="btn-primary" type="submit" disabled={busy}>
-                  {busy ? 'Saving…' : 'Save'}
-                </button>
-                <button className="btn-quiet" type="button" disabled={busy} onClick={() => void test()}>
-                  Test connection
-                </button>
-                <button className="btn-quiet" type="button" disabled={busy} onClick={close}>
-                  Cancel
-                </button>
-              </div>
+              Test connection
+            </button>
+            <div className="account-form-footer-end">
+              <button className="btn-quiet" type="button" disabled={busy} onClick={close}>
+                Cancel
+              </button>
+              <button className="btn-primary" type="submit" disabled={busy}>
+                {busy ? 'Saving…' : 'Save'}
+              </button>
             </div>
-          )}
+          </div>
         </form>
       ) : null}
 
@@ -1204,6 +1004,467 @@ function FoldersPanel({ account, onClose }: { account: MailAccount; onClose: () 
         </ul>
       )}
       <p className="pane-note">Switching a folder off, and watching one, is not in this server yet.</p>
+    </div>
+  )
+}
+
+/**
+ * PasswordPanel is the IMAP / SMTP half of the Add form (#206), drawn in the order
+ * the reference draws it: the provider preset, the basics, which protocol the
+ * incoming half speaks, the incoming half with its own switch, then the outgoing
+ * half with its switch and the offer of a second sign-in for sending.
+ *
+ * Two protocols beyond IMAP are named and disabled rather than hidden: this server
+ * reads mail over IMAP only, and a control that quietly disappeared would leave
+ * somebody wondering where it went. `incomingProtocol` still has three values, so
+ * the control is the same shape as the reference's.
+ */
+function PasswordPanel({
+  editing,
+  form,
+  issues,
+  check,
+  preset,
+  presetNote,
+  accounts,
+  busy,
+  onPreset,
+  onChange,
+  onEmailBlur,
+}: {
+  editing: number
+  form: AccountForm
+  issues: AccountIssues
+  check: CheckResult | null
+  preset: string
+  presetNote: string
+  accounts: MailAccount[]
+  busy: boolean
+  onPreset: (key: string) => void
+  onChange: <K extends keyof AccountForm>(key: K, value: AccountForm[K]) => void
+  onEmailBlur: () => void
+}) {
+  const [separate, setSeparate] = useState(form.separateSending)
+
+  useEffect(() => {
+    setSeparate(form.separateSending)
+  }, [form.separateSending])
+
+  // The accounts a Gmail address may already be collected by, and never this one:
+  // an account that collects its own mail says nothing.
+  const others = accounts.filter((account) => account.id !== editing)
+
+  return (
+    <div
+      id="account-panel-password"
+      role="tabpanel"
+      aria-labelledby={editing === 0 ? 'account-tab-password' : undefined}
+      className="account-password-panel"
+    >
+      {/* The provider preset. Custom first, and it fills nothing: the starting
+          state is "nothing is filled in". */}
+      {editing === 0 ? (
+        <div className="account-preset">
+          <label className="auth-field">
+            <span>Provider</span>
+            <select name="preset" value={preset} onChange={(event) => onPreset(event.target.value)}>
+              <option value={CUSTOM}>{CUSTOM_NAME}</option>
+              {presetGroups().map((group) => (
+                <optgroup label={group.group} key={group.group}>
+                  {group.presets.map((entry) => (
+                    <option value={entry.key} key={entry.key}>
+                      {entry.name}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </label>
+          <p className="account-preset-note">{presetNote}</p>
+        </div>
+      ) : null}
+
+      <div className="auth-row">
+        <label className="auth-field">
+          <span>Label</span>
+          <input
+            name="label"
+            placeholder="Work"
+            value={form.label}
+            onChange={(event) => onChange('label', event.target.value)}
+          />
+        </label>
+        <label className="auth-field">
+          <span>
+            Email address <Required />
+          </span>
+          <input
+            name="email"
+            type="email"
+            placeholder="you@example.com"
+            autoComplete="off"
+            value={form.email}
+            onChange={(event) => onChange('email', event.target.value)}
+            onBlur={onEmailBlur}
+            aria-invalid={issues.email !== undefined}
+            aria-required="true"
+          />
+        </label>
+      </div>
+      <FieldIssue message={issues.email} />
+
+      {/* Which protocol the incoming half speaks. Above the connection fields,
+          because it decides what they are called and what port they start from. */}
+      <fieldset className="auth-fieldset account-protocol">
+        <legend>
+          Incoming protocol <Required />
+        </legend>
+        <div className="account-segmented">
+          <label className="account-segment" data-picked={form.incomingProtocol === 'imap'}>
+            <input
+              type="radio"
+              name="incomingProtocol"
+              value="imap"
+              checked={form.incomingProtocol === 'imap'}
+              onChange={() => onChange('incomingProtocol', 'imap')}
+            />
+            IMAP
+          </label>
+          <span
+            className="account-segment account-segment-off"
+            title="This server reads incoming mail over IMAP only."
+          >
+            <input type="radio" name="incomingProtocol" value="pop3" disabled aria-disabled="true" />
+            POP3
+          </span>
+          <span
+            className="account-segment account-segment-off"
+            title="This server reads incoming mail over IMAP only."
+          >
+            <input type="radio" name="incomingProtocol" value="jmap" disabled aria-disabled="true" />
+            JMAP
+          </span>
+        </div>
+        <p className="account-help">
+          Changing this later keeps the mail you have: the next sync recognises what is already here.
+          This server reads incoming mail over IMAP only, so POP3 and JMAP are not offered.
+        </p>
+        <FieldIssue message={issues.incomingProtocol} />
+      </fieldset>
+
+      <fieldset className="auth-fieldset account-incoming">
+        <legend className="account-half-legend">
+          <span>Incoming — IMAP</span>
+          <label className="account-switch">
+            <span className="account-switch-label">Receive mail</span>
+            <input
+              type="checkbox"
+              role="switch"
+              name="receiving"
+              aria-label="Receive mail"
+              checked={form.receiving}
+              onChange={(event) => onChange('receiving', event.target.checked)}
+            />
+          </label>
+        </legend>
+
+        <div className="auth-field" hidden={!form.receiving}>
+          <label className="auth-field">
+            <span>
+              Username <Required />
+            </span>
+            <input
+              name="imapUsername"
+              autoComplete="off"
+              value={form.imapUsername}
+              onChange={(event) => onChange('imapUsername', event.target.value)}
+              aria-invalid={issues.imapUsername !== undefined}
+              aria-required="true"
+            />
+          </label>
+          <FieldIssue message={issues.imapUsername} />
+        </div>
+
+        <div className="account-half-body" hidden={!form.receiving}>
+          <div className="auth-row">
+            <label className="auth-field">
+              <span>
+                Host <Required />
+              </span>
+              <input
+                name="imapHost"
+                placeholder="mail.example.com"
+                value={form.imapHost}
+                onChange={(event) => onChange('imapHost', event.target.value)}
+                aria-invalid={issues.imapHost !== undefined}
+                aria-required="true"
+              />
+            </label>
+            <label className="auth-field auth-field-narrow">
+              <span>
+                Port <Required />
+              </span>
+              <input
+                name="imapPort"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={65535}
+                placeholder="993"
+                value={form.imapPort}
+                onChange={(event) => onChange('imapPort', Number(event.target.value))}
+                aria-invalid={issues.imapPort !== undefined}
+              />
+            </label>
+          </div>
+          <FieldIssue message={issues.imapHost ?? issues.imapPort} />
+
+          <label className="auth-field">
+            <span>Encryption</span>
+            <select
+              name="imapEncryption"
+              value={form.imapEncryption === '' ? 'ssl' : form.imapEncryption}
+              onChange={(event) => onChange('imapEncryption', event.target.value)}
+            >
+              {TLS_OPTIONS.map((option) => (
+                <option value={option.value} key={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <FieldIssue message={issues.imapEncryption} />
+
+          <label className="auth-field">
+            <span>Password</span>
+            <input
+              name="imapPassword"
+              type="password"
+              autoComplete="new-password"
+              placeholder={savedPasswordHint(editing !== 0 && storedPassword(accounts, editing, 'imap'))}
+              value={form.imapPassword}
+              onChange={(event) => onChange('imapPassword', event.target.value)}
+            />
+          </label>
+
+          {/* Where the labels given in plMail are kept, asked when the account is
+              added: the reference's own question, with its explanation. */}
+          <div className="account-labels-choice">
+            <p className="account-choice-legend">Labels</p>
+            <div className="account-segmented">
+              <label className="account-segment" data-picked={form.labelsAsKeywords === 'local'}>
+                <input
+                  type="radio"
+                  name="labelsAsKeywords"
+                  value="local"
+                  checked={form.labelsAsKeywords === 'local'}
+                  onChange={() => onChange('labelsAsKeywords', 'local')}
+                />
+                Only in plMail
+              </label>
+              <label className="account-segment" data-picked={form.labelsAsKeywords === 'keywords'}>
+                <input
+                  type="radio"
+                  name="labelsAsKeywords"
+                  value="keywords"
+                  checked={form.labelsAsKeywords === 'keywords'}
+                  onChange={() => onChange('labelsAsKeywords', 'keywords')}
+                />
+                On the server too
+              </label>
+            </div>
+            <p className="account-help">
+              With keywords, labels you give mail in plMail are stored on the server too, and other mail
+              apps that show keywords (Thunderbird, for one) show them. You can change this later in the
+              account’s folders.
+            </p>
+          </div>
+
+          {/* Only for somebody who has a Gmail account here: the reference asks the
+              blank wording until an address names the account it is about. */}
+          <label className="auth-field">
+            <span>Does Gmail also receive this account's mail?</span>
+            <select
+              name="gmailCollectedBy"
+              value={String(form.gmailCollectedBy)}
+              onChange={(event) => onChange('gmailCollectedBy', Number(event.target.value))}
+            >
+              <option value="0">No</option>
+              {others.map((account) => (
+                <option value={String(account.id)} key={account.id}>
+                  Yes, in {account.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      </fieldset>
+
+      <fieldset className="auth-fieldset account-outgoing">
+        <legend className="account-half-legend">
+          <span>Outgoing — SMTP</span>
+          <label className="account-switch">
+            <span className="account-switch-label">Send mail</span>
+            <input
+              type="checkbox"
+              role="switch"
+              name="sending"
+              aria-label="Send mail"
+              checked={form.sending}
+              onChange={(event) => onChange('sending', event.target.checked)}
+            />
+          </label>
+        </legend>
+
+        <div className="account-half-body" hidden={!form.sending}>
+          <label className="auth-field">
+            <span>SMTP host</span>
+            <input
+              name="smtpHost"
+              placeholder="smtp.example.com"
+              value={form.smtpHost}
+              onChange={(event) => onChange('smtpHost', event.target.value)}
+              aria-invalid={issues.smtpHost !== undefined}
+            />
+          </label>
+          <label className="auth-field auth-field-narrow">
+            <span>SMTP port</span>
+            <input
+              name="smtpPort"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={65535}
+              placeholder="587"
+              value={form.smtpPort}
+              onChange={(event) => onChange('smtpPort', Number(event.target.value))}
+              aria-invalid={issues.smtpPort !== undefined}
+            />
+          </label>
+          <FieldIssue message={issues.smtpHost ?? issues.smtpPort} />
+
+          <label className="auth-field">
+            <span>SMTP encryption</span>
+            <select
+              name="smtpEncryption"
+              value={form.smtpEncryption === '' ? 'starttls' : form.smtpEncryption}
+              onChange={(event) => onChange('smtpEncryption', event.target.value)}
+            >
+              {SMTP_TLS_OPTIONS.map((option) => (
+                <option value={option.value} key={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <FieldIssue message={issues.smtpEncryption} />
+
+          {/* Nearly every server takes one username and password for both
+              directions, so this is one line of text until somebody asks for
+              more (#660). */}
+          {!separate ? (
+            <button
+              type="button"
+              className="account-offer"
+              onClick={() => {
+                setSeparate(true)
+                onChange('separateSending', true)
+              }}
+            >
+              Use a different username or password for sending
+            </button>
+          ) : (
+            <div className="account-separate">
+              <label className="auth-field">
+                <span>Sending username</span>
+                <input
+                  name="smtpUsername"
+                  autoComplete="off"
+                  placeholder="Same as the incoming username"
+                  value={form.smtpUsername}
+                  onChange={(event) => onChange('smtpUsername', event.target.value)}
+                />
+              </label>
+              <label className="auth-field">
+                <span>Sending password</span>
+                <input
+                  name="smtpPassword"
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder={outgoingPasswordHint(editing !== 0 && storedPassword(accounts, editing, 'smtp'))}
+                  value={form.smtpPassword}
+                  onChange={(event) => onChange('smtpPassword', event.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                className="account-offer"
+                onClick={() => {
+                  setSeparate(false)
+                  onChange('separateSending', false)
+                  onChange('smtpUsername', '')
+                  onChange('smtpPassword', '')
+                }}
+              >
+                Use the same sign-in for sending
+              </button>
+            </div>
+          )}
+        </div>
+      </fieldset>
+
+      <p className="pane-note">
+        Leave a password empty to keep the one already saved. The outgoing password follows the
+        incoming one when it is empty.
+      </p>
+
+      {check ? <CheckReport result={check} /> : null}
+    </div>
+  )
+}
+
+/** Required marks a field the save cannot go without, as the reference does. */
+function Required() {
+  return (
+    <span className="account-required" aria-hidden="true">
+      *
+    </span>
+  )
+}
+
+/**
+ * OAuthPanel is the OAuth half of the Add form: the providers this server can
+ * connect, and the reason a Connect is off when it is.
+ */
+function OAuthPanel({
+  integrations,
+  problem,
+}: {
+  integrations: IntegrationsBody | null
+  problem: string
+}) {
+  return (
+    <div id="account-panel-oauth" role="tabpanel" aria-labelledby="account-tab-oauth" className="account-oauth">
+      <p className="pane-note">
+        Connecting a provider links it to this server with its own consent screen. The consent screen
+        decides what the provider grants; the mailbox itself is added on the IMAP / SMTP tab for now.
+      </p>
+      {problem ? (
+        <p className="auth-error" role="alert">
+          {problem}
+        </p>
+      ) : null}
+      <ul className="account-oauth-list">
+        {OAUTH_PROVIDERS.map((offered) => {
+          const provider = integrations?.providers.find((row) => row.provider === offered.key) ?? null
+          return (
+            <li className="account-oauth-row" key={offered.key}>
+              <span className="account-oauth-name">{offered.label}</span>
+              <OAuthButton provider={provider} loaded={integrations !== null} name={offered.label} />
+            </li>
+          )
+        })}
+      </ul>
     </div>
   )
 }

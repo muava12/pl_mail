@@ -39,6 +39,7 @@ function blankAccount() {
   return {
     label: '',
     email: '',
+    incomingProtocol: 'imap',
     imapHost: '',
     imapPort: 993,
     imapEncryption: 'ssl',
@@ -49,6 +50,14 @@ function blankAccount() {
     smtpEncryption: 'starttls',
     smtpUsername: '',
     smtpPassword: '',
+    receiving: true,
+    sending: true,
+    calendar: true,
+    contacts: true,
+    tasks: false,
+    labelsAsKeywords: 'local',
+    gmailCollectedBy: 0,
+    separateSending: false,
   }
 }
 
@@ -113,10 +122,10 @@ test('the named providers are all there, once each, with their own servers', () 
   assert.equal(presetFor('yahoo').smtp.tls, 'ssl')
 })
 
-// The dropdown is Custom first, then the providers grouped, which is the shape the
-// reference's ChoiceType is read out as.
-test('the dropdown offers Custom and then every provider exactly once', () => {
-  assert.equal(CUSTOM_NAME, 'Custom')
+// The dropdown opens on the reference's own placeholder, then the providers
+// grouped, which is the shape the reference's ChoiceType is read out as (#206).
+test('the dropdown offers the placeholder and then every provider exactly once', () => {
+  assert.equal(CUSTOM_NAME, 'Choose a provider…')
   assert.equal(presetFor(CUSTOM), null, 'Custom is not a row in the table')
 
   const offered = presetGroups().flatMap((group) => group.presets.map((preset) => preset.key))
@@ -167,6 +176,8 @@ test('every refusal is the sentence the Go route answers', () => {
     smtpPort: 'The outgoing port must be a number between 1 and 65535.',
     imapEncryption: 'The incoming TLS mode must be SSL/TLS, STARTTLS or None.',
     smtpEncryption: 'The outgoing TLS mode must be SSL/TLS, STARTTLS or None.',
+    incomingProtocol:
+      'This server reads incoming mail over IMAP only. POP3 and JMAP accounts are not supported yet.',
   }
   assert.deepEqual(ACCOUNT_MESSAGES, expected)
 

@@ -92,6 +92,9 @@ const flat = async (selector) => {
   }
 }
 const has = (haystack, needle) => haystack.includes(needle)
+// The reference draws its group headings in capitals (`uppercase` in the PHP
+// template), and innerText reflects that. A heading is the same words either way.
+const hasWords = (haystack, needle) => haystack.toLowerCase().includes(needle.toLowerCase())
 // clickRole clicks a control by its role and name, and answers whether it was
 // there. A control that is missing fails its own assertion, not the run.
 const clickRole = async (role, name) => {
@@ -250,13 +253,14 @@ if (wants('modal-imap')) {
   )
   check(
     'the incoming protocol is labelled "Incoming protocol"',
-    has(await flat('fieldset:has([name="incomingProtocol"]) legend, .account-protocol'), 'Incoming protocol'),
+    hasWords(await flat('.account-protocol'), 'Incoming protocol'),
     protocolLabels.join(' | ').slice(0, 160),
   )
   check('IMAP is the protocol that is chosen', await checked('[name="incomingProtocol"][value="imap"]'))
 
-  check('the incoming half is headed "Incoming — IMAP"', has(await flat('.account-form-body'), 'Incoming — IMAP'))
-  check('the outgoing half is headed "Outgoing — SMTP"', has(await flat('.account-form-body'), 'Outgoing — SMTP'))
+  const body = await flat('.account-form-body')
+  check('the incoming half is headed "Incoming — IMAP"', hasWords(body, 'Incoming — IMAP'), body.slice(0, 80))
+  check('the outgoing half is headed "Outgoing — SMTP"', hasWords(body, 'Outgoing — SMTP'), body.slice(0, 80))
 
   const receive = page.locator('[name="receiving"]')
   check('the incoming half carries a "Receive mail" switch', (await receive.count()) === 1)
@@ -265,8 +269,15 @@ if (wants('modal-imap')) {
   check('the outgoing half carries a "Send mail" switch', (await send.count()) === 1)
   check('that switch is called "Send mail"', (await attr('[name="sending"]', 'aria-label')) === 'Send mail', `got "${await attr('[name="sending"]', 'aria-label')}"`)
 
-  const labels = (await texts('#account-panel-password label')).map((text) => text.replace(/\s*\*$/, '').trim())
-  for (const label of ['Email address', 'Username', 'Password', 'Host', 'Port', 'Encryption', 'Incoming protocol', 'Labels']) {
+  // The field names, not every label: a label around a select carries its
+  // options' words too, so the names are read from the span that holds them.
+  const labels = (await texts('#account-panel-password .auth-field > span')).map((text) =>
+    text.replace(/\s*\*$/, '').trim(),
+  )
+  labels.push(...(await texts('#account-panel-password .account-choice-legend')).map((text) => text.trim()))
+  // "Incoming protocol" has its own assertion above: it is a legend, drawn in
+  // capitals, not a field name.
+  for (const label of ['Email address', 'Username', 'Password', 'Host', 'Port', 'Encryption', 'Labels']) {
     check(`the incoming half is labelled "${label}"`, labels.includes(label), labels.join(' | ').slice(0, 200))
   }
   const outgoing = await flat('.account-outgoing')

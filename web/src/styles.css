@@ -2801,6 +2801,128 @@ button.cal-event:hover {
   border-radius: 8px;
 }
 
+/* The form's body scrolls and its footer does not (#206): the reference pins
+   Cancel and Save to the window's bottom, because a form of this length would
+   otherwise hide the two buttons a person came to press. */
+.account-form-body {
+  display: grid;
+  gap: 12px;
+  max-height: min(62vh, 720px);
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.account-form-footer {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 0 2px;
+  background: var(--surface, #fff);
+  border-top: 1px solid var(--line, #ddd7cc);
+}
+
+.account-form-footer-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.account-required {
+  margin-left: 2px;
+  color: #a3341f;
+}
+
+.account-help {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-muted, #6b6459);
+}
+
+.account-half-legend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.account-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-muted, #6b6459);
+  text-transform: none;
+  letter-spacing: 0;
+  cursor: pointer;
+}
+
+.account-choice-legend {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* A segmented control: the reference's radios, drawn as one row of choices. */
+.account-segmented {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--sunken, rgba(0, 0, 0, 0.04));
+  border-radius: 8px;
+}
+
+.account-segment {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-muted, #6b6459);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.account-segment input {
+  margin: 0;
+}
+
+.account-segment[data-picked='true'] {
+  color: var(--ink, #2c2822);
+  background: var(--surface, #fff);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.account-segment-off {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.account-offer {
+  justify-self: start;
+  padding: 0;
+  font-size: 12px;
+  color: var(--ink-muted, #6b6459);
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.account-separate {
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+  background: var(--sunken, rgba(0, 0, 0, 0.03));
+  border-radius: 8px;
+}
+
 /* The sentence under the field it is about: a refused save names what to fix. */
 .account-field-error {
   margin: -4px 0 0;

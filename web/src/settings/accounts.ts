@@ -30,6 +30,16 @@ export const TLS_OPTIONS = [
   { value: 'none', label: 'None' },
 ] as const
 
+/**
+ * The outgoing dropdown's order, which is the reference's own: STARTTLS first,
+ * because that is what most submission ports speak, then implicit TLS, then none.
+ */
+export const SMTP_TLS_OPTIONS = [
+  { value: 'starttls', label: 'STARTTLS' },
+  { value: 'ssl', label: 'SSL / TLS' },
+  { value: 'none', label: 'None' },
+] as const
+
 /** One side of a provider: the server, the port, and how its socket is opened. */
 export type PresetServer = { host: string; port: number; tls: TLS }
 
@@ -46,7 +56,8 @@ export type MailPreset = {
 
 /** The key of the entry that fills nothing: every field stays as typed. */
 export const CUSTOM = 'custom'
-export const CUSTOM_NAME = 'Custom'
+/** The first entry of the dropdown, in the reference's words: picking it fills nothing. */
+export const CUSTOM_NAME = 'Choose a provider…'
 
 /**
  * PRESETS is the table the dropdown draws. The six providers the ticket names, and
@@ -179,6 +190,7 @@ export function applyPreset(form: AccountForm, key: string): AccountForm {
 /** The fields the form can name in a refusal. */
 export type AccountField =
   | 'email'
+  | 'incomingProtocol'
   | 'imapHost'
   | 'imapPort'
   | 'imapEncryption'
@@ -196,6 +208,7 @@ export type AccountIssues = Partial<Record<AccountField, string>>
  */
 export const ACCOUNT_MESSAGES = {
   email: 'Enter the email address of the account, for example you@example.com.',
+  incomingProtocol: 'This server reads incoming mail over IMAP only. POP3 and JMAP accounts are not supported yet.',
   imapHost: 'Enter the address of the incoming mail server, for example mail.example.com.',
   imapUsername: 'Enter the username the incoming mail server knows you by.',
   smtpHost: 'Enter the address of the outgoing mail server, for example mail.example.com.',
@@ -208,6 +221,7 @@ export const ACCOUNT_MESSAGES = {
 /** The order a refusal is named in: the same order the route checks them. */
 const CHECKS: { field: AccountField; fails: (form: AccountForm) => boolean }[] = [
   { field: 'email', fails: (form) => form.email.trim() === '' || !form.email.includes('@') },
+  { field: 'incomingProtocol', fails: (form) => form.incomingProtocol !== '' && form.incomingProtocol !== 'imap' },
   { field: 'imapHost', fails: (form) => form.imapHost.trim() === '' },
   { field: 'imapUsername', fails: (form) => form.imapUsername.trim() === '' },
   { field: 'smtpHost', fails: (form) => form.smtpHost.trim() === '' },
