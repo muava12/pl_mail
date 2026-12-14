@@ -60,13 +60,16 @@ export function Signature() {
   return (
     <section className="pane settings-pane" aria-labelledby="signature-head">
       <div className="pane-head">
-        <h2 className="pane-title" id="signature-head">
-          Signature
-        </h2>
+        <div className="settings-card-heading">
+          <h2 className="pane-title" id="signature-head">
+            Signatures
+          </h2>
+          <p className="settings-card-note">What is added to the bottom of the messages you write.</p>
+        </div>
       </div>
       <p className="pane-note">
-        Added once to everything you send. The composer shows it below the message and keeps it out
-        of the draft, so editing a draft never adds a second copy.
+        The composer shows it below the message and keeps it out of the draft, so editing a draft
+        never adds a second copy.
       </p>
 
       {error ? (

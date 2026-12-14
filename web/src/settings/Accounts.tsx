@@ -177,13 +177,15 @@ export function Accounts() {
   return (
     <section className="pane settings-pane" aria-labelledby="accounts-head">
       <div className="pane-head">
-        <h2 className="pane-title" id="accounts-head">
-          Accounts
-        </h2>
+        <div className="settings-card-heading">
+          <h2 className="pane-title" id="accounts-head">
+            Mail accounts
+          </h2>
+          <p className="settings-card-note">Add, edit, enable, or remove the mailboxes you sync.</p>
+        </div>
       </div>
       <p className="pane-note">
-        Where plMail reads and sends your mail. Both passwords are stored encrypted and are never shown
-        again.
+        Both passwords are stored encrypted and are never shown again.
       </p>
 
       {error ? (

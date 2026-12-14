@@ -22,6 +22,7 @@
 
 import { Navigate, useLocation } from 'react-router-dom'
 import { AppPasswords } from '../ui/AppPasswords'
+import { Icons } from '../ui/icons'
 import { Accounts } from './Accounts'
 import { Ai } from './Ai'
 import { Appearance } from './Appearance'
@@ -53,6 +54,17 @@ const LIVE: Record<string, () => React.ReactNode> = {
   security: Security,
 }
 
+/**
+ * The pane a settings page is drawn in: the reference's main-pane, a rounded
+ * surface on the app ground with a band across the top that names the screen
+ * (templates/settings/index.html.twig: `.pane-header` + the scrolling body).
+ *
+ * It is a pane of its own rather than a bare column for one reason a picture
+ * shows: the reference's Settings is a surface, and a page of cards floating on
+ * the app's ground does not read as one. Every page of the tree gets it, live or
+ * coming soon, because the header is about where you are, not about what the
+ * page has got yet.
+ */
 export function Settings() {
   const { pathname } = useLocation()
   const route = resolveSettingsPath(pathname)
@@ -72,10 +84,18 @@ export function Settings() {
   }
 
   return (
-    <div className="settings-screen">
-      <SettingsNav current={section.slug} />
-      <div className="settings-page-body">
-        {route.kind === 'live' && Live !== undefined ? <Live /> : <ComingSoon section={section} />}
+    <div className="settings-main">
+      <div className="settings-pane-header">
+        <Icons.Settings size={16} />
+        <h1 className="settings-pane-title">Settings</h1>
+      </div>
+      <div className="settings-scroll">
+        <div className="settings-screen">
+          <SettingsNav current={section.slug} />
+          <div className="settings-page-body">
+            {route.kind === 'live' && Live !== undefined ? <Live /> : <ComingSoon section={section} />}
+          </div>
+        </div>
       </div>
     </div>
   )

@@ -160,17 +160,92 @@ export function Security() {
     state.step === 'on' ? SWITCHED_ON_HERE : state.step === 'off' ? SWITCHED_OFF : CANNOT_READ
 
   return (
-    <section className="pane settings-pane two-factor" data-testid="security-screen" aria-labelledby="security-head">
-      <div className="pane-head">
-        <h2 className="pane-title" id="security-head">
-          Security
-        </h2>
-      </div>
+    <>
+      {/* Two peer cards, in the reference's order: the password you sign in with,
+          then the second step. It drew one card called Security, which is a page
+          name where the reference has two subjects. */}
+      <section className="pane settings-pane" aria-labelledby="password-head">
+        <div className="pane-head">
+          <div className="settings-card-heading">
+            <h2 className="pane-title" id="password-head">
+              Password
+            </h2>
+            <p className="settings-card-note">What you sign in with. Only you can change it.</p>
+          </div>
+        </div>
 
-      <p className="pane-note">
-        A six-digit code from an authenticator app, asked for after your password. Mail clients keep
-        their app passwords and are never asked for it.
-      </p>
+        <div className="two-factor-password" data-testid="password-form-block">
+          <p className="pane-note">{WHY_CHANGE_PASSWORD}</p>
+          <form className="settings-form" onSubmit={(event) => void changePassword(event)}>
+            <label className="auth-field">
+              <span>Current password</span>
+              <input
+                type="password"
+                name="currentPassword"
+                value={currentPassword}
+                onChange={(event) => setCurrentPassword(event.target.value)}
+                autoComplete="current-password"
+                data-testid="password-current"
+              />
+            </label>
+            <label className="auth-field">
+              <span>New password</span>
+              <input
+                type="password"
+                name="newPassword"
+                value={newPassword}
+                onChange={(event) => setNewPassword(event.target.value)}
+                autoComplete="new-password"
+                data-testid="password-new"
+              />
+            </label>
+            <label className="auth-field">
+              <span>New password, again</span>
+              <input
+                type="password"
+                name="repeatPassword"
+                value={repeatPassword}
+                onChange={(event) => setRepeatPassword(event.target.value)}
+                autoComplete="new-password"
+                data-testid="password-repeat"
+              />
+            </label>
+            <p className="pane-note">{PASSWORD_UNCHANGED}</p>
+            {passwordSays === null ? null : (
+              <p className={passwordSays.ok ? 'pane-note' : 'auth-error'} role={passwordSays.ok ? 'status' : 'alert'} data-testid="password-says">
+                {passwordSays.message}
+              </p>
+            )}
+            <div className="composer-actions">
+              <button
+                className="btn-primary"
+                type="submit"
+                disabled={
+                  passwordPending || currentPassword === '' || newPassword === '' || repeatPassword === ''
+                }
+                data-testid="password-submit"
+              >
+                {passwordPending ? 'Changing…' : 'Change the password'}
+              </button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <section className="pane settings-pane two-factor" data-testid="security-screen" aria-labelledby="security-head">
+        <div className="pane-head">
+          <div className="settings-card-heading">
+            <h2 className="pane-title" id="security-head">
+              Two-factor authentication
+            </h2>
+            <p className="settings-card-note">How you prove it is you when signing in.</p>
+          </div>
+        </div>
+
+        <p className="pane-note">
+          A six-digit code from an authenticator app, asked for after your password. Mail clients keep
+          their app passwords and are never asked for it.
+        </p>
 
       <div className="two-factor-status" data-testid="two-factor-status">
         <span className="two-factor-state" data-testid="two-factor-state">
@@ -335,63 +410,7 @@ export function Security() {
         </div>
       ) : null}
 
-      <div className="two-factor-password" data-testid="password-form-block">
-        <h3 className="pane-subtitle">Password</h3>
-        <p className="pane-note">{WHY_CHANGE_PASSWORD}</p>
-        <form className="settings-form" onSubmit={(event) => void changePassword(event)}>
-          <label className="auth-field">
-            <span>Current password</span>
-            <input
-              type="password"
-              name="currentPassword"
-              value={currentPassword}
-              onChange={(event) => setCurrentPassword(event.target.value)}
-              autoComplete="current-password"
-              data-testid="password-current"
-            />
-          </label>
-          <label className="auth-field">
-            <span>New password</span>
-            <input
-              type="password"
-              name="newPassword"
-              value={newPassword}
-              onChange={(event) => setNewPassword(event.target.value)}
-              autoComplete="new-password"
-              data-testid="password-new"
-            />
-          </label>
-          <label className="auth-field">
-            <span>New password, again</span>
-            <input
-              type="password"
-              name="repeatPassword"
-              value={repeatPassword}
-              onChange={(event) => setRepeatPassword(event.target.value)}
-              autoComplete="new-password"
-              data-testid="password-repeat"
-            />
-          </label>
-          <p className="pane-note">{PASSWORD_UNCHANGED}</p>
-          {passwordSays === null ? null : (
-            <p className={passwordSays.ok ? 'pane-note' : 'auth-error'} role={passwordSays.ok ? 'status' : 'alert'} data-testid="password-says">
-              {passwordSays.message}
-            </p>
-          )}
-          <div className="composer-actions">
-            <button
-              className="btn-primary"
-              type="submit"
-              disabled={
-                passwordPending || currentPassword === '' || newPassword === '' || repeatPassword === ''
-              }
-              data-testid="password-submit"
-            >
-              {passwordPending ? 'Changing…' : 'Change the password'}
-            </button>
-          </div>
-        </form>
-      </div>
-    </section>
+      </section>
+    </>
   )
 }

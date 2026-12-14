@@ -180,9 +180,12 @@ export function Filters() {
   return (
     <section className="pane settings-pane" aria-labelledby="filters-head">
       <div className="pane-head">
-        <h2 className="pane-title" id="filters-head">
-          Filters
-        </h2>
+        <div className="settings-card-heading">
+          <h2 className="pane-title" id="filters-head">
+            Filters
+          </h2>
+          <p className="settings-card-note">Sort mail automatically as it arrives.</p>
+        </div>
       </div>
       <p className="pane-note">
         A filter runs on mail as it arrives: during the import of a mailbox and on every message

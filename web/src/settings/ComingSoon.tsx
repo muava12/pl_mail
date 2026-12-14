@@ -22,7 +22,9 @@ export function ComingSoon({ section }: { section: SettingsSection }) {
     // test both look for it, so a page that stops being a placeholder is noticed.
     <section className="pane settings-pane coming-soon" data-coming-soon={section.slug}>
       <div className="pane-head">
-        <h1 className="pane-title">{section.label}</h1>
+        {/* An h2, not an h1: the pane's band is the page's one h1, and the
+            reference's cards are all h2 under it. */}
+        <h2 className="pane-title">{section.label}</h2>
         <span className="coming-soon-badge">{COMING_SOON}</span>
       </div>
 

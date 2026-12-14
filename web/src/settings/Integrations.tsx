@@ -128,9 +128,12 @@ export function Integrations() {
   return (
     <section className="pane settings-pane" aria-labelledby="integrations-head">
       <div className="pane-head">
-        <h2 className="pane-title" id="integrations-head">
-          Integrations
-        </h2>
+        <div className="settings-card-heading">
+          <h2 className="pane-title" id="integrations-head">
+            Integrations
+          </h2>
+          <p className="settings-card-note">Attach files from other services, and save attachments to them.</p>
+        </div>
       </div>
       <p className="pane-note">
         Connects this server to an outside service with your own OAuth client. Nothing here turns on

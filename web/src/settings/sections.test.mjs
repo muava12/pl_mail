@@ -20,6 +20,8 @@ import test from 'node:test'
 import {
   COMING_SOON,
   DEFAULT_SECTION,
+  SETTINGS_CARDS,
+  cardsOf,
   OUTSIDE_TREE,
   PORT_TRACKER,
   SETTINGS_AREAS,
@@ -46,6 +48,42 @@ function phpPageRequirement() {
     .flatMap((m) => m[1].split('|'))
     .map((slug) => slug.trim())
     .filter((slug) => slug !== '')
+}
+
+/**
+ * Every card of TABLE, page by page: the anchor, and the heading key's text from
+ * the catalogue. The index the tree's filter reads (#569).
+ */
+function phpCards() {
+  const table = php.match(/private const array TABLE = \[([\s\S]*?)\n    \];/)
+  assert.ok(table, 'TABLE not found in SettingsNavigation.php')
+
+  const pages = new Map()
+  let slug = null
+
+  for (const line of table[1].split('\n')) {
+    const page = line.match(/^ {12}'([a-z-]+)' => \[$/)
+    if (page) {
+      slug = page[1]
+      pages.set(slug, [])
+      continue
+    }
+    const card = line.match(/^ {16}\['([a-z0-9-]+)', '([^']+)', (?:null|'[^']+')\],?$/)
+    if (card && slug !== null) {
+      pages.get(slug).push({ anchor: card[1], headingKey: card[2] })
+    }
+  }
+
+  // The Libravatar card is drawn only on an installation that serves Libravatar,
+  // and the index leaves it out for the same reason the page does.
+  for (const [key, cards] of pages) {
+    pages.set(
+      key,
+      cards.filter((card) => card.anchor !== 'card-libravatar'),
+    )
+  }
+
+  return pages
 }
 
 /** The area rows of TABLE: key, icon class, and the slugs under each, in order. */
@@ -97,6 +135,46 @@ function phpLabels() {
   }
 
   return { labels, areas }
+}
+
+/**
+ * The text of any `settings.*` key, from the catalogue's block. The card headings
+ * live under the same `settings:` umbrella as the tree's own labels, so one
+ * reader serves both.
+ */
+function catalogueText(key) {
+  // From the top of the file: a card's heading key may sit under settings (most
+  // do) or under its own top-level block (encryption.status.heading, for one).
+  const lines = catalogue.split('\n')
+  let depth = 0
+  let from = 0
+
+  for (const part of key.split('.')) {
+    const indent = '    '.repeat(depth)
+    let found = null
+    for (let i = from; i < lines.length; i++) {
+      const line = lines[i]
+      if (line.trim() === '' || line.trim().startsWith('#')) continue
+      const indentOf = line.length - line.trimStart().length
+      if (indentOf < indent.length) break
+      const match = line.match(new RegExp('^' + indent + '([A-Za-z0-9_]+):\\s*(.*)$'))
+      if (match === null || match[1] !== part) continue
+      found = { value: match[2].trim(), line: i }
+      break
+    }
+    if (found === null) return null
+    if (found.value === '') {
+      depth += 1
+      from = found.line + 1
+      continue
+    }
+    const value = found.value
+    if (value.startsWith('"') && value.endsWith('"')) return JSON.parse(value)
+    if (value.startsWith("'") && value.endsWith("'")) return value.slice(1, -1).replaceAll("''", "'")
+    return value
+  }
+
+  return null
 }
 
 const phpSlugs = phpPageRequirement()
@@ -190,19 +268,58 @@ test('every page of the tree has an address, and the address answers with its ow
   }
 })
 
-test('/settings opens the default page, which must be one that exists', () => {
-  const route = resolveSettingsPath('/settings')
-  assert.equal(route.kind, 'live')
-  assert.equal(route.section?.slug, DEFAULT_SECTION)
+test('/settings opens the page the reference opens', () => {
+  // SettingsNavigation::DEFAULT_PAGE, and the first page of the table: a landing
+  // page is part of a tree people learn, so the port opens where the reference
+  // opens rather than on the first page whose feature happens to be built.
+  const phpDefault = php.match(/DEFAULT_PAGE = '([a-z-]+)'/)
+  assert.ok(phpDefault, 'DEFAULT_PAGE not found in SettingsNavigation.php')
+  assert.equal(DEFAULT_SECTION, phpDefault[1])
 
-  const defaultSection = SETTINGS_SECTIONS.find((section) => section.slug === DEFAULT_SECTION)
-  assert.equal(defaultSection?.status, 'live', 'the first visit must not land on a placeholder')
+  const route = resolveSettingsPath('/settings')
+  assert.equal(route.kind, SETTINGS_SECTIONS.find((s) => s.slug === DEFAULT_SECTION)?.status)
+  assert.equal(route.section?.slug, DEFAULT_SECTION)
 })
 
 test('an address the tree does not have is unknown, never a blank page', () => {
   for (const path of ['/settings/nowhere', '/settings/profile/extra', '/mail']) {
     assert.equal(resolveSettingsPath(path).kind, 'unknown', path)
   }
+})
+
+test('the card index is the reference table: same anchors, same headings, same order', () => {
+  const reference = phpCards()
+
+  for (const [slug, cards] of reference) {
+    const mine = cardsOf(slug)
+    assert.deepEqual(
+      mine.map((card) => card.anchor),
+      cards.map((card) => card.anchor),
+      `the card index of "${slug}" is not SettingsNavigation::TABLE's`,
+    )
+    assert.deepEqual(
+      mine.map((card) => card.heading),
+      cards.map((card) => catalogueText(card.headingKey)),
+      `a card heading of "${slug}" is not the catalogue's settings.*.heading`,
+    )
+  }
+
+  // And nothing is indexed that the table does not have: a card row for a card
+  // the reference does not list would be a filter result that leads nowhere.
+  const extra = Object.keys(SETTINGS_CARDS).filter((slug) => !reference.has(slug) && cardsOf(slug).length > 0)
+  assert.deepEqual(extra, [], 'a page carries cards the reference table does not')
+})
+
+test('only the reference entries that wait on a condition are conditional', () => {
+  // Assistant and Account health are the two rows the reference's template leaves
+  // out until something is true (an AI switch, an attention count). A third one
+  // appearing here would be a row the tree hides without the reference hiding it.
+  assert.deepEqual(
+    SETTINGS_SECTIONS.filter((section) => section.conditional === true)
+      .map((section) => section.slug)
+      .sort(),
+    ['ai', 'health'],
+  )
 })
 
 test('the operator screen stays outside the tree, where the reference keeps it', () => {
