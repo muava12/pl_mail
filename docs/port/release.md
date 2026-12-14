@@ -29,8 +29,9 @@ Two requirements a deployer must meet. Both are cheaper to read here than to lea
   server.
 - **`APP_ENCRYPTION_KEY` is base64.** `server/internal/enc/secretbox.go` decodes it with
   `base64.StdEncoding` and rejects a hex key. Generate one with
-  `openssl rand -base64 32`. Without a usable key the server starts with a random session key and every
-  session ends at the next restart.
+  `openssl rand -base64 32`. A key that is set and is not base64 of 32 bytes stops the boot with a
+  sentence naming the length it found (issue #175); a key that is not set at all is still supported,
+  and then the server starts with a random session key and every session ends at the next restart.
 
 ## Step 1: image on GHCR
 

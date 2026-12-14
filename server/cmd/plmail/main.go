@@ -36,6 +36,7 @@ import (
 	"github.com/muava12/pl_mail/server/internal/blob"
 	"github.com/muava12/pl_mail/server/internal/calendar"
 	"github.com/muava12/pl_mail/server/internal/contacts"
+	"github.com/muava12/pl_mail/server/internal/enc"
 	"github.com/muava12/pl_mail/server/internal/imap"
 	calendarjmap "github.com/muava12/pl_mail/server/internal/jmap/calendar"
 	mailjmap "github.com/muava12/pl_mail/server/internal/jmap/mail"
@@ -229,11 +230,28 @@ func importMailbox(args []string) {
 		*mailboxID, ledger.ImportFloorUID, ledger.LastSeenUID, ledger.ImportRemaining, src.DistinctFetched())
 }
 
+// requireUsableKey refuses a key that is set and cannot work. A key that is not
+// set at all is a supported state, kept where internal/auth reads it: in-process
+// sessions and one warning.
+func requireUsableKey(raw string) error {
+	if _, err := enc.ParseKey(raw); err != nil && !errors.Is(err, enc.ErrNoKey) {
+		return err
+	}
+	return nil
+}
+
 // buildMux wires the JMAP surface a client needs before it can show a mailbox:
 // session discovery, app-password auth and the two Email methods the read slice
 // answers. The React shell and /healthz live on the same mux, so one port serves
 // both the client API and the web app.
 func buildMux(ctx context.Context, addr string, ui *webui.Handler) (*http.ServeMux, error) {
+	// A key that is present and cannot work is a process that fails every decrypt
+	// for as long as it runs, which reads as corrupt data. Refuse to start, and
+	// say which shape was found without printing any of it (issue #175).
+	if err := requireUsableKey(os.Getenv("APP_ENCRYPTION_KEY")); err != nil {
+		return nil, err
+	}
+
 	st, err := store.Open(ctx, "")
 	if err != nil {
 		return nil, err
