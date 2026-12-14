@@ -313,11 +313,11 @@ func TestEmailQueryReportsTheEnvelopeError(t *testing.T) {
 }
 
 // An unregistered method is refused before any account is resolved, so it needs
-// no accountId (JmapProcessor.php:47-53).
+// no accountId (JmapProcessor.php:47-53). Every standard method the port knows
+// about is registered now, so the name here is one no server will ever answer.
 func TestHandleAnswersAnUnknownMethod(t *testing.T) {
 	for _, args := range []string{`{"accountId":"1"}`, `{}`} {
-		// Email/set and Email/import are answered now; Email/copy is a later slice.
-		_, err := handler().Handle("Email/copy", json.RawMessage(args))
+		_, err := handler().Handle("Email/nonsense", json.RawMessage(args))
 
 		assertMethodError(t, err, CodeUnknownMethod, "")
 	}

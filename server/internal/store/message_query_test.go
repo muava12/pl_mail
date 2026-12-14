@@ -106,10 +106,10 @@ func TestMessageFilterSQLRejects(t *testing.T) {
 		message string
 	}{
 		{
-			name:    "a condition this slice does not compile",
-			filter:  `{"inMailbox":12}`,
+			name:    "a condition this port has no column for",
+			filter:  `{"filename":"invoice.pdf"}`,
 			code:    CodeUnsupportedFilter,
-			message: `Filter condition "inMailbox" is not supported.`,
+			message: `Filter condition "filename" is not supported.`,
 		},
 		{
 			name:    "an empty text",
@@ -185,7 +185,7 @@ func TestMessageFilterSQLRejects(t *testing.T) {
 // A group with two faults reports the child's fault first: the reference walks
 // the conditions before it judges the operator name.
 func TestMessageFilterSQLReportsTheChildFaultFirst(t *testing.T) {
-	_, err := messageFilterSQL(json.RawMessage(`{"operator":"XOR","conditions":[{"inMailbox":1}]}`), &placeholders{})
+	_, err := messageFilterSQL(json.RawMessage(`{"operator":"XOR","conditions":[{"filename":"a.pdf"}]}`), &placeholders{})
 	if err == nil {
 		t.Fatal("the filter was accepted")
 	}

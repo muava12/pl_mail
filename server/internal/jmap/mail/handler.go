@@ -118,7 +118,14 @@ func (h *Handler) Handle(method string, args json.RawMessage) (any, error) {
 	case "Email/query", "Email/get", "Mailbox/get", "Mailbox/set", "Thread/get", "Email/changes", "Email/set",
 		"Identity/get", "Identity/set", "SearchSnippet/get",
 		"EmailSubmission/set", "EmailSubmission/get", "Email/import",
-		"InboxTab/get", "InboxTab/changes", "UnifiedInbox/get":
+		"InboxTab/get", "InboxTab/changes", "UnifiedInbox/get",
+		// Registered with an answer rather than an empty failure: a client that
+		// calls one of these gets a real result where the port has one
+		// (Mailbox/query, the four /changes methods, EmailSubmission/query) and
+		// a typed refusal naming the method it should use instead where it has
+		// none (Email/queryChanges, Email/copy).
+		"Mailbox/query", "Mailbox/changes", "Email/queryChanges", "Email/copy",
+		"Thread/changes", "EmailSubmission/query", "Identity/changes":
 	default:
 		return nil, &MethodError{Type: CodeUnknownMethod}
 	}
@@ -161,8 +168,27 @@ func (h *Handler) Handle(method string, args json.RawMessage) (any, error) {
 		return h.inboxTabChanges(ctx, number, args)
 	case "Thread/get":
 		return h.threadGet(ctx, number, args)
-	default:
+	case "Mailbox/query":
+		return h.mailboxQuery(ctx, number, args)
+	case "Mailbox/changes":
+		return h.mailboxChanges(ctx, number, args)
+	case "Thread/changes":
+		return h.threadChanges(ctx, number, args)
+	case "Identity/changes":
+		return h.identityChanges(ctx, number, args)
+	case "EmailSubmission/query":
+		return h.submissionQuery(ctx, number, args)
+	case "Email/queryChanges":
+		return h.queryChanges(ctx, number, args)
+	case "Email/copy":
+		return h.emailCopy(ctx, number, args)
+	case "Email/changes":
 		return h.emailChanges(ctx, number, args)
+	default:
+		// Unreachable: the name was matched by the registry above. Answering
+		// unknownMethod here keeps that true if a case is ever added to one
+		// switch and forgotten in the other.
+		return nil, &MethodError{Type: CodeUnknownMethod}
 	}
 }
 
@@ -683,8 +709,9 @@ func (h *Handler) identitySet(ctx context.Context, accountID int32, args json.Ra
 // message arrives from a server this port reads.
 func (h *Handler) emailSet(ctx context.Context, accountID int32, args json.RawMessage) (any, error) {
 	var req struct {
-		Create map[string]json.RawMessage `json:"create"`
-		Update map[string]json.RawMessage `json:"update"`
+		Create  map[string]json.RawMessage `json:"create"`
+		Update  map[string]json.RawMessage `json:"update"`
+		Destroy json.RawMessage            `json:"destroy"`
 	}
 	if err := json.Unmarshal(args, &req); err != nil {
 		return nil, &MethodError{Type: CodeInvalidArguments, Description: "create and update must be objects."}
@@ -779,17 +806,85 @@ func (h *Handler) emailSet(ctx context.Context, accountID int32, args json.RawMe
 		updated[rawID] = map[string]any{}
 	}
 
-	if len(updated) > 0 && h.Notify != nil {
+	destroyed := []string{}
+	notDestroyed := map[string]any{}
+	if !isNull(req.Destroy) {
+		ids, listErr := idList(req.Destroy)
+		if listErr != nil {
+			return nil, &MethodError{Type: CodeInvalidArguments, Description: `"destroy" must be an array of ids.`}
+		}
+		h.destroyMessages(ctx, accountID, ids, &destroyed, notDestroyed)
+	}
+
+	if (len(updated) > 0 || len(destroyed) > 0) && h.Notify != nil {
 		h.Notify()
 	}
 
 	return map[string]any{
-		"accountId":  strconv.Itoa(int(accountID)),
-		"created":    created,
-		"notCreated": notCreated,
-		"updated":    updated,
-		"notUpdated": notUpdated,
+		"accountId":    strconv.Itoa(int(accountID)),
+		"created":      created,
+		"notCreated":   notCreated,
+		"updated":      updated,
+		"notUpdated":   notUpdated,
+		"destroyed":    destroyed,
+		"notDestroyed": notDestroyed,
 	}, nil
+}
+
+// notFoundEmail is the notDestroyed entry for an id this account does not hold.
+// The text is the reference's (EmailSetMethod.php:216).
+var notFoundEmail = map[string]any{"type": "notFound", "description": "No such Email in this account."}
+
+// destroyMessages files each id into Trash, which is what a destroy means on
+// this server.
+//
+// plMail has no hard delete: the reference's destroy is a move to Trash, "so
+// removing the row would discard the local copy of mail the provider still
+// holds" (src/Jmap/Method/Mail/EmailSetMethod.php:36-39), and the Go port has
+// the same one copy per message. The move is the store's, so the message leaves
+// its old folder in the same statement that files it, and the next Email/query
+// for that folder no longer lists it. A client that deleted a message therefore
+// does not see it come back.
+func (h *Handler) destroyMessages(ctx context.Context, accountID int32, ids []string, destroyed *[]string, notDestroyed map[string]any) {
+	if len(ids) == 0 {
+		return
+	}
+
+	// One Trash for the whole request: the folder is made when the account has
+	// none, and a request that destroys twenty messages must not try twenty
+	// times.
+	trash, err := h.Store.EnsureTrashMailbox(ctx, accountID)
+	if err != nil {
+		for _, rawID := range ids {
+			notDestroyed[rawID] = errorObject(unexpected("Email/set", err))
+		}
+		return
+	}
+
+	for _, rawID := range ids {
+		number, convErr := strconv.Atoi(rawID)
+		if convErr != nil {
+			notDestroyed[rawID] = notFoundEmail
+			continue
+		}
+		id := int32(number)
+
+		found, err := h.Store.MessageExists(ctx, accountID, id)
+		if err != nil {
+			notDestroyed[rawID] = errorObject(unexpected("Email/set", err))
+			continue
+		}
+		if !found {
+			notDestroyed[rawID] = notFoundEmail
+			continue
+		}
+
+		if _, err := h.Store.MoveMessage(ctx, accountID, id, trash); err != nil {
+			notDestroyed[rawID] = errorObject(unexpected("Email/set", err))
+			continue
+		}
+		*destroyed = append(*destroyed, rawID)
+	}
 }
 
 // sortedKeys is the ids of a JMAP set object in a fixed order. A map has none,

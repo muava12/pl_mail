@@ -91,4 +91,28 @@ func (s *Store) AllMessageIDs(ctx context.Context, accountID int32) ([]string, e
 	return out, rows.Err()
 }
 
+// AllThreadIDs is what Thread/changes answers when the client presents the
+// empty state: every conversation is new to it. A message with no thread has no
+// conversation to report, so it contributes nothing.
+func (s *Store) AllThreadIDs(ctx context.Context, accountID int32) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT DISTINCT thread_id FROM message
+		WHERE account_id = $1 AND thread_id IS NOT NULL
+		ORDER BY thread_id`, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("all thread ids: %w", err)
+	}
+	defer rows.Close()
+
+	var out []string
+	for rows.Next() {
+		var id int32
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, itoa32(id))
+	}
+	return out, rows.Err()
+}
+
 func itoa32(v int32) string { return fmt.Sprintf("%d", v) }
