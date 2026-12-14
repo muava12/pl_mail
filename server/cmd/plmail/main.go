@@ -293,7 +293,7 @@ func buildMux(ctx context.Context, addr string, ui *webui.Handler) (*http.ServeM
 	// The mail and calendar handlers answer for the accounts one request proved
 	// it owns, so they are built per request rather than once at boot.
 	mail := &mailSurface{Store: st, Blobs: blobs, Notify: hub.Notify}
-	calendars := calendar.NewReader(st.DB())
+	calendars := calendar.NewReader(st)
 	surface := &jmapSurface{
 		st:        st,
 		svc:       authService,
