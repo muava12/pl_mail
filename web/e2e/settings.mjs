@@ -8,7 +8,8 @@
 // and left an empty body behind. This test walks that path on the page itself.
 //
 // What it asserts:
-//   1. the avatar carries the signed-in address and lands on `/settings`;
+//   1. the avatar carries the signed-in address, and the Settings row of its
+//      menu lands on `/settings`;
 //   2. the settings screen is drawn: its tree is there, the accounts card is
 //      there, and the Add account form is there;
 //   3. the page is not empty: the shell is still mounted after the wait that
@@ -41,21 +42,24 @@ page.on('pageerror', (error) => {
 })
 
 await page.goto(`${GO}/`, { waitUntil: 'domcontentloaded' })
-await page.waitForSelector('form.auth-form input[name="email"], a.avatar', { timeout: 20000 })
+await page.waitForSelector('form.auth-form input[name="email"], button.avatar', { timeout: 20000 })
 
 if ((await page.locator('form.auth-form input[name="email"]').count()) > 0) {
   await page.locator('form.auth-form input[name="email"]').fill(EMAIL)
   await page.locator('form.auth-form input[name="password"]').fill(PASSWORD)
   await page.locator('form.auth-form button[type="submit"]').click()
 }
-await page.waitForSelector('a.avatar', { timeout: 20000 })
+await page.waitForSelector('button.avatar', { timeout: 20000 })
 
-// 1. The avatar names the person it belongs to, and clicking it is the way in.
-const avatar = page.locator('a.avatar')
+// 1. The avatar names the person it belongs to, and its menu is the way in
+//    (#145 made it a menu button: Settings is a row of that menu now).
+const avatar = page.locator('button.avatar')
 check('the top bar draws the avatar', (await avatar.count()) === 1)
 const label = (await avatar.getAttribute('aria-label')) ?? ''
 check('the avatar names the account', label.includes(EMAIL), label)
 await avatar.click()
+await page.locator('.user-menu').waitFor({ state: 'visible', timeout: 5000 })
+await page.locator('.user-menu-row').filter({ hasText: 'Settings' }).first().click()
 await page.waitForURL('**/settings', { timeout: 20000 })
 check('the avatar lands on /settings', page.url().endsWith('/settings'), page.url())
 

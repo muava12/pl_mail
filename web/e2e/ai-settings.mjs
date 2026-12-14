@@ -65,7 +65,7 @@ page.on('pageerror', (error) => {
 })
 
 await page.goto(`${GO}/`, { waitUntil: 'domcontentloaded' })
-await page.waitForSelector('a.avatar', { timeout: 20000 })
+await page.waitForSelector('button.avatar', { timeout: 20000 })
 
 // The route behind the card, called with the browser's own cookie.
 const answer = await page.request.get(`${GO}/api/settings/ai`)

@@ -103,4 +103,76 @@ export const Icons = {
   // fa-solid fa-list-ul — the agenda view
   // (templates/calendar/_toolbar_shell.html.twig:94).
   List: (p?: IconProps) => svg(<><path d="M8.5 7h11.5" /><path d="M8.5 12h11.5" /><path d="M8.5 17h11.5" /><circle cx="4.6" cy="7" r="1.1" /><circle cx="4.6" cy="12" r="1.1" /><circle cx="4.6" cy="17" r="1.1" /></>, p),
+
+  // ── The avatar's menu (#145) ───────────────────────────────────────────
+  // fa-solid fa-user — Profile (templates/_partials/_topbar.html.twig:714).
+  // A head over a shoulder.
+  User: (p?: IconProps) => svg(<><circle cx="12" cy="8.6" r="3.4" /><path d="M5.4 19.4a6.9 6.9 0 0113.2 0" /></>, p),
+  // fa-solid fa-gear — Settings (topbar:728). Eight teeth, so the ring is drawn
+  // once and the spokes mark the teeth.
+  Settings: (p?: IconProps) =>
+    svg(
+      <>
+        <circle cx="12" cy="12" r="3.1" />
+        <path d="M12 3.2v2.1M12 18.7v2.1M3.2 12h2.1M18.7 12h2.1M5.8 5.8l1.5 1.5M16.7 16.7l1.5 1.5M18.2 5.8l-1.5 1.5M7.3 16.7l-1.5 1.5" />
+      </>,
+      p,
+    ),
+  // fa-solid fa-gauge-high — Admin (topbar:745): a dial with its needle at the
+  // fast end.
+  Admin: (p?: IconProps) =>
+    svg(
+      <>
+        <path d="M3.6 17.4a9 9 0 1116.8 0" />
+        <path d="M12 12.6l4.2-4.6" />
+        <circle cx="12" cy="13.4" r="1.3" />
+      </>,
+      p,
+    ),
+  // fa-solid fa-wand-magic-sparkles — Run setup again (topbar:771).
+  Wand: (p?: IconProps) =>
+    svg(
+      <>
+        <path d="M4.2 19.8 15.6 8.4" />
+        <path d="M13.4 6.2l4.4 4.4" />
+        <path d="M18.6 3.2v2.6M17.3 4.5h2.6M8 3.4v2M7 4.4h2M20 12.6v2M19 13.6h2" />
+      </>,
+      p,
+    ),
+  // fa-solid fa-right-from-bracket — Sign out (topbar:788): a gate the arrow
+  // leaves through.
+  SignOut: (p?: IconProps) =>
+    svg(
+      <>
+        <path d="M14.4 4.6H6.2a1.8 1.8 0 00-1.8 1.8v11.2a1.8 1.8 0 001.8 1.8h8.2" />
+        <path d="M15.6 8.4 19.2 12l-3.6 3.6" />
+        <path d="M19.2 12H10.4" />
+      </>,
+      p,
+    ),
+  // fa-regular fa-comment — Send feedback (topbar:838).
+  Comment: (p?: IconProps) =>
+    svg(<><path d="M4 5.8h16v10.4H12.6L8 20v-3.8H4z" /></>, p),
+  // fa-brands fa-android — plMail for Android (topbar:846): the head over the
+  // antennae and the two arms.
+  Android: (p?: IconProps) =>
+    svg(
+      <>
+        <path d="M6 16.4a6 6 0 0112 0z" />
+        <path d="M8.6 7 6.9 4.3M15.4 7l1.7-2.7" />
+        <path d="M9.6 13h.01M14.4 13h.01" />
+      </>,
+      p,
+    ),
+  // fa-solid fa-arrow-up-right-from-square — the marker on the Android row that
+  // says the link leaves the app (topbar:848).
+  ExternalLink: (p?: IconProps) =>
+    svg(
+      <>
+        <path d="M13.4 4.6h6v6" />
+        <path d="M19.4 4.6 11 13" />
+        <path d="M17.4 14.6v3.6a1.8 1.8 0 01-1.8 1.8H5.8A1.8 1.8 0 014 18.2V8.4a1.8 1.8 0 011.8-1.8h3.6" />
+      </>,
+      p,
+    ),
 }

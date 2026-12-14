@@ -324,6 +324,128 @@ button {
   font-weight: 600;
 }
 
+/* The avatar is a button now (#145), so the ring the global rule draws must
+   follow the circle rather than a rounded rectangle. */
+.avatar:focus-visible {
+  border-radius: 999px;
+}
+
+/* ---------- the avatar's menu (#145) ----------
+
+   The reference's `#user-menu` (templates/_partials/_topbar.html.twig:700): a
+   surface panel pinned under the avatar, 14rem wide, one 8/16px row per entry,
+   the glyph on the muted side of the ink scale.
+
+   Radix paints nothing and portals the content, so this file is the only place
+   the menu's looks live. The width gives way on a narrow screen instead of
+   running off it: a 390px phone keeps 16px of page on each side. */
+.user-menu {
+  min-width: 14rem;
+  max-width: calc(100vw - 32px);
+  max-height: min(70vh, 32rem);
+  overflow-y: auto;
+  padding: 4px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-raise);
+  font-size: 14px;
+  color: var(--ink);
+  z-index: 60;
+}
+
+.user-menu-head {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.user-menu-name {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-menu-address,
+.user-menu-signed-in {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  color: var(--ink-muted);
+  text-decoration: none;
+  cursor: pointer;
+  outline: none;
+}
+
+/* Radix marks the row the keys are on with data-highlighted; the pointer and a
+   focus both read as the same state, the way the reference's hover does. */
+.user-menu-row[data-highlighted],
+.user-menu-row:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.user-menu-row[data-disabled] {
+  color: var(--ink-faint);
+  cursor: default;
+}
+
+.user-menu-row[data-disabled]:hover {
+  background: none;
+  color: var(--ink-faint);
+}
+
+.user-menu-glyph {
+  flex: none;
+  color: var(--ink-faint);
+}
+
+.user-menu-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-menu-external {
+  flex: none;
+  color: var(--ink-faint);
+}
+
+.user-menu-sep {
+  margin: 4px 0;
+  border-top: 1px solid var(--border);
+}
+
+.user-menu-version {
+  margin: 0;
+  padding: 4px 16px 6px;
+  font-size: 12px;
+  color: var(--ink-faint);
+}
+
+/* `sm:hidden` in the reference: above 640px the bar already carries Sync now and
+   the help menu, so the menu repeats them only on a phone. */
+@media (min-width: 640px) {
+  .user-menu-phone {
+    display: none;
+  }
+}
+
 /* ---------- mobile chips (hidden on desktop) ---------- */
 
 .mobile-chips {
