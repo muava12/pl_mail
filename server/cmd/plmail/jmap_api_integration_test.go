@@ -155,13 +155,13 @@ func TestCancelledRequestStopsTheQuery(t *testing.T) {
 
 	cancel()
 
-	if !waitFor(t, 5*time.Second, func() bool { return !messageQueryOnLock(t, st) }) {
-		t.Fatalf("the query was still waiting on the lock 5s after the request was cancelled: it runs on a context the request does not own")
-	}
 	select {
 	case <-served:
 	case <-time.After(5 * time.Second):
-		t.Fatalf("the call did not answer after its query was stopped")
+		t.Fatalf("the call was still running 5s after the request was cancelled: its query waits on a context the request does not own")
+	}
+	if !waitFor(t, 2*time.Second, func() bool { return !messageQueryOnLock(t, st) }) {
+		t.Fatalf("the query was still waiting on the lock after the request was cancelled")
 	}
 }
 
@@ -189,16 +189,17 @@ func holdMessageLock(t *testing.T, st *store.Store) {
 	})
 }
 
-// messageQueryOnLock reports whether a backend is waiting for a lock on a read of
-// message. The query text names the table, so the send queue's own traffic on the
-// same database cannot be mistaken for the call under test.
+// messageQueryOnLock reports whether a backend is waiting for a lock inside
+// Email/query's page read. The query text of that read is the store's
+// "SELECT m.id FROM message m WHERE ...", which the send queue's own reads of the
+// same table do not share, so only the call under test can match.
 func messageQueryOnLock(t *testing.T, st *store.Store) bool {
 	t.Helper()
 	var n int
 	if err := st.DB().QueryRow(context.Background(), `
 		SELECT count(*) FROM pg_stat_activity
 		WHERE datname = current_database() AND wait_event_type = 'Lock'
-		  AND query LIKE '%FROM message%'`).Scan(&n); err != nil {
+		  AND query LIKE '%FROM message m WHERE%'`).Scan(&n); err != nil {
 		t.Fatalf("pg_stat_activity: %v", err)
 	}
 	return n > 0

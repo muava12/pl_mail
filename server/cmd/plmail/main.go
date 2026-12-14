@@ -549,6 +549,10 @@ const maxJMAPRequest = 10_000_000
 // request, so the library's mux is built per request from that person's
 // accounts. The cost is one small ServeMux per request; the alternative, one
 // shared handler, would have to hold mutable state and race.
+//
+// The method route itself is this package's (jmap_api.go), because the library's
+// writer drops the request's context and the type of every method error. The
+// library keeps the session document, upload, download and the event stream.
 type jmapSurface struct {
 	st        *store.Store
 	svc       *auth.Service
@@ -581,11 +585,26 @@ func (j *jmapSurface) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A call that names an account this credential does not own is refused here,
-	// so its own type reaches the client and no handler ever sees the id. Only the
-	// method route is read: an upload carries bytes, not calls.
-	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/jmap/api/") &&
-		j.refuseForeignCalls(w, r, accounts) {
+	// The calendar slice answers CalendarEvent/* from the frozen calendar tables.
+	// The library takes one Handler for every method, so a router carries both
+	// packages; it forwards the blob methods too, which keeps /jmap/upload/
+	// registered.
+	router := &calendarjmap.Router{
+		Mail:     j.mail.handler(accounts),
+		Calendar: &calendarjmap.Handler{Reader: j.calendars, AccountList: jmapAccounts(accounts)},
+	}
+
+	// The method route is answered by this package rather than the library: the
+	// library's writer runs every call on a background context and stamps every
+	// method error as serverFail (#188, #193), and both are decided here.
+	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/jmap/api/") {
+		// A call that names an account this credential does not own is refused
+		// before any handler sees the id, because its own type has to reach the
+		// client.
+		if j.refuseForeignCalls(w, r, accounts) {
+			return
+		}
+		j.serveAPI(w, r, router)
 		return
 	}
 
@@ -605,14 +624,6 @@ func (j *jmapSurface) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			return primary, true
 		},
-	}
-	// The calendar slice answers CalendarEvent/* from the frozen calendar tables.
-	// The library takes one Handler for every method, so a router carries both
-	// packages; it forwards the blob methods too, which keeps /jmap/upload/
-	// registered.
-	router := &calendarjmap.Router{
-		Mail:     j.mail.handler(accounts),
-		Calendar: &calendarjmap.Handler{Reader: j.calendars, AccountList: jmapAccounts(accounts)},
 	}
 	jmapserver.NewMux(cfg, router, j.hub).ServeHTTP(w, r)
 }
@@ -654,9 +665,10 @@ type jmapCall struct {
 // refuseForeignCalls answers a request that names an account this credential
 // does not own, and reports whether it wrote that answer.
 //
-// The library sends every method error as type serverFail (server.go:245-250), so
-// accountNotFound cannot come out of a handler. The check runs before the library
-// reads the body, so a foreign id never reaches a handler at all.
+// The route that answers the calls types its own method errors (jmap_api.go), so a
+// handler could raise accountNotFound unaided. This check still runs before the
+// body reaches any handler: a foreign id stays out of every package, the body is
+// bounded before it is read whole, and a client gets one answer per call it sent.
 func (j *jmapSurface) refuseForeignCalls(w http.ResponseWriter, r *http.Request, accounts []auth.Account) bool {
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxJMAPRequest+1))
 	if err != nil {

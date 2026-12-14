@@ -1,6 +1,7 @@
 package calendar
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 
@@ -25,10 +26,18 @@ const methodPrefix = "CalendarEvent/"
 // breakage a wrapper must not cause.
 type Router struct {
 	// Mail answers every method that is not a calendar method.
-	Mail jmapserver.Handler
+	Mail MailHandler
 
 	// Calendar answers CalendarEvent/*.
 	Calendar *Handler
+}
+
+// MailHandler is what the router forwards to: a Handler that also takes the
+// request's context, which is what the /jmap/api/ route in cmd/plmail has and
+// what the library's Handler interface cannot carry (#188).
+type MailHandler interface {
+	jmapserver.Handler
+	HandleContext(ctx context.Context, method string, args json.RawMessage) (any, error)
 }
 
 // Capabilities is the mail capabilities plus the calendar capability.
@@ -46,12 +55,19 @@ func (r *Router) Capabilities() []jmap.URI {
 // Accounts is the mail handler's account list: one server, one account list.
 func (r *Router) Accounts() []jmapserver.Account { return r.Mail.Accounts() }
 
-// Handle routes one method call.
+// Handle routes one method call on the background context, for a caller that has
+// none.
 func (r *Router) Handle(method string, args json.RawMessage) (any, error) {
+	return r.HandleContext(context.Background(), method, args)
+}
+
+// HandleContext routes one method call on ctx, which every handler underneath
+// takes.
+func (r *Router) HandleContext(ctx context.Context, method string, args json.RawMessage) (any, error) {
 	if strings.HasPrefix(method, methodPrefix) {
-		return r.Calendar.Handle(method, args)
+		return r.Calendar.HandleContext(ctx, method, args)
 	}
-	return r.Mail.Handle(method, args)
+	return r.Mail.HandleContext(ctx, method, args)
 }
 
 // UploadBlob forwards to the mail handler, which owns the blob store.
