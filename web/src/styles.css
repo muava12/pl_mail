@@ -2936,6 +2936,41 @@ button.cal-event:hover {
   gap: 12px;
 }
 
+/* The banner above the OAuth half (#206): the one sentence that says why this tab
+   asks for no password. */
+.account-banner {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--accent, #7d6b4f);
+  background: var(--accent-soft, rgba(125, 107, 79, 0.12));
+  border-radius: 8px;
+}
+
+.account-service {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.account-service-note {
+  font-size: 11px;
+  color: var(--ink-faint, #9a9285);
+}
+
+.account-continue {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 200px;
+  height: 34px;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 8px;
+}
+
 .account-oauth-list {
   display: grid;
   gap: 8px;

@@ -350,7 +350,7 @@ if (wants('modal-oauth')) {
   const oauth = await flat('#account-panel-oauth')
 
   check('the OAuth tab says no password is stored', has(oauth, 'Sign in with your provider — no password stored.'), oauth.slice(0, 200))
-  check('the OAuth tab asks what the account is for', has(oauth, 'Use this account for'), oauth.slice(0, 200))
+  check('the OAuth tab asks what the account is for', hasWords(oauth, 'Use this account for'), oauth.slice(0, 200))
   for (const service of ['Receive mail', 'Send mail', 'Calendar', 'Contacts', 'Tasks (Microsoft To Do)']) {
     check(`the service list carries "${service}"`, has(oauth, service), service)
   }

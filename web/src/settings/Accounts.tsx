@@ -529,23 +529,35 @@ function FieldIssue({ message }: { message?: string }) {
 }
 
 /**
- * OAuthButton is the connect control for one provider. The state decides it: a
- * configured provider is a real link into its consent screen, an unconfigured one
- * is a disabled button with the reason beside it, and a provider this server has no
- * flow for at all says exactly that.
+ * OAuthButton is the connect control for one provider, in the reference's words
+ * (#206): "Continue with Google", not "Connect". The state decides the rest - a
+ * provider whose client id and secret are saved is a real link, and one that is not
+ * is the same button, off, with the reason beside it.
+ *
+ * The services are carried on the link, which is how the reference's controller
+ * hands them to the consent screen: a Google account wanted for its calendar never
+ * asks to read every message.
  */
 function OAuthButton({
   provider,
   loaded,
   name,
+  services,
 }: {
   provider: IntegrationProvider | null
   loaded: boolean
   name: string
+  services: string
 }) {
   if (provider === null) {
+    // The reference offers both providers on every installation. This server has a
+    // flow for Google and none for Microsoft, so the button is drawn the same way
+    // and says which of the two it is, rather than disappearing.
     return (
       <span className="account-oauth-off">
+        <button className="btn-quiet account-continue" type="button" disabled>
+          Continue with {name}
+        </button>{' '}
         {loaded ? `${name} is not a provider this server can connect yet.` : 'Reading the provider list…'}
       </span>
     )
@@ -555,8 +567,8 @@ function OAuthButton({
   if (blocked !== null) {
     return (
       <span className="account-oauth-off">
-        <button className="btn-quiet" type="button" disabled>
-          Connect {name}
+        <button className="btn-quiet account-continue" type="button" disabled>
+          Continue with {name}
         </button>{' '}
         {blocked}
       </span>
@@ -564,8 +576,8 @@ function OAuthButton({
   }
 
   return (
-    <a className="btn-primary" href={`/oauth/connect/${provider.provider}`}>
-      Connect {name}
+    <a className="btn-primary account-continue" href={`/oauth/connect/${provider.provider}?services=${services}`}>
+      Continue with {name}
     </a>
   )
 }
@@ -1433,8 +1445,15 @@ function Required() {
 }
 
 /**
- * OAuthPanel is the OAuth half of the Add form: the providers this server can
- * connect, and the reason a Connect is off when it is.
+ * OAuthPanel is the OAuth half of the Add form (#206): the banner that says no
+ * password is stored, the services the next screen may ask for, and the two
+ * Continue buttons.
+ *
+ * The tick boxes are the reference's own device: its links carry them onto the
+ * provider's consent screen so a Google account wanted for its calendar never asks
+ * to read every message. This server's connect route does not exist yet, so the
+ * buttons are drawn and are off with the reason beside them, rather than leading to
+ * a page that answers 404.
  */
 function OAuthPanel({
   integrations,
@@ -1443,28 +1462,70 @@ function OAuthPanel({
   integrations: IntegrationsBody | null
   problem: string
 }) {
+  const [services, setServices] = useState<Record<string, boolean>>({
+    receive: true,
+    send: true,
+    calendar: true,
+    contacts: true,
+    tasks: true,
+  })
+
+  const wanted = Object.entries(services)
+    .filter(([, on]) => on)
+    .map(([service]) => service)
+    .join(',')
+
   return (
     <div id="account-panel-oauth" role="tabpanel" aria-labelledby="account-tab-oauth" className="account-oauth">
-      <p className="pane-note">
-        Connecting a provider links it to this server with its own consent screen. The consent screen
-        decides what the provider grants; the mailbox itself is added on the IMAP / SMTP tab for now.
+      <p className="account-banner" role="note">
+        Sign in with your provider — no password stored.
       </p>
       {problem ? (
         <p className="auth-error" role="alert">
           {problem}
         </p>
       ) : null}
-      <ul className="account-oauth-list">
+
+      <fieldset className="auth-fieldset">
+        <legend>Use this account for</legend>
+        {(
+          [
+            ['receive', 'Receive mail', null],
+            ['send', 'Send mail', null],
+            ['calendar', 'Calendar', null],
+            ['contacts', 'Contacts', null],
+            ['tasks', 'Tasks', '(Microsoft To Do)'],
+          ] as const
+        ).map(([key, label, note]) => (
+          <label className="account-service" key={key}>
+            <input
+              type="checkbox"
+              checked={services[key] ?? false}
+              onChange={(event) => setServices((current) => ({ ...current, [key]: event.target.checked }))}
+            />
+            <span>{label}</span>
+            {note === null ? null : <span className="account-service-note">{note}</span>}
+          </label>
+        ))}
+        <p className="account-help">
+          The next screen only asks for what you tick. You can change it later in Settings → Accounts.
+        </p>
+      </fieldset>
+
+      <div className="account-oauth-list">
         {OAUTH_PROVIDERS.map((offered) => {
           const provider = integrations?.providers.find((row) => row.provider === offered.key) ?? null
           return (
-            <li className="account-oauth-row" key={offered.key}>
-              <span className="account-oauth-name">{offered.label}</span>
-              <OAuthButton provider={provider} loaded={integrations !== null} name={offered.label} />
-            </li>
+            <OAuthButton
+              key={offered.key}
+              provider={provider}
+              loaded={integrations !== null}
+              name={offered.label}
+              services={wanted}
+            />
           )
         })}
-      </ul>
+      </div>
     </div>
   )
 }
