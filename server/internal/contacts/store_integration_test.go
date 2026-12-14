@@ -10,17 +10,23 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/muava12/pl_mail/server/internal/store"
 )
 
 // The playground database. `docker compose -f compose.go-port.yaml up -d db`
 // publishes it on 54329 with the app user; the same DSN the store tests use.
+func testDSN() string {
+	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
+		return dsn
+	}
+	return "postgres://app:app@127.0.0.1:54329/app?sslmode=disable"
+}
+
 func testPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		dsn = "postgres://app:app@127.0.0.1:54329/app?sslmode=disable"
-	}
+	dsn := testDSN()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -64,13 +70,25 @@ func owner(t *testing.T, pool *pgxpool.Pool) (userID, accountID int32) {
 	return userID, accountID
 }
 
+// openTestStore is the write path these tests prove: internal/store against the
+// frozen tables. The pool above is the fixtures'; this is the code under test.
+func openTestStore(t *testing.T) *store.Store {
+	t.Helper()
+	st, err := store.Open(context.Background(), testDSN())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(st.Close)
+	return st
+}
+
 // The idempotency the ticket asks for: a second import of the same book adds no
 // duplicate. It reads the same fixture book twice through the same code path a
 // real import uses, and then counts the rows the frozen schema holds.
 func TestImportBookTwice(t *testing.T) {
 	pool := testPool(t)
 	userID, accountID := owner(t, pool)
-	importer := &Importer{Pool: pool}
+	importer := NewImporter(openTestStore(t))
 	ctx := context.Background()
 
 	server := carddavServer(t, "ada", "engine")
@@ -128,7 +146,7 @@ func TestImportBookTwice(t *testing.T) {
 func TestImportBookChangedCard(t *testing.T) {
 	pool := testPool(t)
 	userID, accountID := owner(t, pool)
-	importer := &Importer{Pool: pool}
+	importer := NewImporter(openTestStore(t))
 	ctx := context.Background()
 	book := Book{Owner: userID, RemoteID: "http://carddav.test/book/", Name: "Changed", AccountID: &accountID}
 
@@ -179,7 +197,7 @@ END:VCARD
 func TestImportReportsDuplicateAndMergesNothing(t *testing.T) {
 	pool := testPool(t)
 	userID, accountID := owner(t, pool)
-	importer := &Importer{Pool: pool}
+	importer := NewImporter(openTestStore(t))
 	ctx := context.Background()
 	book := Book{Owner: userID, RemoteID: "http://carddav.test/dupes/", Name: "Dupes", AccountID: &accountID}
 
@@ -229,8 +247,8 @@ func TestImportReportsDuplicateAndMergesNothing(t *testing.T) {
 func TestSuggestAfterImport(t *testing.T) {
 	pool := testPool(t)
 	userID, accountID := owner(t, pool)
-	importer := &Importer{Pool: pool}
-	reader := &Reader{Pool: pool}
+	importer := NewImporter(openTestStore(t))
+	reader := NewReader(openTestStore(t))
 	ctx := context.Background()
 
 	server := carddavServer(t, "ada", "engine")

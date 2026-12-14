@@ -53,7 +53,13 @@ func TestContactAutocompleteRoute(t *testing.T) {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID)
 	})
 
-	importer := &contacts.Importer{Pool: pool}
+	st, err := store.Open(ctx, dsn)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	importer := contacts.NewImporter(st)
 	book := contacts.Book{Owner: userID, RemoteID: "http://carddav.test/route/", Name: "Route"}
 	if _, err := importer.Import(ctx, book, []contacts.Resource{{
 		Href: "http://carddav.test/route/ada.vcf",
@@ -70,7 +76,7 @@ func TestContactAutocompleteRoute(t *testing.T) {
 
 	handler := requireSession(sessions, auth.NewService(store.New(pool)))(
 		func(w http.ResponseWriter, r *http.Request, user auth.User) {
-			handleContactAutocomplete(&contacts.Reader{Pool: pool}, user)(w, r)
+			handleContactAutocomplete(contacts.NewReader(st), user)(w, r)
 		})
 
 	t.Run("signed in", func(t *testing.T) {

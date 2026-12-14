@@ -2,11 +2,10 @@ package contacts
 
 import (
 	"context"
-	"fmt"
 	"sort"
 	"strings"
 
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/muava12/pl_mail/server/internal/store"
 )
 
 // Suggestion is one address the composer may offer: who it is and which address
@@ -17,10 +16,19 @@ type Suggestion struct {
 	Email     string `json:"email"`
 }
 
+// SuggestStore is the one read this type needs: the contact family of the frozen
+// schema, read by internal/store.
+type SuggestStore interface {
+	ContactSuggestions(ctx context.Context, owner int32, needle string, limit int) ([]store.ContactAddress, error)
+}
+
 // Reader answers the composer's autocomplete from the frozen contact tables.
 type Reader struct {
-	Pool *pgxpool.Pool
+	store SuggestStore
 }
+
+// NewReader wraps a store.
+func NewReader(s SuggestStore) *Reader { return &Reader{store: s} }
 
 // suggestLimit is what one keystroke returns. The menu is short by design; the
 // composer never shows more than a handful of rows.
@@ -28,42 +36,25 @@ const suggestLimit = 8
 
 // Suggest returns the addresses that match q, best first.
 //
-// The query asks Postgres for a superset: every email or name containing the
-// typed text, capped so a broad query cannot read a whole address book. Rank then
-// orders that superset, because the ordering rules (exact address, then name,
-// then prefix, then substring) belong to the product and not to the index.
+// The store answers a superset: every email or name containing the typed text,
+// capped so a broad query cannot read a whole address book. Rank then orders that
+// superset, because the ordering rules (exact address, then name, then prefix,
+// then substring) belong to the product and not to the index.
 func (r *Reader) Suggest(ctx context.Context, owner int32, q string) ([]Suggestion, error) {
 	q = strings.TrimSpace(q)
 	if q == "" || owner == 0 {
 		return []Suggestion{}, nil
 	}
 
-	rows, err := r.Pool.Query(ctx, `
-		SELECT c.id, c.display_name, e.email
-		FROM contacts_contact_email e
-		JOIN contacts_contact c ON c.id = e.contact_id
-		WHERE c.usr_id = $1
-		  AND c.trashed_at IS NULL
-		  AND (e.email ILIKE $2 OR c.display_name ILIKE $2)
-		ORDER BY c.display_name, e.email
-		LIMIT $3`, owner, "%"+escapeLike(q)+"%", suggestLimit*8)
+	found, err := r.store.ContactSuggestions(ctx, owner, q, suggestLimit*8)
 	if err != nil {
-		return nil, fmt.Errorf("contacts: suggest: %w", err)
+		return nil, err
 	}
-	defer rows.Close()
-
-	var found []Suggestion
-	for rows.Next() {
-		var s Suggestion
-		if err := rows.Scan(&s.ContactID, &s.Name, &s.Email); err != nil {
-			return nil, fmt.Errorf("contacts: suggest: %w", err)
-		}
-		found = append(found, s)
+	candidates := make([]Suggestion, 0, len(found))
+	for _, a := range found {
+		candidates = append(candidates, Suggestion{ContactID: a.ContactID, Name: a.Name, Email: a.Email})
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("contacts: suggest: %w", err)
-	}
-	return Rank(found, q, suggestLimit), nil
+	return Rank(candidates, q, suggestLimit), nil
 }
 
 // Rank orders the candidates by how well each answers the typed text and cuts the
@@ -154,11 +145,4 @@ func wordPrefix(name, needle string) bool {
 		}
 	}
 	return false
-}
-
-// escapeLike neutralises the wildcards ILIKE would otherwise read as syntax. A
-// person typing % means a percent sign.
-func escapeLike(s string) string {
-	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return r.Replace(s)
 }

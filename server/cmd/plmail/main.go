@@ -496,7 +496,7 @@ func buildMux(ctx context.Context, addr string, ui *webui.Handler) (*http.ServeM
 	// browser holds no app password, so the JMAP surface cannot be its source.
 	// The query is scoped to the signed-in person, never to the default account.
 	mux.HandleFunc("GET /api/contacts/autocomplete", guard(func(w http.ResponseWriter, r *http.Request, user auth.User) {
-		handleContactAutocomplete(&contacts.Reader{Pool: st.DB()}, user)(w, r)
+		handleContactAutocomplete(contacts.NewReader(st), user)(w, r)
 	}))
 	// The operator screen reads what the whole instance is doing, so it asks a
 	// second question after the session: does this user carry ROLE_ADMIN? The
@@ -1191,7 +1191,7 @@ func contactsImport(args []string) {
 		log.Fatalf("contacts-import: %v", err)
 	}
 
-	importer := &contacts.Importer{Pool: st.DB()}
+	importer := contacts.NewImporter(st)
 	result, err := importer.Import(ctx, contacts.Book{
 		Owner:    int32(*userID),
 		RemoteID: *bookURL,
