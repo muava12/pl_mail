@@ -4,6 +4,19 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>plMail</title>
+    {{/* The tab icon is the SVG alone, and that is deliberate. Firefox picks the
+         smallest icon that is big enough, so a 192px PNG listed beside the SVG
+         wins and every tab wears the raster. The .ico is not linked for the same
+         reason; it exists for the request a browser makes without a page, and
+         RegisterBrand answers it (brand.go).
+
+         The apple-touch-icon and the manifest are the other two a browser
+         fetches on its own, and iOS only offers a Home Screen app its push
+         messages when the first one is present. */}}
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#a21caf" />
     {{range .CSS}}<link rel="stylesheet" href="/{{.}}" />{{end}}
   </head>
   <body>

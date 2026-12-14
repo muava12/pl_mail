@@ -40,6 +40,7 @@ import {
   type Draft,
 } from './api'
 import { savePayload } from './format'
+import { Icons } from '../ui/icons'
 
 type Editor = {
   /** The row this editor writes to, or null for a draft that does not exist yet. */
@@ -333,7 +334,7 @@ function Composer({
       <header className="composer-head">
         <h2>{editor.id === null ? TITLES[editor.mode] : 'Draft'}</h2>
         <button type="button" className="icon-btn small" aria-label="Close compose" onClick={onClose}>
-          <span aria-hidden="true">×</span>
+          <Icons.Xmark />
         </button>
       </header>
 
@@ -408,7 +409,7 @@ function Composer({
               disabled={locked}
               onClick={() => void detach(file.partId)}
             >
-              <span aria-hidden="true">×</span>
+              <Icons.Xmark />
             </button>
           </span>
         ))}

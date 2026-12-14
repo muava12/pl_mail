@@ -446,6 +446,10 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 func registerWebRoutes(mux *http.ServeMux, ui *webui.Handler) {
 	mux.HandleFunc("GET /healthz", handleHealthz)
 	mux.Handle("GET /assets/", http.StripPrefix("/assets/", ui.Assets()))
+	// The icons and the web manifest, before the shell: a browser asks for all of
+	// them on its own, and the catch-all below answers HTML to anything it does
+	// not recognise, which a browser then draws as a broken tab.
+	ui.RegisterBrand(mux)
 	// Not "GET /": the JMAP surface registers a method-less "/jmap/" prefix, and
 	// Go's mux refuses a route that is more specific in method yet more general in
 	// path. A method-less catch-all defers the method check to the handler.
