@@ -36,24 +36,41 @@ var (
 	keyErr  error
 )
 
+// ErrNoKey means APP_ENCRYPTION_KEY carries no value. It is the one unusable
+// state the server supports: sessions then live in this process only.
+var ErrNoKey = errors.New("APP_ENCRYPTION_KEY is not set")
+
+// keyFormat is the deploy note every message about the key repeats: the one
+// command that produces a value this package accepts (docs/port/release.md).
+const keyFormat = "base64 of 32 bytes, get one from `openssl rand -base64 32`"
+
+// ParseKey decodes one APP_ENCRYPTION_KEY value: base64 of exactly 32 bytes, the
+// way `openssl rand -base64 32` writes it. A process reads it once at start, so a
+// key that cannot work stops the boot instead of failing every decrypt later
+// (issue #175).
+func ParseKey(raw string) ([keySize]byte, error) {
+	var key [keySize]byte
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return key, ErrNoKey
+	}
+	decoded, err := base64.StdEncoding.DecodeString(raw)
+	if err != nil {
+		// A hex key lands here only when its length is no multiple of four; the
+		// usual 64-character hex key decodes and fails the length check below.
+		return key, fmt.Errorf("APP_ENCRYPTION_KEY is not base64 of %d bytes (%s): %w", keySize, keyFormat, err)
+	}
+	if len(decoded) != keySize {
+		return key, fmt.Errorf("APP_ENCRYPTION_KEY decodes to %d bytes, want %d (%s)", len(decoded), keySize, keyFormat)
+	}
+	copy(key[:], decoded)
+	return key, nil
+}
+
 // KeyFromEnv loads APP_ENCRYPTION_KEY once per process.
 func KeyFromEnv() ([keySize]byte, error) {
 	keyOnce.Do(func() {
-		raw := strings.TrimSpace(os.Getenv("APP_ENCRYPTION_KEY"))
-		if raw == "" {
-			keyErr = errors.New("APP_ENCRYPTION_KEY is not set")
-			return
-		}
-		decoded, err := base64.StdEncoding.DecodeString(raw)
-		if err != nil {
-			keyErr = fmt.Errorf("APP_ENCRYPTION_KEY is not base64: %w", err)
-			return
-		}
-		if len(decoded) != keySize {
-			keyErr = fmt.Errorf("APP_ENCRYPTION_KEY is %d bytes, want %d", len(decoded), keySize)
-			return
-		}
-		copy(key[:], decoded)
+		key, keyErr = ParseKey(os.Getenv("APP_ENCRYPTION_KEY"))
 	})
 	return key, keyErr
 }
