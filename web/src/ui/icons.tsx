@@ -70,12 +70,22 @@ export const Icons = {
   // fa-solid fa-plus — Compose and the sidebar's add buttons
   // (templates/_partials/_sidebar.html.twig:692).
   Plus: (p?: IconProps) => svg(<><path d="M12 5v14" /><path d="M5 12h14" /></>, p),
+  // fa-solid fa-xmark — close a window, drop a chip: the compose window's own
+  // Close (templates/compose/_window.html.twig:431) and the remove-attachment
+  // button (templates/compose/_attachments.html.twig:320), the two the port draws
+  // with a typed × instead. It is the reference's most used glyph after the
+  // chevrons: 26 of them across the templates.
+  Xmark: (p?: IconProps) => svg(<><path d="M6 6l12 12" /><path d="M18 6L6 18" /></>, p),
   // fa-solid fa-chevron-down / -left / -right — disclosure and paging
   // (templates/_partials/_sidebar.html.twig:800,
   // templates/_partials/_list_toolbar.html.twig:545,552).
   ChevronDown: (p?: IconProps) => svg(<><path d="M6 9.5l6 6 6-6" /></>, p),
   ChevronLeft: (p?: IconProps) => svg(<><path d="M14.5 6l-6 6 6 6" /></>, p),
   ChevronRight: (p?: IconProps) => svg(<><path d="M9.5 6l6 6-6 6" /></>, p),
+  // fa-solid fa-paperclip — the row's attachment mark, drawn by
+  // thread_row.html.twig:940-944 and :1153-1157. The clip runs from its top right
+  // down and round, twice, the way the webfont draws it.
+  Paperclip: (p?: IconProps) => svg(<><path d="M20 11l-8.5 8.5a4.6 4.6 0 01-6.5-6.5L13.5 4.5a3 3 0 014.3 4.3L9 17.5" /></>, p),
   // fa-solid fa-star — the Starred row and the star action
   // (templates/_partials/_sidebar.html.twig:435,
   // templates/_partials/_list_toolbar.html.twig:356). Solid, so a starred row

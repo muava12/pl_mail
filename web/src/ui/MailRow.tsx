@@ -9,9 +9,9 @@
  * the smart date. Nothing interactive yet, so nothing here posts anything.
  */
 import { useEffect, useRef, useState } from 'react'
-import type { JSX } from 'react'
 
 import type { FolderNode } from './folderTree'
+import { Icons } from './icons'
 
 /** One row of the list. The reference names these fields across ThreadRow and
  *  TemplateRow for the thread row (`sender`, `subjectLine`, `snippet`, `date`). */
@@ -138,27 +138,6 @@ export function formatRowDate(date: Date, now: Date, hour12 = true): string {
   return sameYear ? monthDay : `${monthDay}, ${date.getFullYear()}`
 }
 
-/*
- * The paperclip, from thread_row.html.twig:940-944 and :1153-1157. The
- * reference reads it out of Font Awesome; web/src/ui/icons.tsx is held by
- * another slice, so this one keeps its own glyph until that file has one.
- */
-function Paperclip(): JSX.Element {
-  return (
-    <svg
-      width={12}
-      height={12}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.8}
-      aria-hidden="true"
-    >
-      <path d="M20 11l-8.5 8.5a4.6 4.6 0 01-6.5-6.5L13.5 4.5a3 3 0 014.3 4.3L9 17.5" />
-    </svg>
-  )
-}
-
 type Props = {
   row: MailRowData
   /** "Now" for the smart date. Passed in so a demo or a test can pin it. */
@@ -262,9 +241,7 @@ export function MailRow({ row, now = new Date(), hour12 = true, moveTargets, onM
               aria-expanded={menu}
               onClick={() => setMenu((open) => !open)}
             >
-              <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} aria-hidden="true">
-                <path d="M3.5 7.5a1.6 1.6 0 011.6-1.6h4l2 2.4h6.8a1.6 1.6 0 011.6 1.6v7.6a1.6 1.6 0 01-1.6 1.6H5.1a1.6 1.6 0 01-1.6-1.6z" />
-              </svg>
+              <Icons.Folder size={13} />
             </button>
             {menu ? (
               <ul className="move-menu" role="menu" aria-label="Move to folder">
@@ -290,7 +267,7 @@ export function MailRow({ row, now = new Date(), hour12 = true, moveTargets, onM
         ) : null}
         {row.hasAttachment === true ? (
           <span className="row-clip">
-            <Paperclip />
+            <Icons.Paperclip size={12} />
             <span className="sr-only">Has attachment</span>
           </span>
         ) : null}
