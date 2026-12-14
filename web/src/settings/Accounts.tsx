@@ -46,7 +46,7 @@ import {
   presetForAddress,
   presetGroups,
   tlsLabel,
-  validateAccount,
+  screenIssues,
   fieldForMessage,
   type AccountIssues,
 } from './accounts'
@@ -236,7 +236,7 @@ export function Accounts() {
     event.preventDefault()
     // A half-filled form never reaches the server: every missing field is named
     // before the request, in the words the route would answer with anyway.
-    const refused = validateAccount(form)
+    const refused = screenIssues(form)
     setIssues(refused)
     if (Object.keys(refused).length > 0) {
       setError('')

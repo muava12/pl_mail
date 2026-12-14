@@ -250,6 +250,44 @@ export function validateAccount(form: AccountForm): AccountIssues {
 }
 
 /**
+ * EMPTY_FIELD_MESSAGE is what the browser itself says over a required field left
+ * empty, and what the reference's form therefore shows, because its inputs carry
+ * `required` and the browser's own bubble is the one that appears (#206). This
+ * screen draws its own bubble under the field, so it says the same words.
+ */
+export const EMPTY_FIELD_MESSAGE = 'Please fill out this field.'
+
+/** The fields whose value is the person's own typing, rather than a pick or a number. */
+const TYPED: Record<AccountField, (form: AccountForm) => string> = {
+  email: (form) => form.email,
+  incomingProtocol: (form) => form.incomingProtocol,
+  imapHost: (form) => form.imapHost,
+  imapUsername: (form) => form.imapUsername,
+  smtpHost: (form) => form.smtpHost,
+  imapPort: (form) => String(form.imapPort ?? ''),
+  smtpPort: (form) => String(form.smtpPort ?? ''),
+  imapEncryption: (form) => form.imapEncryption,
+  smtpEncryption: (form) => form.smtpEncryption,
+}
+
+/**
+ * screenIssues is what the screen shows under each refused field. A field left
+ * empty gets the browser's own sentence, which is what the reference's form shows;
+ * a value the route refuses keeps the route's words, because those name what is
+ * wrong with it.
+ */
+export function screenIssues(form: AccountForm): AccountIssues {
+  const issues: AccountIssues = {}
+  for (const [field, message] of Object.entries(validateAccount(form)) as [AccountField, string][]) {
+    // A port left blank is already read as the default, so an empty value here is
+    // always a text field that was not filled in.
+    const empty = TYPED[field](form).trim() === ''
+    issues[field] = empty ? EMPTY_FIELD_MESSAGE : message
+  }
+  return issues
+}
+
+/**
  * fieldForMessage is the server's refusal put back under the field it is about. The
  * route answers one sentence, never a map, so the screen matches it against the
  * words it already knows. A sentence it does not recognise stays a page-level error,

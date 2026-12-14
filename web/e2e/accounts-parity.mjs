@@ -366,6 +366,9 @@ if (wants('modal-oauth')) {
 // ── The state machine: the switch, the preset, and the inline bubble ───────
 if (wants('state')) {
   console.log('\n— state —')
+  // The OAuth section above may have left that half open; the machine is the same
+  // from either starting point.
+  await clickRole('tab', 'IMAP / SMTP')
   check('the IMAP / SMTP tab shows the server fields', (await count('[name="imapHost"]')) === 1)
   const oneWay = await clickRole('tab', 'OAuth')
   check('the OAuth tab can be opened', oneWay)
@@ -389,6 +392,10 @@ if (wants('state')) {
     }
   }
   await fill('[name="imapPassword"]', 'typed-incoming-secret')
+  // The outgoing secret lives behind the offer of a second sign-in, as in the
+  // reference: opening it is part of the state machine, not a detail of it.
+  const opened = await clickRole('button', 'Use a different username or password for sending')
+  check('the offer of a second sign-in opens the sending fields', opened && (await count('[name="smtpPassword"]')) === 1)
   await fill('[name="smtpPassword"]', 'typed-outgoing-secret')
   await choose('[name="preset"]', 'inbox-lt')
   const inbox = {

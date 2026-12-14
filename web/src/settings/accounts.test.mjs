@@ -15,6 +15,7 @@ import test from 'node:test'
 
 import {
   ACCOUNT_MESSAGES,
+  EMPTY_FIELD_MESSAGE,
   CUSTOM,
   CUSTOM_NAME,
   PRESETS,
@@ -26,6 +27,7 @@ import {
   presetGroups,
   tlsForSubmissionPort,
   tlsLabel,
+  screenIssues,
   validateAccount,
 } from './accounts.ts'
 
@@ -220,4 +222,29 @@ test('a transport is named in the words of the dropdown', () => {
   assert.equal(tlsLabel('starttls'), 'STARTTLS')
   assert.equal(tlsLabel('none'), 'None')
   assert.equal(tlsLabel(''), 'SSL / TLS')
+})
+
+
+// What the screen shows under a refused field (#206). A field left empty gets the
+// browser's own sentence, which is what the reference's form shows because its
+// inputs carry `required`; a value the route refuses keeps the route's words.
+test('an empty field gets the browser sentence, a wrong value the route sentence', () => {
+  const empty = screenIssues(blankAccount())
+  assert.equal(EMPTY_FIELD_MESSAGE, 'Please fill out this field.')
+  assert.deepEqual(empty, {
+    email: EMPTY_FIELD_MESSAGE,
+    imapHost: EMPTY_FIELD_MESSAGE,
+    imapUsername: EMPTY_FIELD_MESSAGE,
+    smtpHost: EMPTY_FIELD_MESSAGE,
+  })
+
+  const wrong = screenIssues({
+    ...blankAccount(),
+    email: 'owner@example.test',
+    imapHost: 'mail.inbox.lt',
+    imapUsername: 'owner@inbox.lt',
+    smtpHost: 'mail.inbox.lt',
+    smtpPort: 70000,
+  })
+  assert.deepEqual(wrong, { smtpPort: ACCOUNT_MESSAGES.smtpPort })
 })
