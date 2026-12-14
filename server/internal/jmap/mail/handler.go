@@ -271,21 +271,38 @@ func (h *Handler) inboxTabChanges(ctx context.Context, accountID int32, args jso
 	return nil, &MethodError{Type: "cannotCalculateChanges", Description: "This server cannot calculate changes from that state."}
 }
 
-// UploadBlob stores an uploaded file and returns its id as a string, which is the
-// blobId a client then uses in Email/import.
-func (h *Handler) UploadBlob(contentType string, data []byte) string {
+// SaveBlob stores an uploaded file under accountID and returns its id as a string,
+// which is the blobId a client then uses in Email/import. A failure comes back as
+// an error so the route can answer it, rather than as an empty id.
+func (h *Handler) SaveBlob(ctx context.Context, accountID int32, contentType string, data []byte) (string, error) {
 	if h.Blobs == nil {
-		return ""
+		return "", errors.New("no blob store")
 	}
 	path, err := h.Blobs.Save(data)
 	if err != nil {
-		return ""
+		return "", err
 	}
-	id, err := h.Store.SaveUploadedBlob(context.Background(), h.DefaultAccount, path, contentType, len(data))
+	id, err := h.Store.SaveUploadedBlob(ctx, accountID, path, contentType, len(data))
 	if err != nil {
+		return "", err
+	}
+	return strconv.Itoa(int(id)), nil
+}
+
+// UploadBlob stores an uploaded file under the account this handler files uploads
+// for, and returns its id.
+//
+// It is the library's BlobHandler (go-jmapserver@v0.1.4 server.go:52-56), which
+// carries no account, so the library's own upload route can only use
+// DefaultAccount. The /jmap/upload/ route in cmd/plmail reads the account its URL
+// names and calls SaveBlob instead (#174).
+func (h *Handler) UploadBlob(contentType string, data []byte) string {
+	id, err := h.SaveBlob(context.Background(), h.DefaultAccount, contentType, data)
+	if err != nil {
+		log.Printf("jmap: upload: %v", err)
 		return ""
 	}
-	return strconv.Itoa(int(id))
+	return id
 }
 
 // DownloadBlob returns the bytes behind a blob id, but only when an account this

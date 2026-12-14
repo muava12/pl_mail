@@ -594,6 +594,13 @@ func (j *jmapSurface) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Calendar: &calendarjmap.Handler{Reader: j.calendars, AccountList: jmapAccounts(accounts)},
 	}
 
+	// An upload is filed under the account its URL names, which is the one thing
+	// the library's own upload route cannot do (#174).
+	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/jmap/upload/") {
+		j.serveUpload(w, r, accounts)
+		return
+	}
+
 	// The method route is answered by this package rather than the library: the
 	// library's writer runs every call on a background context and stamps every
 	// method error as serverFail (#188, #193), and both are decided here.
