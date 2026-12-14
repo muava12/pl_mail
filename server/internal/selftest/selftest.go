@@ -23,12 +23,14 @@ import (
 	"io"
 	"net"
 	"net/smtp"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/muava12/pl_mail/server/internal/auth"
 	"github.com/muava12/pl_mail/server/internal/enc"
 	"github.com/muava12/pl_mail/server/internal/imap"
 )
@@ -138,6 +140,10 @@ type Options struct {
 	// Decrypt opens a stored credential. Nil opens the reference's enc:v1 format
 	// through APP_ENCRYPTION_KEY, as the send worker does.
 	Decrypt func(string) (string, error)
+	// AppPasswordFile is the file this deployment keeps the JMAP app password in,
+	// as main reads it from PLMAIL_APP_PASSWORD_FILE. Empty means no file is
+	// configured, and the row then says that instead of guessing.
+	AppPasswordFile string
 	// Now and Timeout are the clock and the bound per check.
 	Now     func() time.Time
 	Timeout time.Duration
@@ -164,6 +170,7 @@ func Run(ctx context.Context, opts Options) Report {
 		}
 	}
 
+	report.add(appPasswordCheck(ctx, opts))
 	report.add(queueCheck(ctx, opts))
 	report.add(pushCheck(opts))
 	return report
@@ -396,6 +403,117 @@ func smtpCheck(ctx context.Context, opts Options, a account) Check {
 	}
 	c.Detail = fmt.Sprintf("logged in as %s at %s, nothing sent", ep.Username, addr)
 	return c
+}
+
+// appPasswordCheck answers the question a bare 401 leaves open: does the app
+// password this deployment hands its clients exist in the api_token table?
+//
+// It exists because two things hold the same secret and nothing compared them
+// (#181). The row was minted once, the file was edited by hand, and every JMAP
+// call answered 401 with no clue which half was stale. So the file is hashed the
+// way the authenticator hashes it and looked up, and the row names the path it
+// read: an operator reads one line and knows whether to mint a new password or
+// fix the file the client points at.
+//
+// The secret itself never reaches a detail, a log line or this answer. Only its
+// digest is queried, and only a count comes back.
+func appPasswordCheck(ctx context.Context, opts Options) Check {
+	c := Check{Key: "app-password", Title: "JMAP app password"}
+	if opts.Source == nil {
+		c.Status = Fail
+		c.Detail = "This server has no database connection."
+		return c
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, opts.Timeout)
+	defer cancel()
+
+	// One query answers both counts: the credentials that may still authenticate,
+	// and every row there is, so a revocation can be told from a missing row.
+	var active, total int
+	err := opts.Source.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE revoked_at IS NULL), count(*) FROM api_token`).
+		Scan(&active, &total)
+	if err != nil {
+		c.Status = Fail
+		c.Detail = fmt.Sprintf("read the app passwords: %v", err)
+		return c
+	}
+
+	if opts.AppPasswordFile == "" {
+		if active == 0 {
+			c.Status = Fail
+			c.Detail = fmt.Sprintf("No valid app password: the api_token table has no active row%s. "+
+				"Mint one with `plmail app-password -email <address> -write <path>`.", countNote(total))
+			return c
+		}
+		c.Status = Skip
+		c.Detail = fmt.Sprintf("%s. This server sets no PLMAIL_APP_PASSWORD_FILE, so there is no file to compare with them.",
+			plural(active, "active app password", "active app passwords"))
+		return c
+	}
+
+	contents, err := os.ReadFile(opts.AppPasswordFile)
+	if err != nil {
+		c.Status = Fail
+		c.Detail = fmt.Sprintf("No valid app password: this server cannot read %s: %v.", opts.AppPasswordFile, err)
+		return c
+	}
+
+	// A file written by `echo` ends in a newline and one written by the subcommand
+	// does not. Both hold the same secret, so the whitespace around it is dropped.
+	secret := strings.TrimSpace(string(contents))
+	if secret == "" {
+		c.Status = Fail
+		c.Detail = fmt.Sprintf("No valid app password: %s is empty.", opts.AppPasswordFile)
+		return c
+	}
+
+	var matching int
+	err = opts.Source.QueryRow(ctx, `
+		SELECT count(*) FROM api_token WHERE token_hash = $1 AND revoked_at IS NULL`,
+		auth.HashAppPassword(secret)).Scan(&matching)
+	if err != nil {
+		c.Status = Fail
+		c.Detail = fmt.Sprintf("look up the app password from %s: %v", opts.AppPasswordFile, err)
+		return c
+	}
+
+	if matching > 0 {
+		c.Status = Pass
+		c.Detail = fmt.Sprintf("The app password in %s matches an active token.", opts.AppPasswordFile)
+		if active > 1 {
+			c.Detail = fmt.Sprintf("The app password in %s matches one of %d active tokens.", opts.AppPasswordFile, active)
+		}
+		return c
+	}
+
+	c.Status = Fail
+	c.Detail = fmt.Sprintf("No valid app password: file %s does not match any token (%s, %d revoked). "+
+		"Mint a new one with `plmail app-password -email <address> -write %s`.",
+		opts.AppPasswordFile, plural(active, "active token", "active tokens"), total-active, opts.AppPasswordFile)
+	return c
+}
+
+// countNote says how many rows are there and revoked, so "no row at all" and
+// "only revoked rows" do not read the same on the screen.
+func countNote(total int) string {
+	switch total {
+	case 0:
+		return ""
+	case 1:
+		return " (the one row is revoked)"
+	default:
+		return fmt.Sprintf(" (all %d rows are revoked)", total)
+	}
+}
+
+// plural writes a count and its noun the way a person reads it.
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return fmt.Sprintf("1 %s", one)
+	}
+	return fmt.Sprintf("%d %s", n, many)
 }
 
 // queueCheck states the depth the worker is behind by, and how long the oldest

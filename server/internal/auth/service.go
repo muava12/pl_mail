@@ -307,6 +307,27 @@ func (s *Service) UserByID(ctx context.Context, id int32) (User, error) {
 	return user, nil
 }
 
+// UserByEmail loads the user an operator names on the command line, so a token
+// can be minted for a row without a browser. The address is compared the way
+// Login compares it, case-insensitively, because that is the address a person
+// types. A deleted or unknown row answers ErrNoUser, which is the subcommand's
+// refusal.
+func (s *Service) UserByEmail(ctx context.Context, email string) (User, error) {
+	var user User
+	err := s.db.QueryRow(ctx, `
+		SELECT id, email, name_first, name_last, password FROM "user"
+		WHERE lower(email) = lower($1) AND deleted_at IS NULL
+		LIMIT 1`, strings.TrimSpace(email)).
+		Scan(&user.ID, &user.Email, &user.NameFirst, &user.NameLast, &user.PasswordHash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return User{}, ErrNoUser
+	}
+	if err != nil {
+		return User{}, fmt.Errorf("find user by address: %w", err)
+	}
+	return user, nil
+}
+
 // AppPasswords lists every credential of the user, revoked ones included: a
 // revocation is history the screen shows, not a row that disappears.
 func (s *Service) AppPasswords(ctx context.Context, userID int32) ([]AppPassword, error) {
