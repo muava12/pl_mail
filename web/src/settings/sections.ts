@@ -119,14 +119,10 @@ export function ticketUrl(issue: number): string {
  */
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   // Account — the reference's order: Profile, Security, App passwords, Encryption.
-  {
-    slug: 'profile',
-    area: 'account',
-    label: 'Profile',
-    status: 'coming-soon',
-    summary: 'Your name, the address people see, and the picture beside it.',
-    ticket: 159,
-  },
+  // Profile is the name, the picture and the handwritten signature (#159): the two
+  // cards the reference always draws, and its Libravatar card only where an
+  // installation serves Libravatar, which this server does not.
+  { slug: 'profile', area: 'account', label: 'Profile', status: 'live' },
   // The second step at sign-in (#121). The placeholder said "Change your password
   // and switch on a second step"; the password half has no route here yet, so the
   // screen that took its place is the enrolment and nothing else (Security.tsx).

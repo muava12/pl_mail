@@ -1,0 +1,87 @@
+/*
+ * Settings → Profile (#159): the name and picture card, and the handwritten
+ * signature card.
+ *
+ * Its own file rather than more rules in settings.css, because the two are one
+ * screen's arrangement and nothing else draws them. The card box itself is
+ * .settings-pane, the same as every other settings screen.
+ */
+
+/* Two cards, one column, with the gap two cards take. Without it they render as
+   adjacent siblings and read as one panel carrying two headings. */
+.settings-profile {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  min-height: 0;
+}
+
+/* The pictured row: the picture in use, and the line that says it is. A file
+   input reports a filename at best, so without this there is no way to tell what
+   the picture currently is — only that there is one. */
+.profile-picture {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.profile-picture-image {
+  width: 48px;
+  height: 48px;
+  border-radius: 999px;
+  border: 1px solid var(--border, #e5e0d3);
+  object-fit: cover;
+}
+
+/* Removal is a tick of its own: it must not look like a save button, and it must
+   not sit inside the file field. */
+.profile-tick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink-muted, #6b6459);
+}
+
+.profile-tick input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent, #7d6b4f);
+}
+
+.profile-signature-saved {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+
+/* The saved signature, at the size the reference draws it: a squiggle, not a page. */
+.profile-signature-image {
+  height: 64px;
+  max-width: 100%;
+  padding: 8px;
+  border: 1px solid var(--border, #e5e0d3);
+  border-radius: 9px;
+  background: #fff;
+  object-fit: contain;
+}
+
+/* The pad. touch-action: none is what stops a finger stroke scrolling the pane
+   instead of drawing on the pad; the dashed border says "draw here" without
+   looking like a disabled field. */
+.profile-pad {
+  display: block;
+  width: 100%;
+  height: 112px;
+  border: 1px dashed var(--border-strong, #d8d2c1);
+  border-radius: 9px;
+  background: #fff;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.profile-pad-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

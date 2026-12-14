@@ -30,6 +30,7 @@ import { ComingSoon } from './ComingSoon'
 import { Encryption } from './Encryption'
 import { Filters } from './Filters'
 import { Integrations } from './Integrations'
+import { Profile } from './Profile'
 import { DEFAULT_SECTION, resolveSettingsPath, sectionPath } from './sections'
 import { Security } from './Security'
 import { SettingsNav } from './SettingsNav'
@@ -42,6 +43,7 @@ import './settings.css'
  * so adding a screen is one entry here and one status change in sections.ts.
  */
 const LIVE: Record<string, () => React.ReactNode> = {
+  profile: Profile,
   accounts: Accounts,
   ai: Ai,
   filters: Filters,

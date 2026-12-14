@@ -144,10 +144,12 @@ check(
   (await page.locator('a.settings-page.current').innerText()) === 'Security',
 )
 
-// A neighbouring placeholder is untouched: this change edited one page.
-await page.goto(`${BASE}/settings/profile`, { waitUntil: 'domcontentloaded' })
-await page.waitForSelector('[data-coming-soon="profile"]', { timeout: 20000 })
-check('another page keeps its placeholder', (await page.locator('[data-coming-soon="profile"]').count()) === 1)
+// A page with no screen behind it yet is still a placeholder. It is Language &
+// region, not Profile: Profile has its screen now (#159), and a test that named a
+// page the work built would pass by being out of date.
+await page.goto(`${BASE}/settings/region`, { waitUntil: 'domcontentloaded' })
+await page.waitForSelector('[data-coming-soon="region"]', { timeout: 20000 })
+check('another page keeps its placeholder', (await page.locator('[data-coming-soon="region"]').count()) === 1)
 
 // 2. What the screen knows on a fresh load: the server's answer, not a guess. An
 // account with no second factor reads off.
