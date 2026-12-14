@@ -216,9 +216,8 @@ func TestViewRoutesRequireTheSessionCookie(t *testing.T) {
 }
 
 // A call that names another user's account must be refused with the type a client
-// switches on, and never answered with data. The library sends every method error
-// as serverFail (go-jmapserver@v0.1.4 server.go:245-250), so the refusal is built
-// here, before the library reads the request.
+// switches on, and never answered with data. The refusal is built here, before any
+// handler reads the request, so a foreign id reaches no package.
 func TestForeignAccountIsRefusedWithAccountNotFound(t *testing.T) {
 	owned := map[string]bool{"7": true}
 	body := []byte(`{"methodCalls":[

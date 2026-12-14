@@ -43,10 +43,10 @@ const (
 	CodeServerFail       = "serverFail"
 )
 
-// MethodError is one method-level JMAP error. The framework sends every error as
-// type serverFail with the message as description (go-jmapserver@v0.1.4
-// server.go:313-318), so Type is carried here for the protocol slice that will
-// own the envelope; Description is what a client reads today.
+// MethodError is one method-level JMAP error. Type reaches the client through the
+// /jmap/api/ route in cmd/plmail, which reads it with JMAPType; the library's own
+// writer sends every error as serverFail (go-jmapserver@v0.1.4 server.go:313-318,
+// issue #193). Description is what a client reads.
 type MethodError struct {
 	Type        string
 	Description string
@@ -54,6 +54,10 @@ type MethodError struct {
 }
 
 func (e *MethodError) Error() string { return e.Description }
+
+// JMAPType is the "type" this error takes in a method response; the wire writer
+// in cmd/plmail reads it.
+func (e *MethodError) JMAPType() string { return e.Type }
 
 // Unwrap exposes the underlying failure to errors.Is and errors.As.
 func (e *MethodError) Unwrap() error { return e.cause }
@@ -77,23 +81,31 @@ type Handler struct {
 	AccountList []jmapserver.Account
 }
 
-// Handle runs one calendar method call.
+// Handle runs one calendar method call on the background context, because the
+// library's Handler interface carries none (go-jmapserver@v0.1.4
+// server.go:66-70). The /jmap/api/ route calls HandleContext instead.
 func (h *Handler) Handle(method string, args json.RawMessage) (any, error) {
+	return h.HandleContext(context.Background(), method, args)
+}
+
+// HandleContext runs one calendar method call on ctx, so the request's
+// cancellation and its deadline reach the reader (#188).
+func (h *Handler) HandleContext(ctx context.Context, method string, args json.RawMessage) (any, error) {
 	account, number, err := h.resolveAccount(args)
 	if err != nil {
 		return nil, err
 	}
 
-	userID, err := h.Reader.UserOfAccount(context.Background(), number)
+	userID, err := h.Reader.UserOfAccount(ctx, number)
 	if err != nil {
 		return nil, &MethodError{Type: CodeAccountNotFound, Description: `No account "` + string(account.ID) + `" for this user.`, cause: err}
 	}
 
 	switch method {
 	case "CalendarEvent/query":
-		return h.query(context.Background(), userID, number, args)
+		return h.query(ctx, userID, number, args)
 	case "CalendarEvent/get":
-		return h.get(context.Background(), userID, number, args)
+		return h.get(ctx, userID, number, args)
 	default:
 		// The mail handler answers unknown methods itself; this one is only
 		// reached for a CalendarEvent method, so an unknown one is a programming

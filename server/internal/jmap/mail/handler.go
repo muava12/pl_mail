@@ -51,12 +51,11 @@ const (
 // MethodError is one method-level JMAP error: the "type" a client switches on
 // and the "description" a human reads.
 //
-// go-jmapserver's Handler interface (go-jmapserver@v0.1.4/server.go:66-70) can
-// only return a Go error, and its envelope sends every error as type serverFail
-// with the message as description (server.go:313-318). Type is therefore
-// carried here rather than on the wire: the wire mapping belongs to the
-// protocol slice that owns the response envelope. Description is what the
-// framework does send, and it is the reference's text.
+// Type reaches the client through the /jmap/api/ route in cmd/plmail, which reads
+// it with JMAPType and writes it as the response's type. The library's own writer
+// cannot: it sends every error as serverFail with the message as description
+// (go-jmapserver@v0.1.4 server.go:313-318, issue #193). Description is the
+// reference's text, which is what a person reading a log or an error box sees.
 type MethodError struct {
 	Type        string
 	Description string
@@ -68,6 +67,11 @@ type MethodError struct {
 }
 
 func (e *MethodError) Error() string { return e.Description }
+
+// JMAPType is the "type" this error takes in a method response. It is the one
+// thing the wire writer in cmd/plmail reads, which is why the type travels with
+// the error rather than in its text.
+func (e *MethodError) JMAPType() string { return e.Type }
 
 // Unwrap exposes the underlying failure to errors.Is and errors.As.
 func (e *MethodError) Unwrap() error { return e.cause }
@@ -105,11 +109,20 @@ func (h *Handler) Capabilities() []jmap.URI { return []jmap.URI{CapabilityURI} }
 // Accounts reports the accounts this handler answers for.
 func (h *Handler) Accounts() []jmapserver.Account { return h.AccountList }
 
-// Handle runs one method call.
+// Handle runs one method call on the background context.
 //
-// The Handler interface carries no context, so a call runs on the background
-// context: nothing in this slice takes a deadline from the request.
+// It exists because the library's Handler interface carries no context
+// (go-jmapserver@v0.1.4 server.go:66-70), and it is the path every caller that
+// has none takes. The /jmap/api/ route in cmd/plmail does not use it: it calls
+// HandleContext with the request's context and a deadline.
 func (h *Handler) Handle(method string, args json.RawMessage) (any, error) {
+	return h.HandleContext(context.Background(), method, args)
+}
+
+// HandleContext runs one method call on ctx, so the request's cancellation and
+// its deadline reach the queries underneath instead of a background context that
+// outlives the client (#188).
+func (h *Handler) HandleContext(ctx context.Context, method string, args json.RawMessage) (any, error) {
 	// The reference answers an unregistered method before any method runs, so
 	// it needs no account: a bare {"type":"unknownMethod"} and no description
 	// (JmapProcessor.php:47-53). The framework always writes a description
@@ -134,8 +147,6 @@ func (h *Handler) Handle(method string, args json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-
-	ctx := context.Background()
 
 	switch method {
 	case "Email/query":
@@ -260,21 +271,38 @@ func (h *Handler) inboxTabChanges(ctx context.Context, accountID int32, args jso
 	return nil, &MethodError{Type: "cannotCalculateChanges", Description: "This server cannot calculate changes from that state."}
 }
 
-// UploadBlob stores an uploaded file and returns its id as a string, which is the
-// blobId a client then uses in Email/import.
-func (h *Handler) UploadBlob(contentType string, data []byte) string {
+// SaveBlob stores an uploaded file under accountID and returns its id as a string,
+// which is the blobId a client then uses in Email/import. A failure comes back as
+// an error so the route can answer it, rather than as an empty id.
+func (h *Handler) SaveBlob(ctx context.Context, accountID int32, contentType string, data []byte) (string, error) {
 	if h.Blobs == nil {
-		return ""
+		return "", errors.New("no blob store")
 	}
 	path, err := h.Blobs.Save(data)
 	if err != nil {
-		return ""
+		return "", err
 	}
-	id, err := h.Store.SaveUploadedBlob(context.Background(), h.DefaultAccount, path, contentType, len(data))
+	id, err := h.Store.SaveUploadedBlob(ctx, accountID, path, contentType, len(data))
 	if err != nil {
+		return "", err
+	}
+	return strconv.Itoa(int(id)), nil
+}
+
+// UploadBlob stores an uploaded file under the account this handler files uploads
+// for, and returns its id.
+//
+// It is the library's BlobHandler (go-jmapserver@v0.1.4 server.go:52-56), which
+// carries no account, so the library's own upload route can only use
+// DefaultAccount. The /jmap/upload/ route in cmd/plmail reads the account its URL
+// names and calls SaveBlob instead (#174).
+func (h *Handler) UploadBlob(contentType string, data []byte) string {
+	id, err := h.SaveBlob(context.Background(), h.DefaultAccount, contentType, data)
+	if err != nil {
+		log.Printf("jmap: upload: %v", err)
 		return ""
 	}
-	return strconv.Itoa(int(id))
+	return id
 }
 
 // DownloadBlob returns the bytes behind a blob id, but only when an account this
