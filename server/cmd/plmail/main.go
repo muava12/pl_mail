@@ -60,6 +60,14 @@ func main() {
 		return
 	}
 
+	// `plmail app-password` mints one app password for one user and prints it once.
+	// It is the supported way to give a box a JMAP credential, and the way to keep
+	// the file a client reads and the api_token row from drifting apart (#181).
+	if len(os.Args) > 1 && os.Args[1] == "app-password" {
+		appPassword(os.Args[2:])
+		return
+	}
+
 	// `plmail imap-import` imports one real mailbox over IMAP. Credentials come
 	// from the environment, never from a flag, so they cannot land in shell history.
 	if len(os.Args) > 1 && os.Args[1] == "imap-import" {
@@ -433,6 +441,10 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 		return selftest.Run(ctx, selftest.Options{
 			Source: st.DB(),
 			Push:   push.Open,
+			// The file the deployment hands its JMAP clients. It is read from the
+			// environment the box sets, so the row compares the file a client points
+			// at with the api_token rows this process authenticates against (#181).
+			AppPasswordFile: os.Getenv("PLMAIL_APP_PASSWORD_FILE"),
 			Queue: func(ctx context.Context) (selftest.Queue, error) {
 				queue, err := admin.LoadQueue(ctx, st.DB())
 				if err != nil {

@@ -58,8 +58,15 @@ services:
       DATABASE_URL: postgresql://app:${DB_PASSWORD:?}@db:5432/app?sslmode=disable
       # base64 of 32 bytes: server/internal/enc/secretbox.go rejects hex.
       APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?APP_ENCRYPTION_KEY is required, see .env}
+      # The file this stack's JMAP clients read their app password from. The self
+      # test hashes it against api_token and says so when the two disagree, which
+      # is the 401 nobody could explain before (#181).
+      PLMAIL_APP_PASSWORD_FILE: /var/lib/plmail/app_password
     volumes:
       - blobs:/var/lib/plmail/uploads
+      # Read-only, and minted by `plmail app-password -write` on the host, so the
+      # row and the file are one credential (mode 600 on the host).
+      - ${APP_PASSWORD_FILE:-./app_password}:/var/lib/plmail/app_password:ro
     ports:
       - "127.0.0.1:8099:8099"
     healthcheck:

@@ -90,6 +90,29 @@ the server opens a pool only for `plmail dbping` and `plmail import`.
 5. Open it in a browser at `http://<host>:8099/`. Expect the themed shell with
    the React placeholders (`/`, `/threads`, `/settings`).
 
+## The app password a JMAP client uses
+
+A JMAP client authenticates with an app password, and only its SHA-256 digest is
+stored in `api_token`. The plaintext is not recoverable afterwards, so a box's
+password file is minted, never hand-edited:
+
+```bash
+docker compose -f deploy/compose.yaml run --rm \
+  -v "$PWD:/host" plmail-go \
+  app-password -email owner@example.org -name "mail client" -write /host/app_password
+```
+
+`-v "$PWD:/host"` is what makes `-write` land on the host rather than on the
+container's throwaway filesystem. The secret is printed once on stdout and
+written to that path with mode 600. Every other app password is left alone, so a
+second run does not sign out a phone that already works.
+
+Point the deployment at the same file with `PLMAIL_APP_PASSWORD_FILE`, which is
+what the **Self test** screen reads. It hashes the file and looks the digest up
+in `api_token`, so an operator reads `no valid app password; file <path> does
+not match any token` instead of a bare 401. Without the variable the row says no
+file is configured, because there is then nothing to compare.
+
 ## When the domain gets switched on
 
 Order matters, because the app is HTTP-only until something terminates TLS in
