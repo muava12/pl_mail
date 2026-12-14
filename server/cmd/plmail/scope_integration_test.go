@@ -136,7 +136,7 @@ func newScopeServer(t *testing.T) *httptest.Server {
 	if err != nil {
 		t.Fatalf("webui.New: %v", err)
 	}
-	mux, err := buildMux("127.0.0.1:0", ui)
+	mux, err := buildMux(context.Background(), "127.0.0.1:0", ui)
 	if err != nil {
 		t.Fatalf("buildMux: %v", err)
 	}
@@ -379,7 +379,7 @@ func TestSessionDocumentCarriesAbsoluteURLs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("webui.New: %v", err)
 	}
-	mux, err := buildMux(":8099", ui)
+	mux, err := buildMux(context.Background(), ":8099", ui)
 	if err != nil {
 		t.Fatalf("buildMux: %v", err)
 	}

@@ -10,7 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -326,5 +328,51 @@ func TestCredentialPairReadsTheLibrariesShapes(t *testing.T) {
 				t.Fatalf("pair = %q/%q, want %q/%q", user, pass, tc.wantUser, tc.wantPass)
 			}
 		})
+	}
+}
+
+// The queue loop is the lifetime the process has: a cancelled context ends it,
+// and the pass it interrupts sees that same cancellation rather than a context
+// of its own (issue #171).
+func TestSendQueueLoopStopsOnCancelledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var passes atomic.Int64
+	ran := make(chan struct{}, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		sendQueueLoop(ctx, time.Millisecond, func(passCtx context.Context) error {
+			if passCtx != ctx {
+				t.Error("the pass got a context of its own, not the loop's")
+			}
+			passes.Add(1)
+			select {
+			case ran <- struct{}{}:
+			default:
+			}
+			// A pool that is not there: the loop logs it and keeps going.
+			return errors.New("no queue in this test")
+		})
+	}()
+
+	select {
+	case <-ran:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the loop never ran a pass")
+	}
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the loop kept running after its context was cancelled")
+	}
+
+	stopped := passes.Load()
+	time.Sleep(10 * time.Millisecond) // several ticks: a loop that only stopped noticing shows up here
+	if after := passes.Load(); after != stopped {
+		t.Errorf("the loop ran %d more passes after it returned", after-stopped)
 	}
 }
