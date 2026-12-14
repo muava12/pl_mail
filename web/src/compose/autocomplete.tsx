@@ -17,6 +17,7 @@
 
 import { useEffect, useId, useState } from 'react'
 import { ApiError } from '../auth/api'
+import { usePresence } from '../ui/presence'
 import './autocomplete.css'
 
 /** One address the server offers. It is the body of /api/contacts/autocomplete. */
@@ -111,6 +112,9 @@ type Props = {
 export function AddressField({ value, onChange, disabled, name, placeholder, testId }: Props) {
   const [rows, setRows] = useState<Suggestion[]>([])
   const [open, setOpen] = useState(false)
+  // The list leaves the way it arrived, anchored under its field: it stays one
+  // exit duration longer than `open` so the fade-out can play.
+  const menu = usePresence(open)
   const [active, setActive] = useState(-1)
   const listId = useId()
 
@@ -205,8 +209,15 @@ export function AddressField({ value, onChange, disabled, name, placeholder, tes
         // blur that arrives first cannot swallow the click.
         onBlur={() => setOpen(false)}
       />
-      {open ? (
-        <ul className="address-menu" id={listId} role="listbox" aria-label="Contacts" data-testid="address-menu">
+      {menu.mounted ? (
+        <ul
+          className={menu.closing ? 'address-menu is-closing' : 'address-menu'}
+          id={listId}
+          role="listbox"
+          aria-label="Contacts"
+          data-state={menu.closing ? 'closed' : 'open'}
+          data-testid="address-menu"
+        >
           {rows.map((row, index) => (
             <li
               key={`${row.contactId}-${row.email}`}

@@ -63,6 +63,9 @@
   --row-unread: rgba(255, 255, 255, 0.05);
   --ok: #79c9a0;
   --alert: #e79a8d;
+  /* The ring follows the theme's accent, not the paper one: the same brown at
+     35 percent disappears on a dark ground. */
+  --ring: 0 0 0 3px rgba(201, 183, 138, 0.45);
 }
 
 [data-theme='midnight'] {
@@ -81,6 +84,7 @@
   --row-unread: rgba(255, 255, 255, 0.06);
   --ok: #7fd2a8;
   --alert: #ff9f92;
+  --ring: 0 0 0 3px rgba(139, 164, 255, 0.45);
 }
 
 /*
@@ -1266,15 +1270,21 @@ button {
 /* ---------- polish: response, materials, preferences ---------- */
 
 /* Feedback belongs to the press, not the release. Every control reacts on
-   pointer-down with a small scale, which is what makes a tap feel direct. */
+   pointer-down with a small scale and a small step down in opacity, which is
+   what makes a tap feel direct (apple-design §1, §10). Transform and opacity
+   only: the press never repaints layout, and :active fires on the pointer going
+   down, not on the release. */
 button,
 .chip,
 .folder,
 .compose,
 .avatar,
-.icon-btn {
+.icon-btn,
+.settings-page,
+.tree-row {
   transition:
     transform var(--motion-fast) var(--ease-standard),
+    opacity var(--motion-fast) var(--ease-standard),
     background-color var(--motion-fast) var(--ease-standard),
     border-color var(--motion-fast) var(--ease-standard),
     color var(--motion-fast) var(--ease-standard),
@@ -1285,16 +1295,104 @@ button,
 button:active,
 .chip:active,
 .folder:active,
-.icon-btn:active {
+.icon-btn:active,
+.settings-page:active,
+.tree-row:active {
   transform: scale(0.97);
+  opacity: 0.88;
 }
 
 .compose:active {
   transform: scale(0.985);
+  opacity: 0.92;
 }
 
 .avatar:active {
   transform: scale(0.94);
+  opacity: 0.9;
+}
+
+/* A row action and a menu trigger are only as opaque as their state allows, so
+   the press moves the scale alone and leaves the opacity to the hover rule. */
+.row-move:active,
+.tree-menu-open:active {
+  opacity: 1;
+  transform: scale(0.9);
+}
+
+/* A menu arrives from the control that opened it and leaves the same way
+   (apple-design §7): transform-origin sits on the trigger's corner, the settle is
+   a short spring-like curve, and the exit runs the enter backwards. */
+.move-menu,
+.tree-pop,
+.address-menu {
+  transform-origin: top right;
+  animation: pop-in var(--motion-fast) var(--ease-out) both;
+}
+
+/* The avatar's menu (#145) is the shell's own menu, portalled by Radix: Radix
+   leaves it mounted for the exit and names each end of the path with data-state,
+   and its own origin variable already sits on the corner of the avatar. */
+.user-menu {
+  transform-origin: var(--radix-dropdown-menu-content-transform-origin);
+  animation: pop-in var(--motion-fast) var(--ease-out) both;
+}
+
+.user-menu[data-state='closed'] {
+  animation: pop-out var(--motion-fast) var(--ease-standard) both;
+  pointer-events: none;
+}
+
+.address-menu {
+  transform-origin: top left;
+}
+
+.move-menu.is-closing,
+.tree-pop.is-closing,
+.address-menu.is-closing {
+  animation: pop-out var(--motion-fast) var(--ease-standard) both;
+  /* A menu on its way out must not swallow the press that dismissed it. */
+  pointer-events: none;
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes pop-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.97) translateY(-2px);
+  }
+}
+
+/* A status line confirms an action once and then stays still: the words carry
+   the news, one short rise says it is new. Nothing here loops. */
+.composer-note,
+.undo-window {
+  animation: confirm-in var(--motion-base) var(--ease-out) both;
+}
+
+@keyframes confirm-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 /* A card that a pointer hovers lifts by shadow only: no layout shift, and the
@@ -1307,8 +1405,12 @@ button:active,
   }
 }
 
-:where(button, a, input, .folder):focus-visible {
-  outline: none;
+/* The ring is drawn outside the border box, so it survives a rounded control and
+   a clipped panel. --ring is redefined per theme, which is what keeps it visible
+   on paper and on the dark themes. */
+:where(button, a, input, [tabindex]):focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   box-shadow: var(--ring);
   border-radius: var(--radius-xs);
 }
@@ -1332,7 +1434,10 @@ button:active,
   font-variant-numeric: tabular-nums;
 }
 
-/* Reduced motion keeps the feedback and drops the travel. */
+/* Reduced motion keeps the feedback and drops the travel. The press stays as an
+   opacity step, a menu becomes a cross-fade instead of a scale, and no slide is
+   left anywhere. The two rules that bring the fades back carry !important
+   because the blanket rule below would otherwise cut them to 1ms. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -1346,16 +1451,68 @@ button:active,
   .folder:active,
   .icon-btn:active,
   .compose:active,
-  .avatar:active {
+  .avatar:active,
+  .settings-page:active,
+  .tree-row:active,
+  .row-move:active,
+  .tree-menu-open:active {
     transform: none;
+  }
+
+  /* A cross-fade where a slide would have been: no travel, no overshoot. */
+  .move-menu,
+  .tree-pop,
+  .address-menu,
+  .user-menu,
+  .composer-note,
+  .undo-window {
+    animation-name: fade-in !important;
+    animation-duration: 140ms !important;
+  }
+
+  .move-menu.is-closing,
+  .tree-pop.is-closing,
+  .address-menu.is-closing,
+  .user-menu[data-state='closed'] {
+    animation-name: fade-out !important;
+    animation-duration: 140ms !important;
   }
 }
 
-/* Reduced transparency: the material becomes a solid surface. */
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/* Reduced transparency: every translucent surface becomes solid. The top bar is
+   the only material in the shell today; the menus sit on the solid --surface and
+   are listed so a later translucent panel cannot slip past this rule. */
 @media (prefers-reduced-transparency: reduce) {
+  .topbar,
+  .move-menu,
+  .tree-pop,
+  .address-menu,
+  .user-menu {
+    background: var(--surface);
+    backdrop-filter: none;
+  }
+
   .topbar {
     background: var(--bg);
-    backdrop-filter: none;
+    border-bottom-color: var(--border);
   }
 }
 

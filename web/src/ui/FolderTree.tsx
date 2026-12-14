@@ -20,6 +20,7 @@ import { createFolder, deleteFolder, listFolders, renameFolder, type MailFolder 
 import { ApiError } from '../auth/api'
 import { buildFolderTree, flattenTree, systemFolder, treeFolders, type FolderNode } from './folderTree'
 import { Icons } from './icons'
+import { usePresence } from './presence'
 
 /** FOLDERS_CHANGED wakes every mounted tree after a write, so the counters on
  *  the sidebar and on the list's move menu come from the server again. */
@@ -85,8 +86,41 @@ export function FolderTree() {
   const [failure, setFailure] = useState('')
   const [busy, setBusy] = useState(false)
   const inputRef = useRef<HTMLInputElement | null>(null)
+  // The button that opened the menu, so Escape can hand the focus back to it.
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  // The menu leaves the way it arrived: it stays one exit duration longer than
+  // `menu`, under the row it belongs to.
+  const pop = usePresence(menu !== '')
+  const [shown, setShown] = useState('')
 
   const nodes = buildFolderTree(treeFolders(folders))
+
+  useEffect(() => {
+    if (menu !== '') setShown(menu)
+  }, [menu])
+
+  // A menu closes on Escape and on a press anywhere outside it, and Escape puts
+  // the focus back on the button that opened it.
+  useEffect(() => {
+    if (menu === '') return
+    const outside = (event: Event) => {
+      if (!(event.target instanceof Node)) return
+      if (triggerRef.current?.contains(event.target)) return
+      if (event.target instanceof Element && event.target.closest('.tree-pop') !== null) return
+      setMenu('')
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      setMenu('')
+      triggerRef.current?.focus()
+    }
+    document.addEventListener('mousedown', outside)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', outside)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [menu])
 
   useEffect(() => {
     if (draft.kind === 'create' || draft.kind === 'rename') inputRef.current?.focus()
@@ -198,17 +232,24 @@ export function FolderTree() {
                       className="tree-menu-open"
                       type="button"
                       aria-label={`Actions for ${node.name}`}
+                      aria-haspopup="menu"
                       aria-expanded={menu === node.id}
-                      onClick={() => {
+                      onClick={(event) => {
                         setFailure('')
+                        triggerRef.current = event.currentTarget
                         setMenu(menu === node.id ? '' : node.id)
                       }}
                     >
                       <Icons.Ellipsis size={12} />
                     </button>
                   )}
-                  {menu === node.id && draft.kind === 'idle' ? (
-                    <div className="tree-pop" role="menu" aria-label={`Actions for ${node.name}`}>
+                  {(menu === node.id || (pop.closing && shown === node.id)) && draft.kind === 'idle' ? (
+                    <div
+                      className={pop.closing ? 'tree-pop is-closing' : 'tree-pop'}
+                      role="menu"
+                      aria-label={`Actions for ${node.name}`}
+                      data-state={pop.closing ? 'closed' : 'open'}
+                    >
                       <button className="tree-pop-item" type="button" role="menuitem" onClick={() => startCreate(node.id)}>
                         New subfolder
                       </button>
