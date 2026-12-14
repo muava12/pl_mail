@@ -13,6 +13,7 @@ import (
 
 	"github.com/muava12/pl_mail/server/internal/admin"
 	"github.com/muava12/pl_mail/server/internal/enc"
+	"github.com/muava12/pl_mail/server/internal/store"
 )
 
 // Source is the persistence this package needs. *pgxpool.Pool and pgx.Tx both
@@ -212,10 +213,11 @@ func (s Store) SavePrefs(ctx context.Context, userID int32, p AiPrefs) error {
 }
 
 // Credential is the role and password hash a session is judged against, read
-// from internal/admin so the two screens cannot disagree about who the operator
-// is.
+// from internal/store so the two screens cannot disagree about who the operator
+// is: this source is the pool, not a *store.Store, so it takes the statement's
+// function form.
 func (s Store) Credential(ctx context.Context, userID int32) (bool, string, error) {
-	return admin.Credential(ctx, s.Src, userID)
+	return store.UserCredential(ctx, s.Src, userID)
 }
 
 // Thread reads one conversation in conversation order, for a summary.

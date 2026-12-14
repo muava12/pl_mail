@@ -8,9 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/muava12/pl_mail/server/internal/auth"
+	"github.com/muava12/pl_mail/server/internal/store"
 )
 
 // fakeHash is the stored password hash this fake row carries. The cookie a test
@@ -18,49 +17,26 @@ import (
 // reset tests in internal/auth and cmd/plmail describe.
 const fakeHash = "$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$a2V5"
 
-// fakeRow answers the two columns of the user row this package reads before it
-// decides: the roles text and the password hash, or the error a broken database
-// answers with.
-type fakeRow struct {
-	roles string
-	hash  string
-	err   error
-}
-
-func (r fakeRow) Scan(dest ...any) error {
-	if r.err != nil {
-		return r.err
-	}
-	roles, ok := dest[0].(*[]byte)
-	if !ok {
-		return errors.New("expected *[]byte")
-	}
-	*roles = []byte(r.roles)
-	if len(dest) < 2 {
-		return nil
-	}
-	hash, ok := dest[1].(*string)
-	if !ok {
-		return errors.New("expected *string")
-	}
-	if r.hash == "" {
-		*hash = fakeHash
-		return nil
-	}
-	*hash = r.hash
-	return nil
-}
-
-// fakeSource is one user row and nothing else. The queue routes are not driven
-// through it: their counts come from the real tables in the integration test.
+// fakeSource is the slice of the store these routes read: one user's answer to the
+// operator question, and no queue. The roles text is parsed in internal/store now,
+// so this fake answers the parsed pair; that parsing has its own test in the store
+// package.
 type fakeSource struct {
-	row fakeRow
+	operator bool
+	hash     string
+	err      error
 }
 
-func (f fakeSource) QueryRow(context.Context, string, ...any) pgx.Row { return f.row }
+func (f fakeSource) UserCredential(context.Context, int32) (bool, string, error) {
+	hash := f.hash
+	if hash == "" && f.err == nil {
+		hash = fakeHash
+	}
+	return f.operator, hash, f.err
+}
 
-func (f fakeSource) Query(context.Context, string, ...any) (pgx.Rows, error) {
-	return nil, errors.New("the queue is not read in this test")
+func (f fakeSource) LoadQueue(context.Context, int) (store.Queue, error) {
+	return store.Queue{}, errors.New("the queue is not read in this test")
 }
 
 func sessionCookie(t *testing.T, sessions *auth.Sessions, userID int32) *http.Cookie {
@@ -79,21 +55,20 @@ func TestAnOperatorRouteRefusesASessionWithoutTheAdminRole(t *testing.T) {
 	sessions := auth.NewSessions([32]byte{1, 2, 3})
 
 	cases := []struct {
-		name   string
-		roles  string
-		cookie bool
-		want   int
+		name     string
+		operator bool
+		cookie   bool
+		want     int
 	}{
-		{name: "no session at all", roles: `["ROLE_ADMIN"]`, cookie: false, want: http.StatusUnauthorized},
-		{name: "a signed-in person", roles: `["ROLE_USER"]`, cookie: true, want: http.StatusForbidden},
-		{name: "an operator", roles: `["ROLE_USER","ROLE_ADMIN"]`, cookie: true, want: http.StatusOK},
-		{name: "a role list nobody can read", roles: `not json`, cookie: true, want: http.StatusForbidden},
+		{name: "no session at all", operator: true, cookie: false, want: http.StatusUnauthorized},
+		{name: "a signed-in person", operator: false, cookie: true, want: http.StatusForbidden},
+		{name: "an operator", operator: true, cookie: true, want: http.StatusOK},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			mux := http.NewServeMux()
-			(&Handler{Source: fakeSource{row: fakeRow{roles: tc.roles}}, Sessions: sessions, Push: NewPush()}).
+			(&Handler{Source: fakeSource{operator: tc.operator}, Sessions: sessions, Push: NewPush()}).
 				Register(mux)
 
 			req := httptest.NewRequest(http.MethodGet, "/api/admin/push", nil)
@@ -127,7 +102,7 @@ func TestAStaleCookieIsUnauthorisedRatherThanForbidden(t *testing.T) {
 	sessions := auth.NewSessions([32]byte{4, 5, 6})
 	mux := http.NewServeMux()
 	handler := &Handler{
-		Source:   fakeSource{row: fakeRow{err: pgx.ErrNoRows}},
+		Source:   fakeSource{err: ErrNoUser},
 		Sessions: sessions,
 	}
 	handler.Register(mux)

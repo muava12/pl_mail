@@ -71,7 +71,7 @@ func (h *Handler) admit(w http.ResponseWriter, r *http.Request) (int32, bool) {
 		return 0, false
 	}
 
-	operator, hash, err := Credential(r.Context(), h.Source, sess.UserID)
+	operator, hash, err := h.Source.UserCredential(r.Context(), sess.UserID)
 	if errors.Is(err, ErrNoUser) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Sign in first."})
 		return 0, false
@@ -95,7 +95,7 @@ func (h *Handler) admit(w http.ResponseWriter, r *http.Request) (int32, bool) {
 }
 
 func (h *Handler) readQueue(w http.ResponseWriter, r *http.Request) {
-	queue, err := LoadQueue(r.Context(), h.Source)
+	queue, err := h.Source.LoadQueue(r.Context(), RecentLimit)
 	if err != nil {
 		log.Printf("admin: queue view: %v", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "The server could not read the queue."})

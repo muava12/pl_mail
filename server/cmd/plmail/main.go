@@ -513,7 +513,7 @@ func buildMux(ctx context.Context, addr string, ui *webui.Handler) (*http.ServeM
 			// at with the api_token rows this process authenticates against (#181).
 			AppPasswordFile: os.Getenv("PLMAIL_APP_PASSWORD_FILE"),
 			Queue: func(ctx context.Context) (selftest.Queue, error) {
-				queue, err := admin.LoadQueue(ctx, st.DB())
+				queue, err := st.LoadQueue(ctx, admin.RecentLimit)
 				if err != nil {
 					return selftest.Queue{}, err
 				}
@@ -524,7 +524,7 @@ func buildMux(ctx context.Context, addr string, ui *webui.Handler) (*http.ServeM
 			},
 		})
 	}
-	(&admin.Handler{Source: st.DB(), Sessions: sessions, Logs: logs, Push: push, SelfTest: selfTest}).Register(mux)
+	(&admin.Handler{Source: st, Sessions: sessions, Logs: logs, Push: push, SelfTest: selfTest}).Register(mux)
 	registerWebRoutes(mux, ui)
 	return mux, nil
 }
