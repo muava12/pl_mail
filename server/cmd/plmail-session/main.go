@@ -48,7 +48,9 @@ func main() {
 // a file that carried them would be a second thing to expire silently.
 type storageState struct {
 	Cookies []storageCookie `json:"cookies"`
-	Origins []struct{}      `json:"origins"`
+	// Origins stays an empty array, never null: Playwright reads storageState as
+	// a strict shape and refuses null with "expected array, got object".
+	Origins []any `json:"origins"`
 }
 
 // storageCookie is Playwright's cookie: expires is seconds since the epoch, and
@@ -135,6 +137,7 @@ func run() error {
 	}
 
 	state := storageState{
+		Origins: []any{},
 		Cookies: []storageCookie{{
 			Name:   auth.CookieName,
 			Value:  value,
