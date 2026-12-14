@@ -47,10 +47,12 @@ const (
 const checkTimeout = 20 * time.Second
 
 // AccountServer is one side of an account as the list reads it. The password is
-// not a field, on purpose: no route can open it.
+// not a field, on purpose: no route can open it. Encryption is how that half's
+// socket is opened: the screen offers it, the importer and the queue dial it.
 type AccountServer struct {
 	Host        string
 	Port        int
+	Encryption  string
 	Username    string
 	HasPassword bool
 }
@@ -74,16 +76,18 @@ type AccountSettings struct {
 // ask for the same secret twice. The fallback is written into smtp_password on a
 // save, so what the Test connection button proved is what the queue will use.
 type AccountInput struct {
-	Label    string
-	Email    string
-	IMAPHost string
-	IMAPPort int
-	IMAPUser string
-	IMAPPass string
-	SMTPHost string
-	SMTPPort int
-	SMTPUser string
-	SMTPPass string
+	Label          string
+	Email          string
+	IMAPHost       string
+	IMAPPort       int
+	IMAPEncryption string
+	IMAPUser       string
+	IMAPPass       string
+	SMTPHost       string
+	SMTPPort       int
+	SMTPEncryption string
+	SMTPUser       string
+	SMTPPass       string
 }
 
 // CheckOutcome is one server's answer: whether the login worked, and the server's
@@ -110,11 +114,11 @@ func accountOf(row store.AccountSettings) AccountSettings {
 		Email:     row.Email,
 		IsPrimary: row.IsPrimary,
 		IMAP: AccountServer{
-			Host: row.IMAP.Host, Port: row.IMAP.Port,
+			Host: row.IMAP.Host, Port: row.IMAP.Port, Encryption: encryptionOr(row.IMAP.Encryption, EncryptionSSL),
 			Username: row.IMAP.Username, HasPassword: row.IMAP.HasPassword,
 		},
 		SMTP: AccountServer{
-			Host: row.SMTP.Host, Port: row.SMTP.Port,
+			Host: row.SMTP.Host, Port: row.SMTP.Port, Encryption: encryptionOr(row.SMTP.Encryption, EncryptionStartTLS),
 			Username: row.SMTP.Username, HasPassword: row.SMTP.HasPassword,
 		},
 	}
@@ -189,6 +193,18 @@ func (in *AccountInput) clean() error {
 		return &BadInput{"The outgoing port must be a number between 1 and 65535."}
 	}
 
+	mode, err := encryptionMode(in.IMAPEncryption, EncryptionSSL, incomingTLSRefusal)
+	if err != nil {
+		return err
+	}
+	in.IMAPEncryption = mode
+
+	mode, err = encryptionMode(in.SMTPEncryption, submissionEncryption(in.SMTPPort), outgoingTLSRefusal)
+	if err != nil {
+		return err
+	}
+	in.SMTPEncryption = mode
+
 	if in.Label == "" {
 		in.Label = in.Email
 	}
@@ -248,9 +264,10 @@ func accountWrite(in AccountInput, sealedIMAP, sealedSMTP string) store.AccountW
 		SealedPassword:     sealedIMAP,
 		IMAPHost:           in.IMAPHost,
 		IMAPPort:           in.IMAPPort,
+		IMAPEncryption:     in.IMAPEncryption,
 		SMTPHost:           in.SMTPHost,
 		SMTPPort:           in.SMTPPort,
-		SMTPEncryption:     submissionEncryption(in.SMTPPort),
+		SMTPEncryption:     in.SMTPEncryption,
 		SMTPUsername:       in.SMTPUser,
 		SealedSMTPPassword: sealedSMTP,
 	}
@@ -377,7 +394,7 @@ func (s *Service) CheckAccount(ctx context.Context, userID, accountID int32, in 
 		// not hold the button longer than a person would wait.
 		dialCtx, cancel := context.WithTimeout(ctx, checkTimeout)
 		defer cancel()
-		err := s.imapLogin(dialCtx, addr, imapUser, imapPass)
+		err := s.imapLogin(dialCtx, addr, imapUser, imapPass, in.imapEncryption())
 		out.IMAP = CheckOutcome{OK: err == nil}
 		if err != nil {
 			out.IMAP.Error = err.Error()
@@ -389,7 +406,7 @@ func (s *Service) CheckAccount(ctx context.Context, userID, accountID int32, in 
 		defer cancel()
 		err := s.smtpLogin(dialCtx, smtp.Config{
 			Host: in.SMTPHost, Port: in.SMTPPort, Username: smtpUser, Password: smtpPass,
-			Encryption: submissionEncryption(in.SMTPPort),
+			Encryption: in.SMTPEncryption,
 		})
 		out.SMTP = CheckOutcome{OK: err == nil}
 		if err != nil {
@@ -402,14 +419,14 @@ func (s *Service) CheckAccount(ctx context.Context, userID, accountID int32, in 
 
 // imapLogin is the incoming half of a check. A nil field means the real transport,
 // so a test can answer without a mail server.
-func (s *Service) imapLogin(ctx context.Context, addr, username, password string) error {
+func (s *Service) imapLogin(ctx context.Context, addr, username, password string, enc imap.Encryption) error {
 	if s.imapCheck != nil {
-		return s.imapCheck(ctx, addr, username, password)
+		return s.imapCheck(ctx, addr, username, password, enc)
 	}
 	// The dial is bounded already; the library's own dial has no context, so the
 	// deadline is honoured by answering when it has passed.
 	done := make(chan error, 1)
-	go func() { done <- imap.Verify(addr, username, password, imap.EncryptionTLS) }()
+	go func() { done <- imap.Verify(addr, username, password, enc) }()
 	select {
 	case err := <-done:
 		return err
@@ -427,12 +444,61 @@ func (s *Service) smtpLogin(ctx context.Context, cfg smtp.Config) error {
 }
 
 // submissionEncryption is the TLS mode that goes with a submission port. 465 is
-// implicit TLS; every other submission port upgrades with STARTTLS. The value is
-// stored, so the queue and the Test connection button cannot disagree about how
-// the same account is reached.
+// implicit TLS; every other submission port upgrades with STARTTLS. It is the
+// default the form leaves alone, not the only value it can store: the screen asks,
+// and the queue, the importer and the connection test all dial what was saved.
 func submissionEncryption(port int) string {
 	if port == 465 {
-		return "ssl"
+		return EncryptionSSL
 	}
-	return "starttls"
+	return EncryptionStartTLS
+}
+
+// The three transport modes the accounts screen offers. One spelling runs from the
+// preset table through the form, the column and the socket.
+const (
+	EncryptionSSL      = "ssl"
+	EncryptionStartTLS = "starttls"
+	EncryptionNone     = "none"
+)
+
+// encryptionOr is what a stored row means. An empty or unrecognised column is the
+// mode that side has always dialled, which is what every row written before the
+// screen asked for one carries.
+func encryptionOr(stored, fallback string) string {
+	switch mode := strings.ToLower(strings.TrimSpace(stored)); mode {
+	case EncryptionSSL, EncryptionStartTLS, EncryptionNone:
+		return mode
+	}
+	return fallback
+}
+
+// The two refusals a TLS mode gets. They are whole sentences because the screen
+// prints them under the field character for character (`web/src/settings/accounts.ts`
+// carries the same two, and `accounts.test.mjs` fails when they part company).
+const (
+	incomingTLSRefusal = "The incoming TLS mode must be SSL/TLS, STARTTLS or None."
+	outgoingTLSRefusal = "The outgoing TLS mode must be SSL/TLS, STARTTLS or None."
+)
+
+// encryptionMode reads one half's mode off the form. Blank is that half's default
+// for the port; anything else must be one of the three, and the refusal is the
+// sentence that half's field shows.
+func encryptionMode(value, fallback, refusal string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "":
+		return fallback, nil
+	case EncryptionSSL, "tls", "implicit":
+		return EncryptionSSL, nil
+	case EncryptionStartTLS:
+		return EncryptionStartTLS, nil
+	case EncryptionNone, "plain", "insecure":
+		return EncryptionNone, nil
+	}
+	return "", &BadInput{refusal}
+}
+
+// imapEncryption is this form's incoming mode as the transport reads it.
+func (in AccountInput) imapEncryption() imap.Encryption {
+	return imap.EncryptionOf(in.IMAPEncryption)
 }

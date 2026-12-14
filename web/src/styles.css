@@ -2019,7 +2019,8 @@ button.cal-event:hover {
   color: var(--ink-muted, #6b6459);
 }
 
-.auth-field input {
+.auth-field input,
+.auth-field select {
   padding: 10px 12px;
   font: inherit;
   font-size: 14px;
@@ -2029,7 +2030,12 @@ button.cal-event:hover {
   background: var(--surface, #fff);
 }
 
-.auth-field input:focus-visible {
+.auth-field select {
+  appearance: auto;
+}
+
+.auth-field input:focus-visible,
+.auth-field select:focus-visible {
   outline: 2px solid var(--accent, #7d6b4f);
   outline-offset: 1px;
 }
@@ -2425,6 +2431,93 @@ button.cal-event:hover {
 
 .account-fail {
   color: #a3341f;
+}
+
+/* The Add form's two halves (#204): the reference's tab bar, with the password
+   half open by default. */
+.account-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--line, #ddd7cc);
+}
+
+.account-tab {
+  padding: 8px 10px;
+  margin-bottom: -1px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-muted, #6b6459);
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+}
+
+.account-tab-active {
+  color: var(--ink, #2c2822);
+  border-bottom-color: var(--accent, #7d6b4f);
+}
+
+/* The provider preset and the sentence its entry carries, under the dropdown. */
+.account-preset {
+  display: grid;
+  gap: 6px;
+}
+
+.account-preset-note {
+  margin: 0;
+  padding: 6px 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink-muted, #6b6459);
+  background: var(--sunken, rgba(0, 0, 0, 0.03));
+  border-radius: 8px;
+}
+
+/* The sentence under the field it is about: a refused save names what to fix. */
+.account-field-error {
+  margin: -4px 0 0;
+  font-size: 12px;
+  color: #a3341f;
+}
+
+/* The OAuth half: one row per provider, and the reason a Connect is off. */
+.account-oauth {
+  display: grid;
+  gap: 12px;
+}
+
+.account-oauth-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.account-oauth-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line, #ddd7cc);
+  border-radius: 10px;
+}
+
+.account-oauth-name {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.account-oauth-off {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-muted, #6b6459);
 }
 
 @media (max-width: 480px) {

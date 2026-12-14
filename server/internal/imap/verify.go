@@ -12,21 +12,40 @@ package imap
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/emersion/go-imap/v2/imapclient"
 )
 
-// Encryption is how the socket is opened. It is not a field on the settings
-// screen: the transport stays what the importer already uses, which is implicit
-// TLS on the stored port.
+// Encryption is how the socket is opened. The account carries the value the
+// settings screen offers ("ssl", "starttls" or "none"), and Stored reads it. An
+// empty column is implicit TLS: that is what every row written before the screen
+// asked for a mode already dials.
 type Encryption int
 
 const (
 	// EncryptionTLS is implicit TLS, which is what port 993 means.
 	EncryptionTLS Encryption = iota
+	// EncryptionStartTLS opens a plaintext socket and upgrades it with STARTTLS,
+	// which is what port 143 and most 587 relays do.
+	EncryptionStartTLS
 	// EncryptionNone is a plaintext socket, for a local server and for tests.
 	EncryptionNone
 )
+
+// EncryptionOf reads the stored column. An unrecognised value is implicit TLS
+// rather than an error: a row this screen never wrote still has to be dialled, and
+// port 993 is what every one of those rows means.
+func EncryptionOf(stored string) Encryption {
+	switch strings.ToLower(strings.TrimSpace(stored)) {
+	case "starttls":
+		return EncryptionStartTLS
+	case "none", "insecure", "plain":
+		return EncryptionNone
+	default:
+		return EncryptionTLS
+	}
+}
 
 // Verify dials, logs in and logs out. An error carries the transport's or the
 // server's own words, so the screen can print them unchanged.
@@ -56,6 +75,8 @@ func connect(addr string, enc Encryption) (*imapclient.Client, error) {
 	switch enc {
 	case EncryptionNone:
 		c, err = imapclient.DialInsecure(addr, nil)
+	case EncryptionStartTLS:
+		c, err = imapclient.DialStartTLS(addr, nil)
 	default:
 		c, err = imapclient.DialTLS(addr, nil)
 	}

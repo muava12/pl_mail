@@ -80,6 +80,8 @@ export const appearanceApi = {
 export type AccountServer = {
   host: string
   port: number
+  /** How the socket is opened: 'ssl', 'starttls' or 'none'. */
+  encryption: string
   username: string
   hasPassword: boolean
 }
@@ -107,25 +109,30 @@ export type AccountForm = {
   email: string
   imapHost: string
   imapPort: number
+  /** The transport the incoming half asks for; the server keeps what it is sent. */
+  imapEncryption: string
   imapUsername: string
   imapPassword: string
   smtpHost: string
   smtpPort: number
+  smtpEncryption: string
   smtpUsername: string
   smtpPassword: string
 }
 
-/** A form with the ports every provider answers on. */
+/** A form with the ports and transports every provider answers on. */
 export function blankAccount(): AccountForm {
   return {
     label: '',
     email: '',
     imapHost: '',
     imapPort: 993,
+    imapEncryption: 'ssl',
     imapUsername: '',
     imapPassword: '',
     smtpHost: '',
     smtpPort: 587,
+    smtpEncryption: 'starttls',
     smtpUsername: '',
     smtpPassword: '',
   }
@@ -138,10 +145,12 @@ export function formOf(account: MailAccount): AccountForm {
     email: account.email,
     imapHost: account.imap.host,
     imapPort: account.imap.port,
+    imapEncryption: account.imap.encryption === '' ? 'ssl' : account.imap.encryption,
     imapUsername: account.imap.username,
     imapPassword: '',
     smtpHost: account.smtp.host,
     smtpPort: account.smtp.port,
+    smtpEncryption: account.smtp.encryption === '' ? 'starttls' : account.smtp.encryption,
     smtpUsername: account.smtp.username,
     smtpPassword: '',
   }

@@ -176,6 +176,9 @@ func (f *fakeConsole) CreateAccount(_ context.Context, _ int32, in AccountInput)
 	if strings.TrimSpace(in.IMAPHost) == "" {
 		return AccountSettings{}, &BadInput{"Enter the address of the incoming mail server, for example mail.example.com."}
 	}
+	if strings.TrimSpace(in.SMTPHost) == "" {
+		return AccountSettings{}, &BadInput{"Enter the address of the outgoing mail server, for example mail.example.com."}
+	}
 	f.saves++
 	f.lastInput = &in
 	account := AccountSettings{

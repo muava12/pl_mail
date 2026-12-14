@@ -16,6 +16,7 @@ import (
 	"github.com/muava12/pl_mail/server/internal/store"
 
 	"github.com/muava12/pl_mail/server/internal/enc"
+	"github.com/muava12/pl_mail/server/internal/imap"
 	"github.com/muava12/pl_mail/server/internal/smtp"
 	"github.com/muava12/pl_mail/server/internal/testdb"
 )
@@ -82,6 +83,27 @@ func TestIntegrationAccountSettingsCRUD(t *testing.T) {
 	}
 	if !first.IMAP.HasPassword || !first.SMTP.HasPassword {
 		t.Fatalf("created account = %+v, want both passwords masked as stored", first)
+	}
+	// The transports the form asks for are what the row holds, so the importer and
+	// the queue dial what the screen showed. A form that names none is the port's
+	// own default: implicit TLS for 993, STARTTLS for a submission port.
+	if first.IMAP.Encryption != EncryptionSSL || first.SMTP.Encryption != EncryptionStartTLS {
+		t.Fatalf("created account = %q/%q, want ssl/starttls from the ports",
+			first.IMAP.Encryption, first.SMTP.Encryption)
+	}
+
+	chosen := accountInput("Second", "chosen@example.test", "chosen-password")
+	chosen.IMAPEncryption, chosen.SMTPEncryption = EncryptionStartTLS, EncryptionNone
+	chosenAccount, err := svc.CreateAccount(ctx, userID, chosen)
+	if err != nil {
+		t.Fatalf("create an account with a transport of its own: %v", err)
+	}
+	if chosenAccount.IMAP.Encryption != EncryptionStartTLS || chosenAccount.SMTP.Encryption != EncryptionNone {
+		t.Fatalf("stored transports = %q/%q, want the ones the form asked for",
+			chosenAccount.IMAP.Encryption, chosenAccount.SMTP.Encryption)
+	}
+	if err := svc.DeleteAccount(ctx, userID, chosenAccount.ID); err != nil {
+		t.Fatalf("remove the account the test added: %v", err)
 	}
 
 	second, err := svc.CreateAccount(ctx, userID, accountInput("Second", "second@example.test", "second-password"))
@@ -210,7 +232,7 @@ func TestIntegrationCheckUsesTheStoredCredentials(t *testing.T) {
 		imapAddr, imapUser, imapPass string
 		smtpCfg                      smtp.Config
 	)
-	svc.imapCheck = func(_ context.Context, addr, user, password string) error {
+	svc.imapCheck = func(_ context.Context, addr, user, password string, _ imap.Encryption) error {
 		imapAddr, imapUser, imapPass = addr, user, password
 		return nil
 	}
@@ -268,7 +290,7 @@ func TestIntegrationCheckReportsBothServers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	svc.imapCheck = func(context.Context, string, string, string) error {
+	svc.imapCheck = func(context.Context, string, string, string, imap.Encryption) error {
 		return errors.New("login owner@example.test: imap: NO [AUTHENTICATIONFAILED] invalid credentials")
 	}
 	svc.smtpCheck = func(context.Context, smtp.Config) error {

@@ -33,6 +33,13 @@ func DialTLS(addr, username, password, mailbox string) (*Client, error) {
 	return dial(addr, username, password, mailbox, EncryptionTLS)
 }
 
+// DialStored is Dial for the mode the account row holds ("ssl", "starttls" or
+// "none"). The importer dials with the value the settings screen saved, so a
+// mailbox reached over STARTTLS imports the way the connection test proved it.
+func DialStored(addr, username, password, mailbox, encryption string) (*Client, error) {
+	return dial(addr, username, password, mailbox, EncryptionOf(encryption))
+}
+
 func dial(addr, username, password, mailbox string, enc Encryption) (*Client, error) {
 	c, err := connect(addr, enc)
 	if err != nil {
