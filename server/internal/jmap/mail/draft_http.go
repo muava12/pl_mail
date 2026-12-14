@@ -3,6 +3,7 @@ package mail
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -420,14 +421,17 @@ func pathID(w http.ResponseWriter, r *http.Request) (int32, bool) {
 }
 
 // writeMethodError answers a method-level refusal with the sentence the method
-// carries, and anything else as one plain failure.
+// carries. Anything else is one plain failure: an error that reached here with
+// no sentence of its own is the store's, and its text names the host it dialled
+// (issue #169).
 func writeMethodError(w http.ResponseWriter, err error) {
-	description := err.Error()
-	if description == "" || strings.Contains(description, "could not answer") {
-		writeError(w, http.StatusServiceUnavailable, "The server could not save the draft.")
+	var methodErr *MethodError
+	if errors.As(err, &methodErr) && methodErr.Type != CodeServerFail {
+		writeError(w, http.StatusBadRequest, methodErr.Description)
 		return
 	}
-	writeError(w, http.StatusBadRequest, description)
+	log.Printf("jmap: draft: %v", err)
+	writeError(w, http.StatusServiceUnavailable, "The server could not save the draft.")
 }
 
 func writeError(w http.ResponseWriter, status int, message string) {

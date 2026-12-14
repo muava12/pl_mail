@@ -13,14 +13,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"io"
 	"log"
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	jmap "git.sr.ht/~rockorager/go-jmap"
@@ -111,14 +114,61 @@ func main() {
 		log.Fatalf("web ui: %v", err)
 	}
 
-	mux, err := buildMux(*addr, ui)
+	// A restart is a signal, not a kill. The same context ends the send queue and
+	// asks the server to stop accepting, so a send that is on the wire when the
+	// signal arrives finishes instead of dying with the process (issue #171).
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	mux, err := buildMux(ctx, *addr, ui)
 	if err != nil {
 		log.Fatalf("jmap: %v", err)
 	}
 
+	// Every route sits behind the one chain: the recover, the three headers and
+	// the access line (issue #170).
+	srv := &http.Server{Addr: *addr, Handler: withMiddleware(mux)}
+	go func() {
+		<-ctx.Done()
+		shutdown, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+		defer cancel()
+		if err := srv.Shutdown(shutdown); err != nil {
+			log.Printf("shutdown: %v", err)
+		}
+	}()
+
 	log.Printf("plmail listening on %s (web root %s)", *addr, *webroot)
-	if err := http.ListenAndServe(*addr, mux); err != nil {
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("listen: %v", err)
+	}
+}
+
+// shutdownGrace is how long a request in flight has to finish once the process
+// has been asked to stop. A request that needs longer is cut, which is what the
+// deadline is for.
+const shutdownGrace = 20 * time.Second
+
+// sendQueueEvery is how often the queue looks for a send. It is shorter than the
+// undo window, so a client that cancels in time really does.
+const sendQueueEvery = 30 * time.Second
+
+// sendQueueLoop drains the queue until ctx is done: one pass at once, so a send
+// queued before this process started is not held for a tick, then one per
+// interval. The pass gets the loop's context, so a cancelled context stops the
+// pass it interrupted as well as the loop, and a test can end both without
+// waiting out a real shutdown (issue #171).
+func sendQueueLoop(ctx context.Context, every time.Duration, pass func(context.Context) error) {
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		if err := pass(ctx); err != nil {
+			log.Printf("sendqueue: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
 	}
 }
 
@@ -175,8 +225,7 @@ func importMailbox(args []string) {
 // session discovery, app-password auth and the two Email methods the read slice
 // answers. The React shell and /healthz live on the same mux, so one port serves
 // both the client API and the web app.
-func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
-	ctx := context.Background()
+func buildMux(ctx context.Context, addr string, ui *webui.Handler) (*http.ServeMux, error) {
 	st, err := store.Open(ctx, "")
 	if err != nil {
 		return nil, err
@@ -241,14 +290,10 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 	// state the database has.
 	keyringCache := mailcrypto.NewKeyringCache()
 	worker.Seal = (&sendqueue.Sealer{Store: st, Keys: keyringCache}).SealForSend
-	go func() {
-		for {
-			if _, werr := worker.RunOnce(context.Background()); werr != nil {
-				log.Printf("sendqueue: %v", werr)
-			}
-			time.Sleep(30 * time.Second)
-		}
-	}()
+	go sendQueueLoop(ctx, sendQueueEvery, func(ctx context.Context) error {
+		_, err := worker.RunOnce(ctx)
+		return err
+	})
 
 	// The operator's window on this process: the send queue, the lines the logger
 	// just wrote, and how many push clients are connected now. The ring is in
