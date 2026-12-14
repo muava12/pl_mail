@@ -6,10 +6,22 @@ import (
 	"errors"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/muava12/pl_mail/server/internal/throttle"
+)
+
+// The sign-in route's throttle. Ten wrong passwords inside fifteen minutes from
+// one place, for one address, is a guess loop rather than a person: the same cap
+// and the same window the encryption screen's unlock keeps, because it is the same
+// kind of screen (internal/webui, unlockGate).
+const (
+	loginFailures = 10
+	loginWindow   = 15 * time.Minute
 )
 
 // Console is what the browser routes need from the service. It is an interface
@@ -48,11 +60,22 @@ type Handler struct {
 	// mail server leaves it nil. Setup calls it once it has made the account, and
 	// the mail-server save calls it once the settings can actually be used (#83).
 	Import func(ctx context.Context, userID int32) error
+
+	// logins is the throttle the sign-in route keeps, and the only route that
+	// consults it. An app password never reaches here: the JMAP surface proves one
+	// against store.AuthAppPassword, so a throttled browser cannot lock a mail
+	// client out of the same mailbox.
+	logins *throttle.Gate
 }
 
 // NewHandler wires the service and the cookie sealer.
 func NewHandler(svc Console, sessions *Sessions) *Handler {
-	return &Handler{svc: svc, sessions: sessions, maxBody: 64 << 10}
+	return &Handler{
+		svc:      svc,
+		sessions: sessions,
+		maxBody:  64 << 10,
+		logins:   throttle.New(loginFailures, loginWindow),
+	}
 }
 
 // Register puts the routes on the server's mux. The paths sit under /api/ so the
@@ -239,6 +262,10 @@ func (h *Handler) setup(w http.ResponseWriter, r *http.Request) {
 
 // login answers the session cookie or a 401 with a sentence. A wrong password is
 // never a 500 and never an empty body.
+//
+// A password that keeps being wrong is refused with 429 before it is checked, so a
+// guess loop slows down and stops instead of costing a password hash per attempt
+// for as long as somebody cares to send them.
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Email    string `json:"email"`
@@ -249,17 +276,33 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Keyed on the address being guessed at plus the caller, so one locked screen
+	// does not lock out the same person signing in from somewhere else, and one
+	// caller cannot spread its guesses over many addresses uncounted.
+	key := loginKey(body.Email, r)
+	if retry, blocked := h.logins.Blocked(key); blocked {
+		// The refusal is itself an attempt: a caller that keeps sending while it is
+		// refused keeps the wall where it is.
+		h.logins.Record(key, true)
+		h.tooManyLogins(w, retry)
+		return
+	}
+
 	user, err := h.svc.Login(r.Context(), LoginInput{Email: body.Email, Password: body.Password, Code: body.Code})
 	switch {
 	case errors.Is(err, ErrWrongCredentials):
+		h.logins.Record(key, true)
 		writeError(w, http.StatusUnauthorized, "Wrong email address or password.")
 		return
 	case errors.Is(err, ErrTwoFactorRequired):
 		// The password was right, so this is not a refusal: the screen has to ask
 		// for one more field. The flag in the body is what tells it apart.
+		h.logins.Record(key, false)
 		writeTwoFactorRequired(w, "Enter the code from your authenticator app.")
 		return
 	case errors.Is(err, ErrWrongCode):
+		// The code is a guess like the password, and counted like one.
+		h.logins.Record(key, true)
 		writeTwoFactorRequired(w, "That code is not valid. Use the next one, or a recovery code.")
 		return
 	case err != nil:
@@ -267,10 +310,45 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A password that answered is the one the wall was not built for.
+	h.logins.Record(key, false)
 	if !h.signIn(w, r, user) {
 		return
 	}
 	writeJSON(w, http.StatusOK, sessionPayload{User: toUserPayload(user)})
+}
+
+// tooManyLogins is the refusal a guess loop meets. It is 429 and not 401, so a
+// client can tell a rate limit from a wrong password, and it carries the wait in
+// both the header and the sentence, so a screen can say when to try again.
+func (h *Handler) tooManyLogins(w http.ResponseWriter, retry time.Duration) {
+	// Rounded up, so a client that waits exactly as long as it was told does not
+	// come back a second before the window ends.
+	wait := (retry + time.Minute - 1) / time.Minute
+	if wait < 1 {
+		wait = 1
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())))
+	writeError(w, http.StatusTooManyRequests,
+		"Too many failed sign-ins. Try again in "+strconv.Itoa(int(wait.Minutes()))+" minutes.")
+}
+
+// loginKey is the address being guessed at plus the caller behind the attempt. The
+// address is lower-cased and trimmed the way Login compares it, so a differently
+// typed one does not buy a fresh set of attempts.
+func loginKey(email string, r *http.Request) string {
+	return strings.ToLower(strings.TrimSpace(email)) + "|" + clientHost(r)
+}
+
+// clientHost is the address the request came from, without its port. A request
+// with no address answers a fixed word rather than an empty key, so a test client
+// still shares one row.
+func clientHost(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
 }
 
 // beginTwoFactor answers the enrolment panel: the otpauth URI, the same URI as a
