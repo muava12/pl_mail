@@ -9,7 +9,8 @@ import (
 	"github.com/muava12/pl_mail/server/internal/mailparse"
 )
 
-// SaveMessage stores one parsed message and returns its row id.
+// SaveMessage stores one parsed message under the IMAP UID the server gave it
+// and returns its row id.
 //
 // It is idempotent on (mailbox_id, imap_uid): the unique index
 // uniq_message_mailbox_imap_uid turns a replayed page into an update, which is
@@ -19,6 +20,31 @@ import (
 // plmail_message_search_vector() trigger, so search behaviour stays the
 // reference's, not a second implementation.
 func (s *Store) SaveMessage(ctx context.Context, mailboxID, accountID int32, uid uint32, p mailparse.Parsed) (int32, error) {
+	return s.saveMessage(ctx, mailboxID, accountID, &uid, p)
+}
+
+// SaveImportedMessage stores a message a JMAP client uploaded, which has no IMAP
+// UID, and returns its row id.
+//
+// The row is written with imap_uid NULL rather than a number made up here. Two
+// reasons, both from the frozen schema. The folder the message lands in belongs to
+// a server that never assigned it a UID, so a number invented for it would be
+// handed out again to a real message that server later delivers, and the upsert on
+// (mailbox_id, imap_uid) would then overwrite one of the two. And NULL is already
+// how the schema says "this folder holds the message, nothing numbered it":
+// MoveMessage inserts exactly that into message_location. PostgreSQL treats NULLs
+// as distinct in a unique index, so a second import into the same mailbox stores a
+// second message instead of replacing the first.
+//
+// A client that retries an import therefore ends up with a copy. That is the
+// honest answer: Email/import has no idempotency key, and losing a message to a
+// guess is worse than keeping two.
+func (s *Store) SaveImportedMessage(ctx context.Context, mailboxID, accountID int32, p mailparse.Parsed) (int32, error) {
+	return s.saveMessage(ctx, mailboxID, accountID, nil, p)
+}
+
+// saveMessage is the one insert both writers use. A nil uid is stored as NULL.
+func (s *Store) saveMessage(ctx context.Context, mailboxID, accountID int32, uid *uint32, p mailparse.Parsed) (int32, error) {
 	p = normalizeUTF8(p)
 
 	to, err := json.Marshal(emptyIfNil(p.To))
@@ -45,6 +71,15 @@ func (s *Store) SaveMessage(ctx context.Context, mailboxID, accountID int32, uid
 	var received any
 	if !p.Date.IsZero() {
 		received = p.Date
+	}
+
+	// A message a client imported has no UID in the folder, and NULL is how the
+	// column says so.
+	var uidValue any
+	uidLabel := "none"
+	if uid != nil {
+		uidValue = *uid
+		uidLabel = fmt.Sprintf("%d", *uid)
 	}
 
 	// preview and preview_key are nullable in the frozen schema (server/db/
@@ -106,13 +141,13 @@ func (s *Store) SaveMessage(ctx context.Context, mailboxID, accountID int32, uid
 			updated_at = now(),
 			synced_at = now()
 		RETURNING id`,
-		mailboxID, accountID, uid, nullIfEmpty(p.MessageID), nullIfEmpty(p.Subject),
+		mailboxID, accountID, uidValue, nullIfEmpty(p.MessageID), nullIfEmpty(p.Subject),
 		nullIfEmpty(p.FromAddress), nullIfEmpty(p.FromName), to, cc, inReply, refs,
 		nullIfEmpty(p.Text), nullIfEmpty(p.HTML), nullIfEmpty(p.BodyHTMLSafe),
 		preview, previewKey, headers, p.Size, p.HasAttachments, received,
 		nullIfEmpty(p.Crypto), nullIfEmpty(p.SignatureState), nullIfEmpty(p.Signer)).Scan(&id)
 	if err != nil {
-		return 0, fmt.Errorf("save message uid %d: %w", uid, err)
+		return 0, fmt.Errorf("save message uid %s: %w", uidLabel, err)
 	}
 
 	// Parts have no natural key, so a replayed page replaces them wholesale. The
@@ -149,12 +184,12 @@ func (s *Store) SaveMessage(ctx context.Context, mailboxID, accountID int32, uid
 		INSERT INTO message_location (mailbox_id, imap_uid, message_id, server_flags)
 		VALUES ($1,$2,$3,'[]'::json)
 		ON CONFLICT (mailbox_id, imap_uid) DO UPDATE SET message_id = EXCLUDED.message_id`,
-		mailboxID, uid, id); err != nil {
+		mailboxID, uidValue, id); err != nil {
 		return 0, fmt.Errorf("save location: %w", err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return 0, fmt.Errorf("commit message uid %d: %w", uid, err)
+		return 0, fmt.Errorf("commit message uid %s: %w", uidLabel, err)
 	}
 	// Counters live on the mailbox row, so Mailbox/get does not aggregate the
 	// table on every request. Recomputed after the message is visible.

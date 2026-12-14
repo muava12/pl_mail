@@ -250,7 +250,14 @@ func (h *Handler) UploadBlob(contentType string, data []byte) string {
 	return strconv.Itoa(int(id))
 }
 
-// DownloadBlob returns the bytes behind a blob id.
+// DownloadBlob returns the bytes behind a blob id, but only when an account this
+// handler answers for owns the upload.
+//
+// The route carries no account of its own (go-jmapserver@v0.1.4 reads
+// /jmap/download/{accountId}/{blobId}/{name} and passes only the blob id), so the
+// answer is scoped to what this handler was built for: the accounts the request's
+// credential proved it owns. A blob id from any other account is reported missing,
+// which is the same answer an id that never existed gets.
 func (h *Handler) DownloadBlob(blobID string) ([]byte, bool) {
 	if h.Blobs == nil {
 		return nil, false
@@ -259,15 +266,54 @@ func (h *Handler) DownloadBlob(blobID string) ([]byte, bool) {
 	if err != nil {
 		return nil, false
 	}
-	path, _, _, err := h.Store.UploadedBlob(context.Background(), int32(id))
-	if err != nil {
-		return nil, false
+	for _, accountID := range h.blobAccounts() {
+		path, _, _, err := h.Store.UploadedBlobForAccount(context.Background(), int32(id), accountID)
+		if err != nil {
+			continue
+		}
+		data, err := h.Blobs.Read(path)
+		if err != nil {
+			return nil, false
+		}
+		return data, true
 	}
-	data, err := h.Blobs.Read(path)
-	if err != nil {
-		return nil, false
+	return nil, false
+}
+
+// blobAccounts is every account a download here may resolve a blob on: the ones
+// this handler advertises, plus the account an upload is filed under.
+func (h *Handler) blobAccounts() []int32 {
+	seen := make(map[int32]bool, len(h.AccountList)+1)
+	ids := make([]int32, 0, len(h.AccountList)+1)
+	for _, account := range h.AccountList {
+		id, err := strconv.ParseInt(string(account.ID), 10, 32)
+		if err != nil || seen[int32(id)] {
+			continue
+		}
+		seen[int32(id)] = true
+		ids = append(ids, int32(id))
 	}
-	return data, true
+	if h.DefaultAccount != 0 && !seen[h.DefaultAccount] {
+		ids = append(ids, h.DefaultAccount)
+	}
+	return ids
+}
+
+// importRefusal is the notCreated entry for a mailbox the import cannot use.
+//
+// A mailbox id this account does not own is forbidden, not a description of what
+// is wrong with it: the client named a folder it cannot see, and the answer must
+// not become a way to learn which ids exist. A malformed id keeps the
+// invalidProperties the parser gave it, because the client can fix that one.
+func importRefusal(err error) map[string]any {
+	var methodErr *MethodError
+	if errors.As(err, &methodErr) {
+		return map[string]any{"type": methodErr.Type, "description": methodErr.Description}
+	}
+	if errors.Is(err, errNoSuchMailbox) {
+		return map[string]any{"type": "forbidden", "description": "mailboxIds names no mailbox of this account."}
+	}
+	return map[string]any{"type": CodeServerFail, "description": "mailboxIds could not be resolved."}
 }
 
 // emailImport turns an uploaded RFC 5322 blob into a stored message.
@@ -289,14 +335,15 @@ func (h *Handler) emailImport(ctx context.Context, accountID int32, args json.Ra
 	created := map[string]any{}
 	notCreated := map[string]any{}
 
-	uid := uint32(0)
 	for tempID, item := range req.Emails {
 		blobID, convErr := strconv.Atoi(item.BlobID)
 		if convErr != nil {
 			notCreated[tempID] = map[string]any{"type": "invalidProperties", "description": "blobId is not an id."}
 			continue
 		}
-		path, _, _, dbErr := h.Store.UploadedBlob(ctx, int32(blobID))
+		// The blob is this account's or nothing: a blobId is a small integer, and
+		// an upload by another account must read as a missing one.
+		path, _, _, dbErr := h.Store.UploadedBlobForAccount(ctx, int32(blobID), accountID)
 		if dbErr != nil {
 			notCreated[tempID] = map[string]any{"type": "invalidProperties", "description": "blobId not found."}
 			continue
@@ -307,18 +354,11 @@ func (h *Handler) emailImport(ctx context.Context, accountID int32, args json.Ra
 			continue
 		}
 
-		mailboxID := int32(0)
-		for raw, on := range item.MailboxIDs {
-			if !on {
-				continue
-			}
-			id, convErr := strconv.Atoi(raw)
-			if convErr == nil {
-				mailboxID = int32(id)
-			}
-		}
-		if mailboxID == 0 {
-			notCreated[tempID] = map[string]any{"type": "invalidProperties", "description": "mailboxIds must name one mailbox."}
+		// The mailbox is resolved through the same rule Email/set uses: a folder
+		// this account does not own is refused, not written into.
+		mailboxID, mailboxErr := h.ownedMailbox(ctx, accountID, item.MailboxIDs)
+		if mailboxErr != nil {
+			notCreated[tempID] = importRefusal(mailboxErr)
 			continue
 		}
 
@@ -329,8 +369,7 @@ func (h *Handler) emailImport(ctx context.Context, accountID int32, args json.Ra
 			notCreated[tempID] = map[string]any{"type": "invalidEmail", "description": "message could not be parsed."}
 			continue
 		}
-		uid++
-		id, saveErr := h.Store.SaveMessage(ctx, mailboxID, accountID, uid, parsed)
+		id, saveErr := h.Store.SaveImportedMessage(ctx, mailboxID, accountID, parsed)
 		if saveErr != nil {
 			notCreated[tempID] = map[string]any{"type": CodeServerFail, "description": saveErr.Error()}
 			continue

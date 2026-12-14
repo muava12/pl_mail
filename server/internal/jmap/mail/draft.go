@@ -16,6 +16,14 @@ import (
 // because the row is not due yet.
 const UndoWindow = 10 * time.Second
 
+// errNoSuchMailbox means the client named a mailbox id this account does not own.
+//
+// It is a sentinel rather than an answer because the two writers answer it
+// differently: Email/set has nowhere to file the draft (invalidProperties), while
+// Email/import must refuse to write into another account's folder at all
+// (forbidden). One resolution, two answers.
+var errNoSuchMailbox = errors.New("mailbox is not in this account")
+
 // A draft is written through two ordinary JMAP methods: Email/set create makes
 // one, Email/set update edits one. The parsers below are pure, so the payload a
 // client sends is checked by a unit test without a database.
@@ -256,6 +264,32 @@ func (h *Handler) draftMailbox(ctx context.Context, accountID int32, named map[s
 		return id, nil
 	}
 
+	target, err := h.ownedMailbox(ctx, accountID, named)
+	if err == nil {
+		return target, nil
+	}
+	var methodErr *MethodError
+	if errors.As(err, &methodErr) {
+		// The ids themselves are malformed, and moveTarget already said how.
+		return 0, methodErr
+	}
+	if errors.Is(err, errNoSuchMailbox) {
+		return 0, &MethodError{
+			Type:        "invalidProperties",
+			Description: "mailboxIds names no mailbox of this account.",
+		}
+	}
+	return 0, unexpected("Email/set", err)
+}
+
+// ownedMailbox resolves the one mailbox a client named to a row this account
+// owns.
+//
+// Both writers go through it. A mailbox id is a small integer a client can type,
+// so the account is part of the lookup rather than a check afterwards: Email/set
+// would otherwise file a draft, and Email/import a whole message, into another
+// person's folder.
+func (h *Handler) ownedMailbox(ctx context.Context, accountID int32, named map[string]bool) (int32, error) {
 	target, err := moveTarget(named)
 	if err != nil {
 		return 0, err
@@ -263,17 +297,14 @@ func (h *Handler) draftMailbox(ctx context.Context, accountID int32, named map[s
 
 	boxes, err := h.Store.Mailboxes(ctx, accountID)
 	if err != nil {
-		return 0, unexpected("Email/set", err)
+		return 0, err
 	}
 	for _, box := range boxes {
 		if box.ID == target {
 			return target, nil
 		}
 	}
-	return 0, &MethodError{
-		Type:        "invalidProperties",
-		Description: "mailboxIds names no mailbox of this account.",
-	}
+	return 0, errNoSuchMailbox
 }
 
 // updateDraft applies the draft half of an Email/set update to a row that is
