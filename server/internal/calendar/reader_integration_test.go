@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/muava12/pl_mail/server/internal/store"
 )
 
 // The unit tests above prove the expansion and the window arithmetic. This file
@@ -28,6 +30,20 @@ func testDSN() string {
 		return dsn
 	}
 	return "postgres://app:app@127.0.0.1:54329/app"
+}
+
+// openTestStore is the read path these tests prove: internal/store against the
+// frozen tables, with its own pool for the fixtures. A database that does not
+// answer skips the file rather than failing it, which is how this file has always
+// behaved.
+func openTestStore(t *testing.T) *store.Store {
+	t.Helper()
+	st, err := store.Open(context.Background(), testDSN())
+	if err != nil {
+		t.Skipf("no database: %v", err)
+	}
+	t.Cleanup(st.Close)
+	return st
 }
 
 // fixture is one user, one account and one calendar in the frozen schema. Cleanup
@@ -96,17 +112,11 @@ func insertEvent(t *testing.T, pool *pgxpool.Pool, userID, calendarID int32, see
 
 func TestWindowReadAnswersFromTheFrozenTables(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testDSN())
-	if err != nil {
-		t.Fatalf("open pool: %v", err)
-	}
-	defer pool.Close()
-	if err := pool.Ping(ctx); err != nil {
-		t.Skipf("no database: %v", err)
-	}
+	st := openTestStore(t)
+	pool := st.DB()
 
 	userID, accountID, calendarID := fixture(t, pool)
-	reader := NewReader(pool)
+	reader := NewReader(st)
 
 	// The account-to-user hop the JMAP methods depend on.
 	gotUser, err := reader.UserOfAccount(ctx, accountID)
@@ -208,17 +218,11 @@ func TestWindowReadAnswersFromTheFrozenTables(t *testing.T) {
 // instance and must not duplicate the expansion.
 func TestStoredOccurrenceRowsOverrideTheExpansion(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testDSN())
-	if err != nil {
-		t.Fatalf("open pool: %v", err)
-	}
-	defer pool.Close()
-	if err := pool.Ping(ctx); err != nil {
-		t.Skipf("no database: %v", err)
-	}
+	st := openTestStore(t)
+	pool := st.DB()
 
 	userID, _, calendarID := fixture(t, pool)
-	reader := NewReader(pool)
+	reader := NewReader(st)
 
 	start := time.Date(2026, time.March, 2, 9, 0, 0, 0, time.UTC)
 	series := insertEvent(t, pool, userID, calendarID, seedEvent{
@@ -288,17 +292,11 @@ func TestStoredOccurrenceRowsOverrideTheExpansion(t *testing.T) {
 // yet, so the honest state is the empty one.
 func TestStateIsTheEmptyChangeLog(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testDSN())
-	if err != nil {
-		t.Fatalf("open pool: %v", err)
-	}
-	defer pool.Close()
-	if err := pool.Ping(ctx); err != nil {
-		t.Skipf("no database: %v", err)
-	}
+	st := openTestStore(t)
+	pool := st.DB()
 
 	userID, _, _ := fixture(t, pool)
-	state, err := NewReader(pool).State(ctx, userID)
+	state, err := NewReader(st).State(ctx, userID)
 	if err != nil {
 		t.Fatalf("State: %v", err)
 	}

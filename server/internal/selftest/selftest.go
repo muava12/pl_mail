@@ -126,7 +126,7 @@ const DefaultTimeout = 15 * time.Second
 type Options struct {
 	// Source reads the accounts. Nil answers one failed database row.
 	Source Source
-	// Queue reads the send queue. main wires it to admin.LoadQueue, so the two
+	// Queue reads the send queue. main wires it to store.LoadQueue, so the two
 	// screens cannot disagree about which rows are waiting.
 	Queue func(ctx context.Context) (Queue, error)
 	// Push is the number of connected push clients. Nil reads as zero, which is

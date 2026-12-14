@@ -30,21 +30,21 @@ func report() selftest.Report {
 func TestTheSelfTestRouteIsBehindTheAdminRole(t *testing.T) {
 	sessions := auth.NewSessions([32]byte{7, 8, 9})
 	cases := []struct {
-		name   string
-		cookie bool
-		roles  string
-		want   int
+		name     string
+		cookie   bool
+		operator bool
+		want     int
 	}{
-		{name: "no session at all", cookie: false, roles: `["ROLE_ADMIN"]`, want: http.StatusUnauthorized},
-		{name: "a signed-in person", cookie: true, roles: `["ROLE_USER"]`, want: http.StatusForbidden},
-		{name: "an operator", cookie: true, roles: `["ROLE_USER","ROLE_ADMIN"]`, want: http.StatusOK},
+		{name: "no session at all", cookie: false, operator: true, want: http.StatusUnauthorized},
+		{name: "a signed-in person", cookie: true, operator: false, want: http.StatusForbidden},
+		{name: "an operator", cookie: true, operator: true, want: http.StatusOK},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			mux := http.NewServeMux()
 			(&Handler{
-				Source:   fakeSource{row: fakeRow{roles: tc.roles}},
+				Source:   fakeSource{operator: tc.operator},
 				Sessions: sessions,
 				SelfTest: func(context.Context) selftest.Report { return report() },
 			}).Register(mux)
@@ -82,7 +82,7 @@ func TestTheSelfTestRouteSaysSoWhenNothingIsWired(t *testing.T) {
 	sessions := auth.NewSessions([32]byte{1, 1, 1})
 	mux := http.NewServeMux()
 	(&Handler{
-		Source:   fakeSource{row: fakeRow{roles: `["ROLE_ADMIN"]`}},
+		Source:   fakeSource{operator: true},
 		Sessions: sessions,
 	}).Register(mux)
 

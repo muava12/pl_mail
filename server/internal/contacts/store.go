@@ -6,8 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/muava12/pl_mail/server/internal/store"
 )
 
 // Book names one address book to import into. The book is identified by
@@ -46,18 +45,27 @@ type ImportResult struct {
 	Duplicates []Duplicate `json:"duplicates"`
 }
 
+// ImportStore is the persistence this package writes: the contact family of the
+// frozen schema, written by internal/store. It is an interface so the package
+// keeps no driver import and a test can drive the import over a narrow fake.
+type ImportStore interface {
+	ImportContacts(ctx context.Context, book store.ContactBook, cards []store.ContactCard) (store.ContactImportResult, error)
+}
+
 // Importer writes cards into the frozen contact tables.
 type Importer struct {
-	Pool *pgxpool.Pool
+	store ImportStore
 }
+
+// NewImporter wraps a store.
+func NewImporter(s ImportStore) *Importer { return &Importer{store: s} }
 
 // Import writes the cards into the book and reports what changed.
 //
-// Idempotency comes from the schema, not from a diff: uniq_contacts_contact_book_uid
-// makes (address_book_id, uid) the identity of a contact, and a card whose vCard
-// bytes equal the stored ones is left untouched. The emails of one contact are
-// reconciled against the card in the same transaction, so a card that lost an
-// address loses the row.
+// The book, its cards, their addresses and the duplicate report are one
+// transaction in internal/store. What this type adds is what the schema cannot
+// know: which objects are cards at all, and which of them has no identity to
+// write under.
 func (im *Importer) Import(ctx context.Context, book Book, resources []Resource) (ImportResult, error) {
 	if book.Owner == 0 {
 		return ImportResult{}, errors.New("contacts: import needs an owner")
@@ -66,256 +74,72 @@ func (im *Importer) Import(ctx context.Context, book Book, resources []Resource)
 		return ImportResult{}, errors.New("contacts: import needs the book's remote id")
 	}
 
-	tx, err := im.Pool.Begin(ctx)
-	if err != nil {
-		return ImportResult{}, fmt.Errorf("contacts: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	bookID, err := ensureBook(ctx, tx, book)
-	if err != nil {
-		return ImportResult{}, err
-	}
-	result := ImportResult{BookID: bookID, Skipped: []string{}}
-
 	// A card the parser cannot read joins the same report as a card the database
 	// refuses, so one answer says everything the import could not take.
 	cards, unreadable := Cards(resources)
-	result.Skipped = append(result.Skipped, unreadable...)
+	result := ImportResult{Skipped: append([]string{}, unreadable...)}
 
+	// A card with no UID is the ordinary case nothing in the schema can hold: the
+	// identity of a contact is (address_book_id, uid). It is refused here, before
+	// the transaction opens.
+	ready := make([]store.ContactCard, 0, len(cards))
 	for _, card := range cards {
-		changed, err := writeCard(ctx, tx, bookID, book.Owner, card)
-		if err != nil {
-			// One bad card must not cost the other cards of the book. A card with no
-			// UID is the ordinary case: nothing in the schema can hold it.
-			result.Skipped = append(result.Skipped, fmt.Sprintf("%s: %v", card.DisplayName, err))
+		if strings.TrimSpace(card.UID) == "" {
+			result.Skipped = append(result.Skipped, fmt.Sprintf("%s: %v", card.DisplayName, ErrNoUID))
 			continue
 		}
-		switch changed {
-		case cardAdded:
-			result.Added++
-		case cardUpdated:
-			result.Updated++
-		default:
-			result.Unchanged++
-		}
+		ready = append(ready, contactCardOf(card))
 	}
 
-	// The book's own sync stamp, so a later pass can read how it went without
-	// parsing the report.
-	if _, err := tx.Exec(ctx, `
-		UPDATE address_book SET last_synced_at = now(), last_sync_error = NULL, updated_at = now()
-		WHERE id = $1`, bookID); err != nil {
-		return ImportResult{}, fmt.Errorf("contacts: stamp book: %w", err)
-	}
-
-	duplicates, err := duplicates(ctx, tx, book.Owner)
+	written, err := im.store.ImportContacts(ctx, store.ContactBook{
+		Owner:     book.Owner,
+		RemoteID:  book.RemoteID,
+		Name:      book.Name,
+		AccountID: book.AccountID,
+	}, ready)
 	if err != nil {
 		return ImportResult{}, err
 	}
-	result.Duplicates = duplicates
 
-	if err := tx.Commit(ctx); err != nil {
-		return ImportResult{}, fmt.Errorf("contacts: commit: %w", err)
+	result.BookID = written.BookID
+	result.Added, result.Updated, result.Unchanged = written.Added, written.Updated, written.Unchanged
+	for _, dup := range written.Duplicates {
+		result.Duplicates = append(result.Duplicates, duplicateOf(dup))
 	}
 	return result, nil
 }
 
-// ensureBook finds or creates the address book row and returns its id.
-func ensureBook(ctx context.Context, tx pgx.Tx, book Book) (int32, error) {
-	name := strings.TrimSpace(book.Name)
-	if name == "" {
-		name = book.RemoteID
+// contactCardOf is one parsed card as the row it becomes. The columns the row
+// does not name stay out: nothing else is parsed, so nothing else is written.
+func contactCardOf(card Card) store.ContactCard {
+	out := store.ContactCard{
+		UID:         card.UID,
+		DisplayName: card.DisplayName,
+		GivenName:   card.GivenName,
+		FamilyName:  card.FamilyName,
+		MiddleName:  card.MiddleName,
+		NamePrefix:  card.NamePrefix,
+		NameSuffix:  card.NameSuffix,
+		Nickname:    card.Nickname,
+		Company:     card.Company,
+		Department:  card.Department,
+		JobTitle:    card.JobTitle,
+		Href:        card.Href,
+		ETag:        card.ETag,
+		Raw:         card.Raw,
 	}
-	if len(name) > 120 {
-		name = name[:120] // the column is varchar(120)
+	out.Emails = make([]store.ContactEmail, 0, len(card.Emails))
+	for _, e := range card.Emails {
+		out.Emails = append(out.Emails, store.ContactEmail{Address: e.Address, Label: e.Label, Primary: e.Primary})
 	}
-
-	var id int32
-	err := tx.QueryRow(ctx, `
-		SELECT id FROM address_book WHERE usr_id = $1 AND remote_id = $2
-		ORDER BY id LIMIT 1`, book.Owner, book.RemoteID).Scan(&id)
-	switch {
-	case err == nil:
-		if _, err := tx.Exec(ctx, `
-			UPDATE address_book SET name = $2, updated_at = now() WHERE id = $1`, id, name); err != nil {
-			return 0, fmt.Errorf("contacts: update book: %w", err)
-		}
-		return id, nil
-	case !errors.Is(err, pgx.ErrNoRows):
-		return 0, fmt.Errorf("contacts: find book: %w", err)
-	}
-
-	// The two unique indexes over address_book are both account-scoped, so a book
-	// with no account has no constraint to trip over. An import per user runs on
-	// one worker, so the select-then-insert above is not a race in practice; the
-	// row it might duplicate would still be one book per import.
-	err = tx.QueryRow(ctx, `
-		INSERT INTO address_book (remote_id, name, created_at, updated_at, usr_id, account_id)
-		VALUES ($1, $2, now(), now(), $3, $4)
-		RETURNING id`, book.RemoteID, name, book.Owner, book.AccountID).Scan(&id)
-	if err != nil {
-		return 0, fmt.Errorf("contacts: create book: %w", err)
-	}
-	return id, nil
+	return out
 }
 
-type change int
-
-const (
-	cardUnchanged change = iota
-	cardAdded
-	cardUpdated
-)
-
-// writeCard reconciles one card with its row and answers what it did.
-func writeCard(ctx context.Context, tx pgx.Tx, bookID, owner int32, card Card) (change, error) {
-	if strings.TrimSpace(card.UID) == "" {
-		return cardUnchanged, ErrNoUID
+// duplicateOf is one reported duplicate as the answer names it.
+func duplicateOf(dup store.ContactDuplicate) Duplicate {
+	out := Duplicate{Email: dup.Email}
+	for _, c := range dup.Contacts {
+		out.Contacts = append(out.Contacts, Suggestion{ContactID: c.ContactID, Name: c.Name, Email: c.Email})
 	}
-
-	var id int32
-	var stored *string
-	err := tx.QueryRow(ctx, `
-		SELECT id, vcard FROM contacts_contact
-		WHERE address_book_id = $1 AND uid = $2 FOR UPDATE`, bookID, card.UID).Scan(&id, &stored)
-
-	added := errors.Is(err, pgx.ErrNoRows)
-	if err != nil && !added {
-		return cardUnchanged, fmt.Errorf("find contact: %w", err)
-	}
-
-	if added {
-		err = tx.QueryRow(ctx, `
-			INSERT INTO contacts_contact (
-				uid, href, etag, vcard, sync_state, display_name,
-				given_name, family_name, middle_name, name_prefix, name_suffix,
-				nickname, company, department, job_title,
-				tags, source, created_at, updated_at, usr_id, address_book_id)
-			VALUES ($1,$2,$3,$4,'clean',$5,
-				$6,$7,$8,$9,$10,
-				$11,$12,$13,$14,
-				'[]'::json,'carddav',now(),now(),$15,$16)
-			RETURNING id`,
-			card.UID, card.Href, card.ETag, card.Raw, card.DisplayName,
-			nullText(card.GivenName), nullText(card.FamilyName), nullText(card.MiddleName),
-			nullText(card.NamePrefix), nullText(card.NameSuffix),
-			nullText(card.Nickname), nullText(card.Company), nullText(card.Department),
-			nullText(card.JobTitle), owner, bookID).Scan(&id)
-		if err != nil {
-			return cardUnchanged, fmt.Errorf("insert contact: %w", err)
-		}
-	} else if stored != nil && *stored == card.Raw {
-		// The bytes are the same, so every projection of them already agrees with
-		// the row. This is what makes a second import write nothing.
-		return cardUnchanged, nil
-	} else {
-		if _, err := tx.Exec(ctx, `
-			UPDATE contacts_contact SET
-				href = $2, etag = $3, vcard = $4, display_name = $5,
-				given_name = $6, family_name = $7, middle_name = $8,
-				name_prefix = $9, name_suffix = $10, nickname = $11,
-				company = $12, department = $13, job_title = $14,
-				sync_state = 'clean', updated_at = now()
-			WHERE id = $1`,
-			id, card.Href, card.ETag, card.Raw, card.DisplayName,
-			nullText(card.GivenName), nullText(card.FamilyName), nullText(card.MiddleName),
-			nullText(card.NamePrefix), nullText(card.NameSuffix), nullText(card.Nickname),
-			nullText(card.Company), nullText(card.Department), nullText(card.JobTitle),
-		); err != nil {
-			return cardUnchanged, fmt.Errorf("update contact: %w", err)
-		}
-	}
-
-	if err := writeEmails(ctx, tx, id, card.Emails); err != nil {
-		return cardUnchanged, err
-	}
-	if added {
-		return cardAdded, nil
-	}
-	return cardUpdated, nil
-}
-
-// writeEmails makes the contact's email rows equal to the card's addresses.
-// Emails dropped from the card are deleted; the rest are upserted on the schema's
-// own (contact_id, email) unique index.
-func writeEmails(ctx context.Context, tx pgx.Tx, contactID int32, emails []Email) error {
-	kept := make([]string, 0, len(emails))
-	for _, e := range emails {
-		kept = append(kept, e.Address)
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO contacts_contact_email (email, label, is_primary, created_at, updated_at, contact_id)
-			VALUES ($1, $2, $3, now(), now(), $4)
-			ON CONFLICT (contact_id, email) DO UPDATE SET
-				label = EXCLUDED.label,
-				is_primary = EXCLUDED.is_primary,
-				updated_at = now()`,
-			e.Address, e.Label, e.Primary, contactID); err != nil {
-			return fmt.Errorf("upsert email %s: %w", e.Address, err)
-		}
-	}
-
-	// email is varchar(320); a card may hold more addresses than kept, and length()
-	// keeps the comparison inside the column's own type.
-	if _, err := tx.Exec(ctx, `
-		DELETE FROM contacts_contact_email
-		WHERE contact_id = $1 AND NOT (email = ANY($2))`, contactID, kept); err != nil {
-		return fmt.Errorf("drop stale emails: %w", err)
-	}
-	return nil
-}
-
-// duplicates reports every email that more than one live contact of this user
-// holds. The same rule the reference applies: report, never merge.
-func duplicates(ctx context.Context, tx pgx.Tx, owner int32) ([]Duplicate, error) {
-	rows, err := tx.Query(ctx, `
-		SELECT lower(e.email), c.id, c.display_name
-		FROM contacts_contact_email e
-		JOIN contacts_contact c ON c.id = e.contact_id
-		WHERE c.usr_id = $1
-		  AND c.trashed_at IS NULL
-		  AND lower(e.email) IN (
-			SELECT lower(x.email)
-			FROM contacts_contact_email x
-			JOIN contacts_contact y ON y.id = x.contact_id
-			WHERE y.usr_id = $1 AND y.trashed_at IS NULL
-			GROUP BY lower(x.email)
-			HAVING count(DISTINCT x.contact_id) > 1)
-		ORDER BY lower(e.email), c.id`, owner)
-	if err != nil {
-		return nil, fmt.Errorf("contacts: find duplicates: %w", err)
-	}
-	defer rows.Close()
-
-	var out []Duplicate
-	byEmail := map[string]int{}
-	for rows.Next() {
-		var email, name string
-		var id int32
-		if err := rows.Scan(&email, &id, &name); err != nil {
-			return nil, fmt.Errorf("contacts: read duplicate: %w", err)
-		}
-		at, seen := byEmail[email]
-		if !seen {
-			out = append(out, Duplicate{Email: email})
-			at = len(out) - 1
-			byEmail[email] = at
-		}
-		out[at].Contacts = append(out[at].Contacts, Suggestion{ContactID: id, Name: name, Email: email})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("contacts: read duplicates: %w", err)
-	}
-	return out, nil
-}
-
-// nullText keeps an absent column NULL rather than "". The frozen schema allows
-// both; an empty string and a missing value mean different things to a JMAP
-// client that reads the contact back.
-func nullText(s string) *string {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return nil
-	}
-	return &s
+	return out
 }

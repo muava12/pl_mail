@@ -293,7 +293,7 @@ func buildMux(ctx context.Context, addr string, ui *webui.Handler) (*http.ServeM
 	// The mail and calendar handlers answer for the accounts one request proved
 	// it owns, so they are built per request rather than once at boot.
 	mail := &mailSurface{Store: st, Blobs: blobs, Notify: hub.Notify}
-	calendars := calendar.NewReader(st.DB())
+	calendars := calendar.NewReader(st)
 	surface := &jmapSurface{
 		st:        st,
 		svc:       authService,
@@ -496,7 +496,7 @@ func buildMux(ctx context.Context, addr string, ui *webui.Handler) (*http.ServeM
 	// browser holds no app password, so the JMAP surface cannot be its source.
 	// The query is scoped to the signed-in person, never to the default account.
 	mux.HandleFunc("GET /api/contacts/autocomplete", guard(func(w http.ResponseWriter, r *http.Request, user auth.User) {
-		handleContactAutocomplete(&contacts.Reader{Pool: st.DB()}, user)(w, r)
+		handleContactAutocomplete(contacts.NewReader(st), user)(w, r)
 	}))
 	// The operator screen reads what the whole instance is doing, so it asks a
 	// second question after the session: does this user carry ROLE_ADMIN? The
@@ -513,7 +513,7 @@ func buildMux(ctx context.Context, addr string, ui *webui.Handler) (*http.ServeM
 			// at with the api_token rows this process authenticates against (#181).
 			AppPasswordFile: os.Getenv("PLMAIL_APP_PASSWORD_FILE"),
 			Queue: func(ctx context.Context) (selftest.Queue, error) {
-				queue, err := admin.LoadQueue(ctx, st.DB())
+				queue, err := st.LoadQueue(ctx, admin.RecentLimit)
 				if err != nil {
 					return selftest.Queue{}, err
 				}
@@ -524,7 +524,7 @@ func buildMux(ctx context.Context, addr string, ui *webui.Handler) (*http.ServeM
 			},
 		})
 	}
-	(&admin.Handler{Source: st.DB(), Sessions: sessions, Logs: logs, Push: push, SelfTest: selfTest}).Register(mux)
+	(&admin.Handler{Source: st, Sessions: sessions, Logs: logs, Push: push, SelfTest: selfTest}).Register(mux)
 	registerWebRoutes(mux, ui)
 	return mux, nil
 }
@@ -1191,7 +1191,7 @@ func contactsImport(args []string) {
 		log.Fatalf("contacts-import: %v", err)
 	}
 
-	importer := &contacts.Importer{Pool: st.DB()}
+	importer := contacts.NewImporter(st)
 	result, err := importer.Import(ctx, contacts.Book{
 		Owner:    int32(*userID),
 		RemoteID: *bookURL,

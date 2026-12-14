@@ -147,7 +147,7 @@ func TestTheQueueViewCountsTheRowsTheWorkerWouldTake(t *testing.T) {
 	clearLeftovers(t, s.DB())
 	op := newOperator(t, s.DB(), `["ROLE_USER","ROLE_ADMIN"]`)
 
-	before, err := LoadQueue(ctx, s.DB())
+	before, err := s.LoadQueue(ctx, RecentLimit)
 	if err != nil {
 		t.Fatalf("queue before: %v", err)
 	}
@@ -164,7 +164,7 @@ func TestTheQueueViewCountsTheRowsTheWorkerWouldTake(t *testing.T) {
 		t.Fatalf("cancel: %v", err)
 	}
 
-	after, err := LoadQueue(ctx, s.DB())
+	after, err := s.LoadQueue(ctx, RecentLimit)
 	if err != nil {
 		t.Fatalf("queue after: %v", err)
 	}
@@ -213,7 +213,7 @@ func TestTheRouteAnswersTheQueueToAnOperatorAndRefusesEveryoneElse(t *testing.T)
 
 	sessions := auth.NewSessions([32]byte{7, 7, 7})
 	mux := http.NewServeMux()
-	(&Handler{Source: s.DB(), Sessions: sessions, Logs: NewRing(10), Push: NewPush()}).Register(mux)
+	(&Handler{Source: s, Sessions: sessions, Logs: NewRing(10), Push: NewPush()}).Register(mux)
 
 	fetch := func(cookie *http.Cookie) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, "/api/admin/queue", nil)
@@ -241,7 +241,7 @@ func TestTheRouteAnswersTheQueueToAnOperatorAndRefusesEveryoneElse(t *testing.T)
 	if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil {
 		t.Fatalf("decode queue: %v", err)
 	}
-	direct, err := LoadQueue(ctx, s.DB())
+	direct, err := s.LoadQueue(ctx, RecentLimit)
 	if err != nil {
 		t.Fatalf("queue: %v", err)
 	}
