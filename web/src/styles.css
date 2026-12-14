@@ -537,7 +537,11 @@ button {
   color: var(--ink-muted);
 }
 
-.side-section h2 {
+/* The section's name. A span, not a heading: the reference's sidebar has no
+   headings, and an h2 here makes every screen's outline start with the sidebar
+   instead of with the screen (docs/port/ui-parity.md). */
+.side-section .side-heading {
+  display: inline-block;
   margin: 0;
   font-size: 11px;
   font-weight: 600;
@@ -621,6 +625,20 @@ button {
   height: 40px;
   padding: 0 10px;
   border-bottom: 1px solid var(--border);
+}
+
+/* The search line under the list toolbar, from the reference: a strip with the
+   query in the accent, drawn only while a search is running. */
+.list-title {
+  margin: 0;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .check {
@@ -936,8 +954,11 @@ button {
 }
 
 .calendar-date {
-  margin-left: 6px;
+  /* An h2 that has to read as the toolbar's label, not as a section title: the
+     margin and the weight are the reference's, the size is the toolbar's. */
+  margin: 0 0 0 6px;
   font-size: 13.5px;
+  font-weight: 500;
 }
 
 .btn-add {

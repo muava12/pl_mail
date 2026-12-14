@@ -71,6 +71,14 @@ export function MailList({ rows = [], empty = 'No messages in this tab.', now, h
           <Icons.Ellipsis size={15} />
         </button>
       </div>
+      {/* The line the reference draws under the toolbar while a search runs:
+          "Search results <query>" (templates/search/search.html.twig:21). It is
+          a heading, not a label, because it is what the screen is about. */}
+      {query.trim() === '' ? null : (
+        <h2 className="list-title">
+          Search results <span className="list-title-query">{query.trim()}</span>
+        </h2>
+      )}
       <div className="list-body">
         {query.trim() !== '' ? (
           <SearchResults query={query} />
