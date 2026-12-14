@@ -29,22 +29,23 @@ Without it the command always exits 0 unless a screen cannot be loaded at all, b
 | --- | --- | --- | --- | --- | --- |
 | login | `/login` | `/` | 1% [php](shots/ui/login-desktop-php.png) [go](shots/ui/login-desktop-go.png) | 2.7% [php](shots/ui/login-mobile-php.png) [go](shots/ui/login-mobile-go.png) | 2 fail |
 | inbox | `/mail/inbox` | `/` | 2.5% [php](shots/ui/inbox-desktop-php.png) [go](shots/ui/inbox-desktop-go.png) | 3.7% [php](shots/ui/inbox-mobile-php.png) [go](shots/ui/inbox-mobile-go.png) | 6 fail |
-| folder-sidebar | `/mail/archive` | `/` | 2.6% [php](shots/ui/folder-sidebar-desktop-php.png) [go](shots/ui/folder-sidebar-desktop-go.png) | 3.7% [php](shots/ui/folder-sidebar-mobile-php.png) [go](shots/ui/folder-sidebar-mobile-go.png) | 8 fail |
+| folder-sidebar | `/mail/archive` | `/` | 2.5% [php](shots/ui/folder-sidebar-desktop-php.png) [go](shots/ui/folder-sidebar-desktop-go.png) | 3.7% [php](shots/ui/folder-sidebar-mobile-php.png) [go](shots/ui/folder-sidebar-mobile-go.png) | 8 fail |
 | thread | `/mail/thread/1` | `/threads/1` | unchecked | unchecked | pass |
 | compose | `/compose/new` | `/` | unchecked | unchecked | pass |
-| search | `/mail/search?q=invoice` | `/?q=invoice` | 2.6% [php](shots/ui/search-desktop-php.png) [go](shots/ui/search-desktop-go.png) | unchecked | 3 fail |
-| settings-home | `/settings` | `/settings` | 4.2% [php](shots/ui/settings-home-desktop-php.png) [go](shots/ui/settings-home-desktop-go.png) | 6% [php](shots/ui/settings-home-mobile-php.png) [go](shots/ui/settings-home-mobile-go.png) | 4 fail |
+| search | `/mail/search?q=invoice` | `/?q=invoice` | 2.7% [php](shots/ui/search-desktop-php.png) [go](shots/ui/search-desktop-go.png) | unchecked | 3 fail |
+| settings-home | `/settings` | `/settings` | 4.9% [php](shots/ui/settings-home-desktop-php.png) [go](shots/ui/settings-home-desktop-go.png) | 8.2% [php](shots/ui/settings-home-mobile-php.png) [go](shots/ui/settings-home-mobile-go.png) | 2 fail |
+| settings-profile | `/settings/profile` | `/settings/profile` | 4.9% [php](shots/ui/settings-profile-desktop-php.png) [go](shots/ui/settings-profile-desktop-go.png) | 8.2% [php](shots/ui/settings-profile-mobile-php.png) [go](shots/ui/settings-profile-mobile-go.png) | 2 fail |
 | settings-security | `/settings/security` | `/settings/security` | 5.9% [php](shots/ui/settings-security-desktop-php.png) [go](shots/ui/settings-security-desktop-go.png) | 9.6% [php](shots/ui/settings-security-mobile-php.png) [go](shots/ui/settings-security-mobile-go.png) | 2 fail |
 | settings-app-passwords | `/settings/app-passwords` | `/settings/app-passwords` | 7% [php](shots/ui/settings-app-passwords-desktop-php.png) [go](shots/ui/settings-app-passwords-desktop-go.png) | 11.9% [php](shots/ui/settings-app-passwords-mobile-php.png) [go](shots/ui/settings-app-passwords-mobile-go.png) | 2 fail |
 | settings-encryption | `/settings/encryption` | `/settings/encryption` | 85.4% [php](shots/ui/settings-encryption-desktop-php.png) [go](shots/ui/settings-encryption-desktop-go.png) | 65.6% [php](shots/ui/settings-encryption-mobile-php.png) [go](shots/ui/settings-encryption-mobile-go.png) | 4 fail |
-| settings-appearance | `/settings/appearance` | `/settings/appearance` | 5.1% [php](shots/ui/settings-appearance-desktop-php.png) [go](shots/ui/settings-appearance-desktop-go.png) | 9.1% [php](shots/ui/settings-appearance-mobile-php.png) [go](shots/ui/settings-appearance-mobile-go.png) | 4 fail |
+| settings-appearance | `/settings/appearance` | `/settings/appearance` | 4.4% [php](shots/ui/settings-appearance-desktop-php.png) [go](shots/ui/settings-appearance-desktop-go.png) | 9.1% [php](shots/ui/settings-appearance-mobile-php.png) [go](shots/ui/settings-appearance-mobile-go.png) | 4 fail |
 | settings-accounts | `/settings/accounts` | `/settings/accounts` | 6.4% [php](shots/ui/settings-accounts-desktop-php.png) [go](shots/ui/settings-accounts-desktop-go.png) | 10.6% [php](shots/ui/settings-accounts-mobile-php.png) [go](shots/ui/settings-accounts-mobile-go.png) | 2 fail |
 | settings-filters | `/settings/filters` | `/settings/filters` | 3.8% [php](shots/ui/settings-filters-desktop-php.png) [go](shots/ui/settings-filters-desktop-go.png) | 4.9% [php](shots/ui/settings-filters-mobile-php.png) [go](shots/ui/settings-filters-mobile-go.png) | 2 fail |
 | settings-signature | `/settings/signature` | `/settings/signature` | 3.5% [php](shots/ui/settings-signature-desktop-php.png) [go](shots/ui/settings-signature-desktop-go.png) | 5.5% [php](shots/ui/settings-signature-mobile-php.png) [go](shots/ui/settings-signature-mobile-go.png) | 2 fail |
-| settings-vacation | `/settings/vacation` | `/settings/vacation` | 3.2% [php](shots/ui/settings-vacation-desktop-php.png) [go](shots/ui/settings-vacation-desktop-go.png) | 8.2% [php](shots/ui/settings-vacation-mobile-php.png) [go](shots/ui/settings-vacation-mobile-go.png) | 8 fail |
+| settings-vacation | `/settings/vacation` | `/settings/vacation` | 3.2% [php](shots/ui/settings-vacation-desktop-php.png) [go](shots/ui/settings-vacation-desktop-go.png) | 8.1% [php](shots/ui/settings-vacation-mobile-php.png) [go](shots/ui/settings-vacation-mobile-go.png) | 8 fail |
 | settings-ai | `/settings/ai` | `/settings/ai` | 4.7% [php](shots/ui/settings-ai-desktop-php.png) [go](shots/ui/settings-ai-desktop-go.png) | 7.6% [php](shots/ui/settings-ai-mobile-php.png) [go](shots/ui/settings-ai-mobile-go.png) | 4 fail |
 | settings-integrations | `/settings/integrations` | `/settings/integrations` | 4.9% [php](shots/ui/settings-integrations-desktop-php.png) [go](shots/ui/settings-integrations-desktop-go.png) | 6.8% [php](shots/ui/settings-integrations-mobile-php.png) [go](shots/ui/settings-integrations-mobile-go.png) | 4 fail |
-| admin | `/admin` | `/admin` | 4.1% [php](shots/ui/admin-desktop-php.png) [go](shots/ui/admin-desktop-go.png) | 6.1% [php](shots/ui/admin-mobile-php.png) [go](shots/ui/admin-mobile-go.png) | 8 fail |
+| admin | `/admin` | `/admin` | 4% [php](shots/ui/admin-desktop-php.png) [go](shots/ui/admin-desktop-go.png) | 6.1% [php](shots/ui/admin-mobile-php.png) [go](shots/ui/admin-mobile-go.png) | 8 fail |
 
 A screen marked unchecked could not be compared: the reason is in the next section. No number is
 guessed for it.
@@ -63,17 +64,18 @@ The diff is cut into a 3x4 grid; the three worst cells per screen are named here
 | --- | --- |
 | login | desktop: middle centre 9.6%, upper centre 7.1%, lower centre 0.0% · mobile: upper left 10.5%, middle centre 8.7%, middle left 8.2% |
 | inbox | desktop: top left 19.5%, top right 10.2%, top centre 4.6% · mobile: top left 37.6%, top centre 8.7%, top right 8.5% |
-| folder-sidebar | desktop: top left 19.7%, top right 10.2%, top centre 4.5% · mobile: top left 37.5%, top centre 8.7%, top right 8.5% |
+| folder-sidebar | desktop: top left 19.5%, top right 9.5%, top centre 4.4% · mobile: top left 37.5%, top centre 8.7%, top right 8.5% |
 | search | desktop: top left 21.2%, top right 10.2%, top centre 3.6% |
-| settings-home | desktop: top left 21.1%, middle centre 8.4%, upper left 8.0% · mobile: top left 28.2%, upper left 12.1%, lower left 11.9% |
+| settings-home | desktop: top left 21.1%, middle centre 14.0%, upper left 8.0% · mobile: top left 28.2%, lower left 26.6%, middle left 17.8% |
+| settings-profile | desktop: top left 21.1%, middle centre 14.0%, upper left 8.0% · mobile: top left 28.2%, lower left 26.6%, middle left 17.8% |
 | settings-security | desktop: top left 21.1%, lower centre 20.2%, middle centre 15.6% · mobile: top left 28.2%, lower centre 26.6%, lower left 25.8% |
 | settings-app-passwords | desktop: top left 21.1%, upper right 17.3%, middle centre 15.6% · mobile: middle left 28.9%, top left 28.2%, middle centre 28.0% |
 | settings-encryption | desktop: top centre 100.0%, lower left 99.9%, lower right 99.7% · mobile: lower right 100.0%, top centre 99.9%, top right 98.3% |
-| settings-appearance | desktop: top left 21.1%, upper centre 10.4%, upper right 9.5% · mobile: top left 28.3%, middle left 25.2%, middle centre 25.2% |
+| settings-appearance | desktop: top left 20.9%, middle left 11.1%, upper left 9.8% · mobile: top left 28.3%, middle left 25.2%, middle centre 25.2% |
 | settings-accounts | desktop: top left 21.1%, upper centre 14.8%, upper right 12.8% · mobile: top left 28.3%, middle centre 23.6%, middle left 20.8% |
 | settings-filters | desktop: top left 21.1%, upper left 8.9%, top right 7.7% · mobile: top left 28.2%, upper right 12.8%, upper left 8.1% |
 | settings-signature | desktop: top left 21.1%, upper left 8.6%, top right 7.7% · mobile: top left 28.3%, upper left 10.3%, upper centre 9.3% |
-| settings-vacation | desktop: middle centre 15.9%, top left 11.9%, upper centre 7.7% · mobile: middle centre 26.9%, top left 23.4%, upper centre 21.1% |
+| settings-vacation | desktop: middle centre 15.9%, top left 11.9%, upper centre 7.7% · mobile: middle centre 27.0%, top left 23.4%, upper centre 19.9% |
 | settings-ai | desktop: top left 21.1%, upper centre 12.1%, middle centre 9.6% · mobile: top left 28.3%, middle centre 16.0%, lower centre 15.6% |
 | settings-integrations | desktop: top left 21.1%, lower centre 13.6%, upper centre 10.8% · mobile: top left 28.4%, middle left 19.5%, middle centre 18.4% |
 | admin | desktop: top left 21.6%, top right 9.7%, upper centre 9.1% · mobile: top left 27.3%, lower left 19.3%, lower centre 12.4% |
@@ -98,7 +100,6 @@ untitled: worth knowing, not a broken screen.
 | inbox | - **headings the port adds**: h2 Dec 10<br>- **top heading**: reference none / port none |
 | folder-sidebar | - **headings the port adds**: h2 Dec 10 |
 | search | - **headings the port adds**: h2 Dec 10 |
-| settings-home | - **headings the port adds**: h2 Profile |
 | settings-encryption | - **headings the port adds**: h3 Import a recipient's key |
 | settings-vacation | - **headings the port adds**: h1 Settings; h2 Vacation responder |
 | settings-ai | - **headings the port adds**: h2 AI |
@@ -255,9 +256,12 @@ untitled: worth knowing, not a broken screen.
 
 ### settings-home
 
-- **heading order** (desktop): missing on the port: h2 Your profile; h2 Handwritten signature
 - **first five tab stops** (desktop): button Show or hide the sidebar | a Mail | input[combobox] Search mail… | button What is happening soon | button Help and feedback → button Menu | a plMail | input Search mail | button 8:53 am | button Mail
-- **heading order** (mobile): missing on the port: h2 Your profile; h2 Handwritten signature
+- **first five tab stops** (mobile): button Show or hide the sidebar | a Mail | button Search mail | button User menu for e2e@plmail.test | button Account › Profile → button Menu | a plMail | button Mail | button User menu for parity@plmail.test | button Try again
+
+### settings-profile
+
+- **first five tab stops** (desktop): button Show or hide the sidebar | a Mail | input[combobox] Search mail… | button What is happening soon | button Help and feedback → button Menu | a plMail | input Search mail | button 8:53 am | button Mail
 - **first five tab stops** (mobile): button Show or hide the sidebar | a Mail | button Search mail | button User menu for e2e@plmail.test | button Account › Profile → button Menu | a plMail | button Mail | button User menu for parity@plmail.test | button Try again
 
 ### settings-security
@@ -280,7 +284,7 @@ untitled: worth knowing, not a broken screen.
 ### settings-appearance
 
 - **heading order** (desktop): missing on the port: h3 Theme; h3 Logo; h3 Layout; h3 Motion; h3 Density; h3 Typography; h3 Accent colour; h3 Main pane; h3 Glass; h3 Text; h3 Background
-- **first five tab stops** (desktop): button Show or hide the sidebar | a Mail | input[combobox] Search mail… | button What is happening soon | button Help and feedback → button Menu | a plMail | input Search mail | button 8:53 am | button Mail
+- **first five tab stops** (desktop): button Show or hide the sidebar | a Mail | button Search mail | input[combobox] Search mail… | button Clear → button Menu | a plMail | input Search mail | button 8:53 am | button Mail
 - **heading order** (mobile): missing on the port: h3 Theme; h3 Logo; h3 Layout; h3 Motion; h3 Density; h3 Typography; h3 Accent colour; h3 Main pane; h3 Glass; h3 Text; h3 Background
 - **first five tab stops** (mobile): button Show or hide the sidebar | a Mail | button Search mail | button User menu for e2e@plmail.test | button General › Appearance → button Menu | a plMail | button Mail | button User menu for parity@plmail.test | button Try again
 

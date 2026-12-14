@@ -328,6 +328,10 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 	// the session, and the keyring cache the worker's seal step reads, so the
 	// screen's unlock and the send's signature are the one open this process holds.
 	(&webui.Crypto{Store: st, Sessions: sessions, Keys: keyringCache}).Register(mux)
+	// Settings → Profile (#159): the name, the picture and the saved handwritten
+	// signature. Same session cookie and the same rule that the person comes from
+	// it; the two files go in the one blob directory the store already writes to.
+	(&webui.Profile{Store: st.DB(), Pictures: blobs, Sessions: sessions}).Register(mux)
 	// Settings → Assistant (#38): the model endpoint, its token and the two feature
 	// switches, plus the summary and search-by-meaning routes the same card calls.
 	// The same session cookie as the settings routes above; the write route refuses

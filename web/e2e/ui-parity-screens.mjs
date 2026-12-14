@@ -26,8 +26,9 @@
 // `signedOut` screens are the ones the anonymous browser sees, so the harness
 // drops the stored session for them.
 
-/** The 11 settings pages the Go shell says it draws for real (#123). */
+/** The 12 settings pages the Go shell says it draws for real (#123, #159). */
 const liveSettings = [
+  ['profile', ['Your profile', 'Handwritten signature']],
   ['security', ['Password', 'Two-factor']],
   ['app-passwords', ['App passwords']],
   ['encryption', ['Encryption']],
