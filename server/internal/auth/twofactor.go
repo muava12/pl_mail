@@ -9,21 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	qrcode "github.com/skip2/go-qrcode"
 
 	"github.com/muava12/pl_mail/server/internal/enc"
+	"github.com/muava12/pl_mail/server/internal/store"
 )
-
-// totpLastStepKey is the settings key that holds the last time step a code from
-// the account's secret was spent on.
-//
-// The frozen schema has totp_secret, totp_confirmed_at and backup_codes, but no
-// column for this, and it is what makes a code single use. It goes in the settings
-// bag, which is the column for "worth remembering, no column of its own" (User.php,
-// $settings); the reference writes that bag one key at a time (setSetting), so this
-// key survives a write from the PHP side.
-const totpLastStepKey = "totp.last_step"
 
 // TwoFactorEnrolment is what the enrolment panel shows: the URI to hand to an
 // authenticator app, the same URI as a QR image, and the secret for anyone who
@@ -55,26 +45,21 @@ func (r twoFactorRow) Enabled() bool {
 	return r.Secret != nil && *r.Secret != "" && r.ConfirmedAt != nil
 }
 
-// twoFactorSelect reads that state. The step is read as a number only when it is
-// one: a settings bag edited by hand must not turn every login into a 500.
-const twoFactorSelect = `
-	SELECT email, totp_secret, totp_confirmed_at, COALESCE(backup_codes, '[]'::jsonb),
-	       CASE WHEN (settings->>'` + totpLastStepKey + `') ~ '^[0-9]+$'
-	            THEN (settings->>'` + totpLastStepKey + `')::bigint ELSE 0 END
-	FROM "user"
-	WHERE id = $1 AND deleted_at IS NULL`
-
 func (s *Service) twoFactorState(ctx context.Context, userID int32) (twoFactorRow, error) {
-	var row twoFactorRow
-	err := s.db.QueryRow(ctx, twoFactorSelect, userID).
-		Scan(&row.Email, &row.Secret, &row.ConfirmedAt, &row.BackupCodes, &row.LastStep)
-	if errors.Is(err, pgx.ErrNoRows) {
+	row, err := s.src.TwoFactorState(ctx, userID)
+	if errors.Is(err, store.ErrNoUser) {
 		return twoFactorRow{}, ErrNoUser
 	}
 	if err != nil {
-		return twoFactorRow{}, fmt.Errorf("read the second factor of user %d: %w", userID, err)
+		return twoFactorRow{}, err
 	}
-	return row, nil
+	return twoFactorRow{
+		Email:       row.Email,
+		Secret:      row.Secret,
+		ConfirmedAt: row.ConfirmedAt,
+		BackupCodes: row.Codes,
+		LastStep:    row.LastStep,
+	}, nil
 }
 
 // BeginTwoFactor stages a secret and answers the URI, the QR and the secret.
@@ -116,13 +101,8 @@ func (s *Service) BeginTwoFactor(ctx context.Context, userID int32) (TwoFactorEn
 		if err != nil {
 			return TwoFactorEnrolment{}, err
 		}
-		if _, err := s.db.Exec(ctx, `
-			UPDATE "user"
-			SET totp_secret = $2,
-			    totp_confirmed_at = NULL,
-			    settings = jsonb_set(COALESCE(settings, '{}'::jsonb), ARRAY['`+totpLastStepKey+`'], to_jsonb(0::bigint), true)
-			WHERE id = $1`, userID, box); err != nil {
-			return TwoFactorEnrolment{}, fmt.Errorf("stage a second factor for user %d: %w", userID, err)
+		if err := s.src.StageTwoFactor(ctx, userID, box); err != nil {
+			return TwoFactorEnrolment{}, err
 		}
 		secret = fresh
 	}
@@ -175,16 +155,13 @@ func (s *Service) ConfirmTwoFactor(ctx context.Context, userID int32, code strin
 		return nil, fmt.Errorf("encode recovery codes: %w", err)
 	}
 
-	// totp_secret in the WHERE: a second panel that got as far as staging another
-	// secret must not be confirmed by a code minted from the first one.
-	tag, err := s.db.Exec(ctx, `
-		UPDATE "user"
-		SET totp_confirmed_at = now(), backup_codes = $3::jsonb
-		WHERE id = $1 AND totp_secret = $2`, userID, *row.Secret, string(encoded))
+	// The staged secret is the match, so a second panel that got as far as staging
+	// another secret is not confirmed by a code minted from the first one.
+	confirmed, err := s.src.ConfirmTwoFactor(ctx, userID, *row.Secret, string(encoded))
 	if err != nil {
-		return nil, fmt.Errorf("confirm the second factor of user %d: %w", userID, err)
+		return nil, err
 	}
-	if tag.RowsAffected() != 1 {
+	if !confirmed {
 		return nil, &BadInput{"That enrolment was replaced. Scan the code on screen again."}
 	}
 	return plain, nil
@@ -252,18 +229,11 @@ func (s *Service) DisableTwoFactor(ctx context.Context, userID int32, code strin
 
 	// The step counter goes with the secret it counts: a code from the next
 	// enrolment has nothing to do with the one being removed here.
-	tag, err := s.db.Exec(ctx, `
-		UPDATE "user"
-		SET totp_secret = NULL,
-		    totp_confirmed_at = NULL,
-		    backup_codes = '[]'::jsonb,
-		    settings = COALESCE(settings, '{}'::jsonb) - '`+totpLastStepKey+`',
-		    updated_at = now()
-		WHERE id = $1 AND totp_confirmed_at IS NOT NULL`, userID)
+	cleared, err := s.src.ClearTwoFactor(ctx, userID)
 	if err != nil {
-		return fmt.Errorf("disable the second factor of user %d: %w", userID, err)
+		return err
 	}
-	if tag.RowsAffected() != 1 {
+	if !cleared {
 		// Another tab disabled it between the read and this write. The account is
 		// already where this call wanted it, so the sentence is about the state,
 		// not about a failure.
@@ -309,17 +279,11 @@ func (s *Service) checkSecondFactor(ctx context.Context, userID int32, row twoFa
 // matches only a row whose recorded step is lower, and a second request finds it
 // equal and changes nothing.
 func (s *Service) spendStep(ctx context.Context, userID int32, step int64) error {
-	tag, err := s.db.Exec(ctx, `
-		UPDATE "user"
-		SET settings = jsonb_set(settings, ARRAY['`+totpLastStepKey+`'], to_jsonb($2::bigint), true)
-		WHERE id = $1
-		  AND CASE WHEN (settings->>'`+totpLastStepKey+`') ~ '^[0-9]+$'
-		           THEN (settings->>'`+totpLastStepKey+`')::bigint ELSE 0 END < $2::bigint`,
-		userID, step)
+	spent, err := s.src.SpendTOTPStep(ctx, userID, step)
 	if err != nil {
-		return fmt.Errorf("record the used code of user %d: %w", userID, err)
+		return err
 	}
-	if tag.RowsAffected() != 1 {
+	if !spent {
 		return ErrWrongCode
 	}
 	return nil
@@ -329,14 +293,11 @@ func (s *Service) spendStep(ctx context.Context, userID int32, step int64) error
 // gone. The removal is the whole of "works once", and doing it in the UPDATE's
 // WHERE means a code presented twice at the same moment is accepted once.
 func (s *Service) spendRecoveryCode(ctx context.Context, userID int32, digest string) error {
-	tag, err := s.db.Exec(ctx, `
-		UPDATE "user"
-		SET backup_codes = COALESCE(backup_codes, '[]'::jsonb) - $2
-		WHERE id = $1 AND COALESCE(backup_codes, '[]'::jsonb) ? $2`, userID, digest)
+	spent, err := s.src.SpendRecoveryCode(ctx, userID, digest)
 	if err != nil {
-		return fmt.Errorf("spend a recovery code of user %d: %w", userID, err)
+		return err
 	}
-	if tag.RowsAffected() != 1 {
+	if !spent {
 		return ErrWrongCode
 	}
 	return nil

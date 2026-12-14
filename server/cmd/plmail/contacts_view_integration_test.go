@@ -16,6 +16,7 @@ import (
 
 	"github.com/muava12/pl_mail/server/internal/auth"
 	"github.com/muava12/pl_mail/server/internal/contacts"
+	"github.com/muava12/pl_mail/server/internal/store"
 )
 
 // The route the composer calls must answer the contacts the importer wrote, for
@@ -67,7 +68,7 @@ func TestContactAutocompleteRoute(t *testing.T) {
 		t.Fatalf("seal session: %v", err)
 	}
 
-	handler := requireSession(sessions, auth.NewService(pool))(
+	handler := requireSession(sessions, auth.NewService(store.New(pool)))(
 		func(w http.ResponseWriter, r *http.Request, user auth.User) {
 			handleContactAutocomplete(&contacts.Reader{Pool: pool}, user)(w, r)
 		})

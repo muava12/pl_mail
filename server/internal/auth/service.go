@@ -10,25 +10,64 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-
 	"github.com/muava12/pl_mail/server/internal/enc"
 	"github.com/muava12/pl_mail/server/internal/smtp"
+	"github.com/muava12/pl_mail/server/internal/store"
 )
 
-// DB is the slice of pgx this package needs. A pool and a transaction both
-// satisfy it, so the tests can drive the same code inside a rollback.
-type DB interface {
-	Begin(ctx context.Context) (pgx.Tx, error)
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
-	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+// Source is the persistence this package needs. The statements themselves live in
+// internal/store, so a schema change lands in one package; this is the list of them
+// this package calls, and nothing else.
+//
+// *store.Store satisfies it. A test can pass a fake, which is what keeps the HTTP
+// routes free of a database.
+type Source interface {
+	// The user row and first-run setup.
+	HasUser(ctx context.Context) (bool, error)
+	Owner(ctx context.Context, in store.OwnerInput) (store.UserRow, error)
+	UserByEmail(ctx context.Context, email string) (store.UserRow, error)
+	UserByID(ctx context.Context, id int32) (store.UserRow, error)
+	StampLogin(ctx context.Context, userID int32) error
+	ChangeUserPassword(ctx context.Context, userID int32, oldHash, newHash string) (bool, error)
+	ResetPassword(ctx context.Context, email, newHash string) (store.Reset, error)
+
+	// The credentials a person mints, revokes and signs in with.
+	AppPasswordRows(ctx context.Context, userID int32) ([]store.AppPasswordRow, error)
+	AddAppPassword(ctx context.Context, userID int32, in store.NewAppPassword) (store.AppPasswordRow, error)
+	RevokeAppPassword(ctx context.Context, userID, id int32) (bool, error)
+
+	// Settings → Accounts.
+	SettingsAccounts(ctx context.Context, userID int32) ([]store.AccountSettings, error)
+	SettingsAccount(ctx context.Context, userID, id int32) (store.AccountSettings, error)
+	AccountsByUser(ctx context.Context, userID int32) ([]store.Account, error)
+	InsertAccount(ctx context.Context, userID int32, in store.AccountWrite) (int32, error)
+	UpdateAccount(ctx context.Context, userID, id int32, in store.AccountWrite) (bool, error)
+	DeleteAccount(ctx context.Context, userID, id int32) error
+	AccountSecrets(ctx context.Context, userID, id int32) (sealedIMAP, sealedSMTP *string, err error)
+
+	// The second factor on the user row.
+	TwoFactorState(ctx context.Context, userID int32) (store.TwoFactorRow, error)
+	StageTwoFactor(ctx context.Context, userID int32, sealedSecret string) error
+	ConfirmTwoFactor(ctx context.Context, userID int32, sealedSecret, codesJSON string) (bool, error)
+	ClearTwoFactor(ctx context.Context, userID int32) (bool, error)
+	SpendTOTPStep(ctx context.Context, userID int32, step int64) (bool, error)
+	SpendRecoveryCode(ctx context.Context, userID int32, digest string) (bool, error)
 }
 
-// setupLockClass is the advisory-lock class that serialises first-run setup. Two
-// operators who submit the form at the same moment must not both win.
-const setupLockClass int32 = 8302
+// sourceOrNil is the compile-time proof that the store implements what this package
+// asks for: a method added to one side without the other fails here, not at boot.
+var _ Source = (*store.Store)(nil)
+
+// userOf maps a store row onto the user this package answers with.
+func userOf(row store.UserRow) User {
+	return User{
+		ID:           row.ID,
+		Email:        row.Email,
+		NameFirst:    row.NameFirst,
+		NameLast:     row.NameLast,
+		PasswordHash: row.PasswordHash,
+	}
+}
 
 // Sentinel errors a caller maps to an HTTP status. BadInput carries a sentence a
 // person reads, so the screen can say what to fix instead of "400".
@@ -99,7 +138,7 @@ type AppPassword struct {
 
 // Service answers the three jobs in this slice against the frozen schema.
 type Service struct {
-	db DB
+	src Source
 
 	// The two logins a Test connection button proves (#93). A nil field means the
 	// real transport, so a test can answer them without a mail server.
@@ -107,16 +146,16 @@ type Service struct {
 	smtpCheck func(ctx context.Context, cfg smtp.Config) error
 }
 
-// NewService wraps the pool.
-func NewService(db DB) *Service { return &Service{db: db} }
+// NewService wraps the store: the rules of this package over the queries of the
+// store package.
+func NewService(src Source) *Service { return &Service{src: src} }
 
 // SetupNeeded reports whether this installation has no account yet, which is
 // what makes the web app offer the setup form.
 func (s *Service) SetupNeeded(ctx context.Context) (bool, error) {
-	var exists bool
-	err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM "user" WHERE deleted_at IS NULL)`).Scan(&exists)
+	exists, err := s.src.HasUser(ctx)
 	if err != nil {
-		return false, fmt.Errorf("setup status: %w", err)
+		return false, err
 	}
 	return !exists, nil
 }
@@ -161,50 +200,24 @@ func (s *Service) Setup(ctx context.Context, in SetupInput) (User, error) {
 		port = &p
 	}
 
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return User{}, fmt.Errorf("begin setup: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, 0)`, setupLockClass); err != nil {
-		return User{}, fmt.Errorf("setup lock: %w", err)
-	}
-	var exists bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM "user")`).Scan(&exists); err != nil {
-		return User{}, fmt.Errorf("setup status: %w", err)
-	}
-	if exists {
+	row, err := s.src.Owner(ctx, store.OwnerInput{
+		Email:              in.Email,
+		PasswordHash:       hash,
+		NameFirst:          in.NameFirst,
+		NameLast:           in.NameLast,
+		IMAPEmail:          in.Email,
+		IMAPUser:           in.IMAPUser,
+		IMAPHost:           in.IMAPHost,
+		IMAPPort:           port,
+		SealedIMAPPassword: sealed,
+	})
+	if errors.Is(err, store.ErrAlreadySetUp) {
 		return User{}, ErrAlreadySetUp
 	}
-
-	var user User
-	err = tx.QueryRow(ctx, `
-		INSERT INTO "user" (email, roles, password, name_first, name_last, created_at, updated_at)
-		VALUES ($1, '["ROLE_USER"]'::json, $2, $3, $4, now(), now())
-		RETURNING id, email, name_first, name_last`,
-		in.Email, hash, in.NameFirst, in.NameLast).Scan(&user.ID, &user.Email, &user.NameFirst, &user.NameLast)
 	if err != nil {
-		return User{}, fmt.Errorf("insert user: %w", err)
+		return User{}, err
 	}
-	// The hash that was just written travels with the user, so the session setup
-	// mints is bound to it exactly as a login's is.
-	user.PasswordHash = hash
-
-	_, err = tx.Exec(ctx, `
-		INSERT INTO account (username, email, auth_type, password, imap_host, imap_port,
-		                     created_at, updated_at, usr_id, is_primary, graph_delta_links,
-		                     incoming_protocol)
-		VALUES ($1, $2, 'password', $3, NULLIF($4, ''), $5, now(), now(), $6, true, '{}'::json, 'imap')`,
-		in.IMAPUser, in.Email, sealed, in.IMAPHost, port, user.ID)
-	if err != nil {
-		return User{}, fmt.Errorf("insert account: %w", err)
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return User{}, fmt.Errorf("commit setup: %w", err)
-	}
-	return user, nil
+	return userOf(row), nil
 }
 
 // sealAccountPassword encrypts the IMAP password with APP_ENCRYPTION_KEY, the
@@ -244,23 +257,15 @@ var dummyHash = sync.OnceValue(func() string {
 // reaches this function at all (see store.AuthAppPassword), which is why TOTP here
 // cannot lock an IMAP or JMAP client out.
 func (s *Service) Login(ctx context.Context, in LoginInput) (User, error) {
-	var (
-		user User
-		hash string
-	)
-	err := s.db.QueryRow(ctx, `
-		SELECT id, email, name_first, name_last, password
-		FROM "user"
-		WHERE lower(email) = lower($1) AND deleted_at IS NULL
-		LIMIT 1`, strings.TrimSpace(in.Email)).
-		Scan(&user.ID, &user.Email, &user.NameFirst, &user.NameLast, &hash)
-	if errors.Is(err, pgx.ErrNoRows) {
+	row, err := s.src.UserByEmail(ctx, in.Email)
+	if errors.Is(err, store.ErrNoUser) {
 		_ = VerifyPassword(dummyHash(), in.Password)
 		return User{}, ErrWrongCredentials
 	}
 	if err != nil {
-		return User{}, fmt.Errorf("find user: %w", err)
+		return User{}, err
 	}
+	user, hash := userOf(row), row.PasswordHash
 
 	if verr := VerifyPassword(hash, in.Password); verr != nil {
 		if errors.Is(verr, ErrWrongPassword) {
@@ -282,8 +287,8 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (User, error) {
 	// bound to the hash that just answered.
 	user.PasswordHash = hash
 
-	if _, err := s.db.Exec(ctx, `UPDATE "user" SET last_login = now() WHERE id = $1`, user.ID); err != nil {
-		return User{}, fmt.Errorf("stamp last_login: %w", err)
+	if err := s.src.StampLogin(ctx, user.ID); err != nil {
+		return User{}, err
 	}
 	return user, nil
 }
@@ -293,18 +298,14 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (User, error) {
 // password hash comes with it, because the cookie is only a session while that
 // hash is the one it was minted for.
 func (s *Service) UserByID(ctx context.Context, id int32) (User, error) {
-	var user User
-	err := s.db.QueryRow(ctx, `
-		SELECT id, email, name_first, name_last, password FROM "user"
-		WHERE id = $1 AND deleted_at IS NULL`, id).
-		Scan(&user.ID, &user.Email, &user.NameFirst, &user.NameLast, &user.PasswordHash)
-	if errors.Is(err, pgx.ErrNoRows) {
+	row, err := s.src.UserByID(ctx, id)
+	if errors.Is(err, store.ErrNoUser) {
 		return User{}, ErrNoUser
 	}
 	if err != nil {
-		return User{}, fmt.Errorf("load user: %w", err)
+		return User{}, err
 	}
-	return user, nil
+	return userOf(row), nil
 }
 
 // UserByEmail loads the user an operator names on the command line, so a token
@@ -313,41 +314,29 @@ func (s *Service) UserByID(ctx context.Context, id int32) (User, error) {
 // types. A deleted or unknown row answers ErrNoUser, which is the subcommand's
 // refusal.
 func (s *Service) UserByEmail(ctx context.Context, email string) (User, error) {
-	var user User
-	err := s.db.QueryRow(ctx, `
-		SELECT id, email, name_first, name_last, password FROM "user"
-		WHERE lower(email) = lower($1) AND deleted_at IS NULL
-		LIMIT 1`, strings.TrimSpace(email)).
-		Scan(&user.ID, &user.Email, &user.NameFirst, &user.NameLast, &user.PasswordHash)
-	if errors.Is(err, pgx.ErrNoRows) {
+	row, err := s.src.UserByEmail(ctx, email)
+	if errors.Is(err, store.ErrNoUser) {
 		return User{}, ErrNoUser
 	}
 	if err != nil {
-		return User{}, fmt.Errorf("find user by address: %w", err)
+		return User{}, err
 	}
-	return user, nil
+	return userOf(row), nil
 }
 
 // AppPasswords lists every credential of the user, revoked ones included: a
 // revocation is history the screen shows, not a row that disappears.
 func (s *Service) AppPasswords(ctx context.Context, userID int32) ([]AppPassword, error) {
-	rows, err := s.db.Query(ctx, `
-		SELECT id, name, hint, created_at, last_used_at, revoked_at
-		FROM api_token WHERE usr_id = $1 ORDER BY created_at DESC, id DESC`, userID)
+	rows, err := s.src.AppPasswordRows(ctx, userID)
 	if err != nil {
-		return nil, fmt.Errorf("list app passwords: %w", err)
+		return nil, err
 	}
-	defer rows.Close()
 
-	var out []AppPassword
-	for rows.Next() {
-		var t AppPassword
-		if err := rows.Scan(&t.ID, &t.Name, &t.Hint, &t.CreatedAt, &t.LastUsedAt, &t.RevokedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, t)
+	out := make([]AppPassword, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, appPasswordOf(row))
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // MintAppPassword creates a credential and answers it with the one and only copy
@@ -367,16 +356,15 @@ func (s *Service) MintAppPassword(ctx context.Context, userID int32, name string
 		return AppPassword{}, "", err
 	}
 
-	out := AppPassword{Name: name, Hint: secret[len(AppPasswordPrefix) : len(AppPasswordPrefix)+6]}
-	err = s.db.QueryRow(ctx, `
-		INSERT INTO api_token (name, token_hash, hint, created_at, updated_at, usr_id)
-		VALUES ($1, $2, $3, now(), now(), $4)
-		RETURNING id, created_at`, name, HashAppPassword(secret), out.Hint, userID).
-		Scan(&out.ID, &out.CreatedAt)
+	row, err := s.src.AddAppPassword(ctx, userID, store.NewAppPassword{
+		Name:      name,
+		Hint:      secret[len(AppPasswordPrefix) : len(AppPasswordPrefix)+6],
+		TokenHash: HashAppPassword(secret),
+	})
 	if err != nil {
-		return AppPassword{}, "", fmt.Errorf("insert app password: %w", err)
+		return AppPassword{}, "", err
 	}
-	return out, secret, nil
+	return appPasswordOf(row), secret, nil
 }
 
 // AppPasswordPrefix marks our own credentials, so a leaked one is greppable and
@@ -387,16 +375,26 @@ const AppPasswordPrefix = "plmail_"
 // store.AuthAppPassword refuses a revoked token, and the screen still shows what
 // was ended and when.
 func (s *Service) RevokeAppPassword(ctx context.Context, userID, id int32) error {
-	tag, err := s.db.Exec(ctx, `
-		UPDATE api_token SET revoked_at = now(), updated_at = now()
-		WHERE id = $1 AND usr_id = $2 AND revoked_at IS NULL`, id, userID)
+	revoked, err := s.src.RevokeAppPassword(ctx, userID, id)
 	if err != nil {
-		return fmt.Errorf("revoke app password: %w", err)
+		return err
 	}
-	if tag.RowsAffected() == 0 {
+	if !revoked {
 		return ErrNoSuchToken
 	}
 	return nil
+}
+
+// appPasswordOf maps a store row onto the list a screen reads.
+func appPasswordOf(row store.AppPasswordRow) AppPassword {
+	return AppPassword{
+		ID:         row.ID,
+		Name:       row.Name,
+		Hint:       row.Hint,
+		CreatedAt:  row.CreatedAt,
+		LastUsedAt: row.LastUsedAt,
+		RevokedAt:  row.RevokedAt,
+	}
 }
 
 // newSecret is the credential itself: 32 bytes of CSPRNG output behind the

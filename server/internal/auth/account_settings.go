@@ -22,11 +22,10 @@ import (
 	stdSync "sync"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/muava12/pl_mail/server/internal/enc"
 	"github.com/muava12/pl_mail/server/internal/imap"
 	"github.com/muava12/pl_mail/server/internal/smtp"
+	"github.com/muava12/pl_mail/server/internal/store"
 )
 
 // ErrNoSuchAccount means the id names no account this person owns.
@@ -102,68 +101,57 @@ type CheckResult struct {
 	SMTP CheckOutcome
 }
 
-// accountColumns is the row as every method here reads it. A NULL host answers
-// "", and that empty string is what makes the inbox ask for one instead of drawing
-// an empty list.
-const accountColumns = `
-	SELECT id, COALESCE(name, ''), COALESCE(email, username), is_primary,
-	       COALESCE(imap_host, ''), COALESCE(imap_port, 0), COALESCE(username, ''),
-	       (password IS NOT NULL AND password <> ''),
-	       COALESCE(smtp_host, ''), COALESCE(smtp_port, 0), COALESCE(smtp_username, username, ''),
-	       (smtp_password IS NOT NULL AND smtp_password <> '')
-	FROM account`
-
-// scanAccount reads one row of accountColumns.
-func scanAccount(row pgx.Row) (AccountSettings, error) {
-	var out AccountSettings
-	err := row.Scan(&out.ID, &out.Label, &out.Email, &out.IsPrimary,
-		&out.IMAP.Host, &out.IMAP.Port, &out.IMAP.Username, &out.IMAP.HasPassword,
-		&out.SMTP.Host, &out.SMTP.Port, &out.SMTP.Username, &out.SMTP.HasPassword)
-	if err != nil {
-		return AccountSettings{}, err
+// accountOf maps a store row onto the settings row. A port that was never stored
+// is the port the screen offers, not zero.
+func accountOf(row store.AccountSettings) AccountSettings {
+	out := AccountSettings{
+		ID:        row.ID,
+		Label:     row.Label,
+		Email:     row.Email,
+		IsPrimary: row.IsPrimary,
+		IMAP: AccountServer{
+			Host: row.IMAP.Host, Port: row.IMAP.Port,
+			Username: row.IMAP.Username, HasPassword: row.IMAP.HasPassword,
+		},
+		SMTP: AccountServer{
+			Host: row.SMTP.Host, Port: row.SMTP.Port,
+			Username: row.SMTP.Username, HasPassword: row.SMTP.HasPassword,
+		},
 	}
-	// A port that was never stored is the port the screen offers, not zero.
 	if out.IMAP.Port == 0 {
 		out.IMAP.Port = DefaultIMAPPort
 	}
 	if out.SMTP.Port == 0 {
 		out.SMTP.Port = DefaultSMTPPort
 	}
-	return out, nil
+	return out
 }
 
 // Accounts lists every mail account this person owns, the primary one first.
 func (s *Service) Accounts(ctx context.Context, userID int32) ([]AccountSettings, error) {
-	rows, err := s.db.Query(ctx, accountColumns+`
-		WHERE usr_id = $1
-		ORDER BY is_primary DESC, sort_order, id`, userID)
+	rows, err := s.src.SettingsAccounts(ctx, userID)
 	if err != nil {
-		return nil, fmt.Errorf("list accounts of user %d: %w", userID, err)
+		return nil, err
 	}
-	defer rows.Close()
 
-	out := make([]AccountSettings, 0, 4)
-	for rows.Next() {
-		row, err := scanAccount(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, row)
+	out := make([]AccountSettings, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, accountOf(row))
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // Account reads one account this person owns. An id belonging to somebody else is
 // ErrNoSuchAccount, never a row.
 func (s *Service) Account(ctx context.Context, userID, id int32) (AccountSettings, error) {
-	row, err := scanAccount(s.db.QueryRow(ctx, accountColumns+` WHERE id = $1 AND usr_id = $2`, id, userID))
-	if errors.Is(err, pgx.ErrNoRows) {
+	row, err := s.src.SettingsAccount(ctx, userID, id)
+	if errors.Is(err, store.ErrNoSuchAccount) {
 		return AccountSettings{}, ErrNoSuchAccount
 	}
 	if err != nil {
-		return AccountSettings{}, fmt.Errorf("read account %d: %w", id, err)
+		return AccountSettings{}, err
 	}
-	return row, nil
+	return accountOf(row), nil
 }
 
 // clean trims the form and refuses what cannot work, with a sentence a person
@@ -243,29 +231,29 @@ func (s *Service) CreateAccount(ctx context.Context, userID int32, in AccountInp
 		return AccountSettings{}, err
 	}
 
-	var id int32
-	err = s.db.QueryRow(ctx, `
-		INSERT INTO account (name, email, username, auth_type, password,
-		                     imap_host, imap_port, imap_encryption,
-		                     smtp_host, smtp_port, smtp_encryption, smtp_username, smtp_password,
-		                     created_at, updated_at, usr_id, is_primary, graph_delta_links,
-		                     incoming_protocol, sort_order)
-		VALUES ($1, $2, $3, 'password', NULLIF($4, ''),
-		        $5, $6, 'ssl',
-		        $7, $8, $9, NULLIF($10, ''), NULLIF($11, ''),
-		        now(), now(), $12,
-		        NOT EXISTS (SELECT 1 FROM account WHERE usr_id = $12),
-		        '{}'::json, 'imap',
-		        (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM account WHERE usr_id = $12))
-		RETURNING id`,
-		in.Label, in.Email, in.IMAPUser, sealedIMAP,
-		in.IMAPHost, in.IMAPPort,
-		in.SMTPHost, in.SMTPPort, submissionEncryption(in.SMTPPort), in.SMTPUser, sealedSMTP,
-		userID).Scan(&id)
+	id, err := s.src.InsertAccount(ctx, userID, accountWrite(in, sealedIMAP, sealedSMTP))
 	if err != nil {
-		return AccountSettings{}, fmt.Errorf("insert account for user %d: %w", userID, err)
+		return AccountSettings{}, err
 	}
 	return s.Account(ctx, userID, id)
+}
+
+// accountWrite is the form as the store writes it: the values a save stores, with
+// the sealing already done and the submission's TLS mode settled from its port.
+func accountWrite(in AccountInput, sealedIMAP, sealedSMTP string) store.AccountWrite {
+	return store.AccountWrite{
+		Label:              in.Label,
+		Email:              in.Email,
+		Username:           in.IMAPUser,
+		SealedPassword:     sealedIMAP,
+		IMAPHost:           in.IMAPHost,
+		IMAPPort:           in.IMAPPort,
+		SMTPHost:           in.SMTPHost,
+		SMTPPort:           in.SMTPPort,
+		SMTPEncryption:     submissionEncryption(in.SMTPPort),
+		SMTPUsername:       in.SMTPUser,
+		SealedSMTPPassword: sealedSMTP,
+	}
 }
 
 // UpdateAccount writes the form onto one account this person owns. A password left
@@ -280,28 +268,11 @@ func (s *Service) UpdateAccount(ctx context.Context, userID, id int32, in Accoun
 		return AccountSettings{}, err
 	}
 
-	tag, err := s.db.Exec(ctx, `
-		UPDATE account
-		SET name = $3,
-		    email = $4,
-		    username = $5,
-		    imap_host = $6,
-		    imap_port = $7,
-		    imap_encryption = 'ssl',
-		    password = CASE WHEN $8 = '' THEN password ELSE $8 END,
-		    smtp_host = $9,
-		    smtp_port = $10,
-		    smtp_encryption = $11,
-		    smtp_username = NULLIF($12, ''),
-		    smtp_password = CASE WHEN $13 = '' THEN smtp_password ELSE $13 END,
-		    updated_at = now()
-		WHERE id = $1 AND usr_id = $2`,
-		id, userID, in.Label, in.Email, in.IMAPUser, in.IMAPHost, in.IMAPPort, sealedIMAP,
-		in.SMTPHost, in.SMTPPort, submissionEncryption(in.SMTPPort), in.SMTPUser, sealedSMTP)
+	updated, err := s.src.UpdateAccount(ctx, userID, id, accountWrite(in, sealedIMAP, sealedSMTP))
 	if err != nil {
-		return AccountSettings{}, fmt.Errorf("update account %d: %w", id, err)
+		return AccountSettings{}, err
 	}
-	if tag.RowsAffected() == 0 {
+	if !updated {
 		return AccountSettings{}, ErrNoSuchAccount
 	}
 	return s.Account(ctx, userID, id)
@@ -314,47 +285,14 @@ func (s *Service) UpdateAccount(ctx context.Context, userID, id int32, in Accoun
 // A removed primary account promotes the oldest remaining one, so the routes that
 // read "the primary account" keep answering a row.
 func (s *Service) DeleteAccount(ctx context.Context, userID, id int32) error {
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin account removal: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	var total int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM account WHERE usr_id = $1`, userID).Scan(&total); err != nil {
-		return fmt.Errorf("count accounts of user %d: %w", userID, err)
-	}
-
-	// The flag is read before the row goes: is_primary decides whether the rest
-	// of the person's accounts need one promoted, and RETURNING on a DELETE
-	// answers a tag that carries no column.
-	var primary bool
-	err = tx.QueryRow(ctx, `SELECT is_primary FROM account WHERE id = $1 AND usr_id = $2`, id, userID).Scan(&primary)
-	if errors.Is(err, pgx.ErrNoRows) {
+	err := s.src.DeleteAccount(ctx, userID, id)
+	switch {
+	case errors.Is(err, store.ErrNoSuchAccount):
 		return ErrNoSuchAccount
-	}
-	if err != nil {
-		return fmt.Errorf("read account %d: %w", id, err)
-	}
-	if total <= 1 {
+	case errors.Is(err, store.ErrLastAccount):
 		return ErrLastAccount
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM account WHERE id = $1 AND usr_id = $2`, id, userID); err != nil {
-		return fmt.Errorf("delete account %d: %w", id, err)
-	}
-
-	if primary {
-		if _, err := tx.Exec(ctx, `
-			UPDATE account SET is_primary = true, updated_at = now()
-			WHERE id = (SELECT id FROM account WHERE usr_id = $1 ORDER BY sort_order, id LIMIT 1)`,
-			userID); err != nil {
-			return fmt.Errorf("promote an account of user %d: %w", userID, err)
-		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit account removal: %w", err)
-	}
-	return nil
+	return err
 }
 
 // effectivePasswords answers the two secrets a check dials with: what was typed,
@@ -363,13 +301,13 @@ func (s *Service) DeleteAccount(ctx context.Context, userID, id int32) error {
 func (s *Service) effectivePasswords(ctx context.Context, userID, accountID int32, in AccountInput) (string, string, error) {
 	var storedIMAP, storedSMTP *string
 	if accountID != 0 {
-		err := s.db.QueryRow(ctx, `SELECT password, smtp_password FROM account WHERE id = $1 AND usr_id = $2`,
-			accountID, userID).Scan(&storedIMAP, &storedSMTP)
-		if errors.Is(err, pgx.ErrNoRows) {
+		var err error
+		storedIMAP, storedSMTP, err = s.src.AccountSecrets(ctx, userID, accountID)
+		if errors.Is(err, store.ErrNoSuchAccount) {
 			return "", "", ErrNoSuchAccount
 		}
 		if err != nil {
-			return "", "", fmt.Errorf("read account %d: %w", accountID, err)
+			return "", "", err
 		}
 	}
 

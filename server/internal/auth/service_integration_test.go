@@ -78,7 +78,7 @@ func isolatedPool(t *testing.T) *pgxpool.Pool {
 func TestIntegrationSetupCreatesOwnerOnce(t *testing.T) {
 	ctx := context.Background()
 	pool := isolatedPool(t)
-	svc := NewService(pool)
+	svc := NewService(store.New(pool))
 
 	needed, err := svc.SetupNeeded(ctx)
 	if err != nil || !needed {
@@ -132,7 +132,7 @@ func TestIntegrationSetupCreatesOwnerOnce(t *testing.T) {
 func TestIntegrationAppPasswordRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	pool := isolatedPool(t)
-	svc := NewService(pool)
+	svc := NewService(store.New(pool))
 
 	user, err := svc.Setup(ctx, SetupInput{
 		Email: "owner@plmail.test", Password: "correct horse",
@@ -214,7 +214,7 @@ func TestIntegrationMintedSecretAuthenticatesInStore(t *testing.T) {
 		_, _ = st.DB().Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID)
 	})
 
-	svc := NewService(st.DB())
+	svc := NewService(st)
 	if _, err := svc.Login(ctx, LoginInput{Email: email, Password: "correct horse"}); err != nil {
 		t.Fatalf("login against a row seeded by another path: %v", err)
 	}

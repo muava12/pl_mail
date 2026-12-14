@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	"github.com/muava12/pl_mail/server/internal/store"
 )
 
 // Settings → Security (#133), against the frozen schema.
@@ -94,7 +96,7 @@ func TestIntegrationChangePasswordKeepsSealedSecrets(t *testing.T) {
 	ctx := context.Background()
 	pool := isolatedPool(t)
 	userID := seedUser(t, pool, "change-password@plmail.test")
-	svc := NewService(pool)
+	svc := NewService(store.New(pool))
 
 	account, err := svc.CreateAccount(ctx, userID, AccountInput{
 		Label: "Owner", Email: "owner@plmail.test",

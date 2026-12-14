@@ -14,10 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-
 	"github.com/muava12/pl_mail/server/internal/auth"
+	"github.com/muava12/pl_mail/server/internal/store"
 	"github.com/muava12/pl_mail/server/internal/webui"
 )
 
@@ -115,39 +113,31 @@ func TestUnknownAPIPathIsNotShell(t *testing.T) {
 	}
 }
 
-// fakeAuthDB answers UserByID without a database: the guard under test only needs
-// "a row exists" and "no row exists".
-type fakeAuthDB struct{ missing bool }
+// fakeAuthSource answers UserByID without a database: the guard under test only
+// needs "a row exists" and "no row exists". The rest of auth.Source is embedded and
+// nil, because no other method of it is reached here.
+type fakeAuthSource struct {
+	auth.Source
+	missing bool
+}
 
-func (fakeAuthDB) Begin(context.Context) (pgx.Tx, error) { return nil, errors.New("unused") }
-func (fakeAuthDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
-	return pgconn.CommandTag{}, errors.New("unused")
+func (d fakeAuthSource) UserByID(context.Context, int32) (store.UserRow, error) {
+	if d.missing {
+		return store.UserRow{}, store.ErrNoUser
+	}
+	return store.UserRow{
+		ID:           7,
+		Email:        "guard@plmail.test",
+		NameFirst:    "Guard",
+		NameLast:     "Test",
+		PasswordHash: guardHash,
+	}, nil
 }
-func (fakeAuthDB) Query(context.Context, string, ...any) (pgx.Rows, error) {
-	return nil, errors.New("unused")
-}
-func (d fakeAuthDB) QueryRow(context.Context, string, ...any) pgx.Row { return fakeUserRow(d) }
 
 // guardHash is the stored password hash the fake row carries. The cookie these
 // tests mint is bound to it, and a cookie bound to another one is the session a
 // reset ends.
 const guardHash = "$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$a2V5"
-
-type fakeUserRow struct{ missing bool }
-
-func (r fakeUserRow) Scan(dest ...any) error {
-	if r.missing {
-		return pgx.ErrNoRows
-	}
-	*dest[0].(*int32) = 7
-	*dest[1].(*string) = "guard@plmail.test"
-	*dest[2].(*string) = "Guard"
-	*dest[3].(*string) = "Test"
-	if len(dest) > 4 {
-		*dest[4].(*string) = guardHash
-	}
-	return nil
-}
 
 // A view route reads one person's mail, so it must not answer an anonymous
 // request. This is the guard both /api/calendar/events and /api/mail/search wear.
@@ -156,7 +146,7 @@ func TestViewRoutesRequireTheSessionCookie(t *testing.T) {
 
 	t.Run("no cookie", func(t *testing.T) {
 		called := false
-		h := requireSession(sessions, auth.NewService(fakeAuthDB{}))(func(http.ResponseWriter, *http.Request, auth.User) {
+		h := requireSession(sessions, auth.NewService(fakeAuthSource{}))(func(http.ResponseWriter, *http.Request, auth.User) {
 			called = true
 		})
 		rec := httptest.NewRecorder()
@@ -178,7 +168,7 @@ func TestViewRoutesRequireTheSessionCookie(t *testing.T) {
 			t.Fatalf("seal: %v", err)
 		}
 		called := false
-		h := requireSession(sessions, auth.NewService(fakeAuthDB{missing: true}))(func(http.ResponseWriter, *http.Request, auth.User) {
+		h := requireSession(sessions, auth.NewService(fakeAuthSource{missing: true}))(func(http.ResponseWriter, *http.Request, auth.User) {
 			called = true
 		})
 		req := httptest.NewRequest(http.MethodGet, "/api/mail/search", nil)
@@ -196,7 +186,7 @@ func TestViewRoutesRequireTheSessionCookie(t *testing.T) {
 			t.Fatalf("seal: %v", err)
 		}
 		var got auth.User
-		h := requireSession(sessions, auth.NewService(fakeAuthDB{}))(func(w http.ResponseWriter, _ *http.Request, user auth.User) {
+		h := requireSession(sessions, auth.NewService(fakeAuthSource{}))(func(w http.ResponseWriter, _ *http.Request, user auth.User) {
 			got = user
 			w.WriteHeader(http.StatusOK)
 		})

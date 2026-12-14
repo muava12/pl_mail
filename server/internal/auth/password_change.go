@@ -58,14 +58,11 @@ func (s *Service) ChangePassword(ctx context.Context, userID int32, currentPassw
 	// on one session cannot both land: the second finds a password that is no
 	// longer the one it verified, changes nothing, and reads as a wrong current
 	// password rather than as a silent overwrite.
-	tag, err := s.db.Exec(ctx, `
-		UPDATE "user" SET password = $2, updated_at = now()
-		WHERE id = $1 AND password = $3 AND deleted_at IS NULL`,
-		userID, hash, user.PasswordHash)
+	written, err := s.src.ChangeUserPassword(ctx, userID, user.PasswordHash, hash)
 	if err != nil {
-		return User{}, fmt.Errorf("write the password of user %d: %w", userID, err)
+		return User{}, err
 	}
-	if tag.RowsAffected() != 1 {
+	if !written {
 		return User{}, ErrWrongPassword
 	}
 

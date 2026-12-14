@@ -13,6 +13,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/muava12/pl_mail/server/internal/store"
+
 	"github.com/muava12/pl_mail/server/internal/enc"
 	"github.com/muava12/pl_mail/server/internal/smtp"
 )
@@ -49,7 +51,7 @@ func accountsUser(t *testing.T) (*Service, *pgxpool.Pool, int32) {
 	if err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
-	return NewService(pool), pool, userID
+	return NewService(store.New(pool)), pool, userID
 }
 
 // accountInput is one filled-in form: an IMAP server and an SMTP server, each with
