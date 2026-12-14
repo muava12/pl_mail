@@ -14,6 +14,7 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -58,14 +59,40 @@ type AccountServer struct {
 }
 
 // AccountSettings is one row of the settings list: what the screen shows and what
-// the edit form starts from.
+// the edit form starts from (#206). The list is more than a name and a host: the
+// row draws a status dot from the service flags, a badge from the sign-in type, its
+// own order, its colour, and the interval it is checked at.
 type AccountSettings struct {
-	ID        int32
-	Label     string
-	Email     string
-	IsPrimary bool
-	IMAP      AccountServer
-	SMTP      AccountServer
+	ID          int32
+	Label       string
+	Nickname    string
+	Email       string
+	IsPrimary   bool
+	SortOrder   int
+	AuthType    string
+	OAuthName   string
+	Protocol    string
+	ColorIndex  int
+	CustomColor string
+	Interval    int
+	Flags       AccountFlags
+	IMAP        AccountServer
+	SMTP        AccountServer
+}
+
+// AccountFlags is what an account is switched on for. The list's status dot is on
+// while any of them is, and the services menu writes them one at a time.
+type AccountFlags struct {
+	Receive  bool
+	Send     bool
+	Calendar bool
+	Contacts bool
+	Tasks    bool
+}
+
+// AnyOn is whether the account does anything at all.
+func (f AccountFlags) AnyOn() bool {
+	return f.Receive || f.Send || f.Calendar || f.Contacts || f.Tasks
 }
 
 // AccountInput is the add form and the edit form. An empty password keeps the
@@ -78,6 +105,7 @@ type AccountSettings struct {
 type AccountInput struct {
 	Label          string
 	Email          string
+	Protocol       string
 	IMAPHost       string
 	IMAPPort       int
 	IMAPEncryption string
@@ -88,6 +116,17 @@ type AccountInput struct {
 	SMTPEncryption string
 	SMTPUser       string
 	SMTPPass       string
+	Flags          AccountFlags
+	// FlagsSet says the form carried the switches. A body that predates them — a
+	// caller inside this package, a client written before #206 — is read with the
+	// column's own defaults instead of as "every service switched off".
+	FlagsSet bool
+	// Labels is where labels live: "local" for plMail only, "keywords" for the
+	// server too. GmailFrom is the account a Gmail address is also collected by,
+	// zero when it is nobody's. Both are kept in the row's settings bag, as the
+	// reference keeps them.
+	Labels    string
+	GmailFrom int32
 }
 
 // CheckOutcome is one server's answer: whether the login worked, and the server's
@@ -109,10 +148,22 @@ type CheckResult struct {
 // is the port the screen offers, not zero.
 func accountOf(row store.AccountSettings) AccountSettings {
 	out := AccountSettings{
-		ID:        row.ID,
-		Label:     row.Label,
-		Email:     row.Email,
-		IsPrimary: row.IsPrimary,
+		ID:          row.ID,
+		Label:       row.Label,
+		Nickname:    row.Nickname,
+		Email:       row.Email,
+		IsPrimary:   row.IsPrimary,
+		SortOrder:   row.SortOrder,
+		AuthType:    row.AuthType,
+		OAuthName:   row.OAuthName,
+		Protocol:    row.Protocol,
+		ColorIndex:  row.ColorIndex,
+		CustomColor: row.CustomColor,
+		Interval:    row.Interval,
+		Flags: AccountFlags{
+			Receive: row.Flags.Receive, Send: row.Flags.Send, Calendar: row.Flags.Calendar,
+			Contacts: row.Flags.Contacts, Tasks: row.Flags.Tasks,
+		},
 		IMAP: AccountServer{
 			Host: row.IMAP.Host, Port: row.IMAP.Port, Encryption: encryptionOr(row.IMAP.Encryption, EncryptionSSL),
 			Username: row.IMAP.Username, HasPassword: row.IMAP.HasPassword,
@@ -169,15 +220,45 @@ func (in *AccountInput) clean() error {
 	in.SMTPHost = strings.TrimSpace(in.SMTPHost)
 	in.SMTPUser = strings.TrimSpace(in.SMTPUser)
 
+	if !in.FlagsSet {
+		in.Flags = AccountFlags{Receive: true, Send: true, Calendar: true, Contacts: true, Tasks: false}
+	}
+
+	// Which half is required follows its switch (#628): an account kept only to
+	// send has no incoming server to name, and one that only receives has none
+	// going out.
 	switch {
 	case in.Email == "" || !strings.Contains(in.Email, "@"):
 		return &BadInput{"Enter the email address of the account, for example you@example.com."}
-	case in.IMAPHost == "":
+	case in.Flags.Receive && in.IMAPHost == "":
 		return &BadInput{"Enter the address of the incoming mail server, for example mail.example.com."}
-	case in.IMAPUser == "":
+	case in.Flags.Receive && in.IMAPUser == "":
 		return &BadInput{"Enter the username the incoming mail server knows you by."}
-	case in.SMTPHost == "":
+	case in.Flags.Send && in.SMTPHost == "":
 		return &BadInput{"Enter the address of the outgoing mail server, for example mail.example.com."}
+	case !in.Flags.Receive && !in.Flags.Send:
+		return &BadInput{"Switch on receiving, sending, or both. An account that does neither has nothing to check."}
+	}
+
+	// This server reads mail over IMAP. POP3 and JMAP are on the reference's form
+	// because it speaks all three; here the two are named and refused, rather than
+	// saved into a column the importer would then stop on.
+	switch in.Protocol {
+	case "", "imap":
+		in.Protocol = "imap"
+	case "pop3", "jmap":
+		return &BadInput{"This server reads incoming mail over IMAP only. POP3 and JMAP accounts are not supported yet."}
+	default:
+		return &BadInput{"The incoming protocol must be IMAP. POP3 and JMAP accounts are not supported yet."}
+	}
+
+	// Where labels live: plMail's own store, or the server's keywords too. https://
+	switch in.Labels {
+	case "":
+		in.Labels = "local"
+	case "local", "keywords":
+	default:
+		return &BadInput{"The labels choice must be \"Only in plMail\" or \"On the server too\"."}
 	}
 
 	switch {
@@ -270,7 +351,31 @@ func accountWrite(in AccountInput, sealedIMAP, sealedSMTP string) store.AccountW
 		SMTPEncryption:     in.SMTPEncryption,
 		SMTPUsername:       in.SMTPUser,
 		SealedSMTPPassword: sealedSMTP,
+		Protocol:           in.Protocol,
+		Flags: store.AccountFlags{
+			Receive: in.Flags.Receive, Send: in.Flags.Send, Calendar: in.Flags.Calendar,
+			Contacts: in.Flags.Contacts, Tasks: in.Flags.Tasks,
+		},
+		Settings: settingsBag(in),
 	}
+}
+
+// settingsBag is what the row's settings column holds beyond the columns: where
+// labels live, and which account a Gmail address is also collected by. It is the
+// bag the reference keeps them in, so an account written by either app reads the
+// same.
+func settingsBag(in AccountInput) string {
+	bag := map[string]any{"labelsAsKeywords": in.Labels == "keywords"}
+	if in.GmailFrom != 0 {
+		bag["gmailCollectedBy"] = in.GmailFrom
+	}
+	encoded, err := json.Marshal(bag)
+	if err != nil {
+		// A map of a bool and an int cannot fail to encode; an empty bag is the
+		// same answer the column's default gives.
+		return "{}"
+	}
+	return string(encoded)
 }
 
 // UpdateAccount writes the form onto one account this person owns. A password left
@@ -501,4 +606,109 @@ func encryptionMode(value, fallback, refusal string) (string, error) {
 // imapEncryption is this form's incoming mode as the transport reads it.
 func (in AccountInput) imapEncryption() imap.Encryption {
 	return imap.EncryptionOf(in.IMAPEncryption)
+}
+
+// --- the row's menus and the list's order (#206) ---
+
+// AccountPreferences is what the row's menus write. A nil field is a menu that was
+// not used, so the colour menu never resets the interval and the services menu
+// never resets the colour.
+type AccountPreferences struct {
+	ColorIndex  *int
+	CustomColor *string
+	Interval    *int
+	Flags       *AccountFlags
+}
+
+// Alias is one address on the Aliases subpage: another address that lands in this
+// account, and the state the provider reports for it.
+type Alias struct {
+	ID        int32
+	AccountID int32
+	Address   string
+	Name      string
+	Status    string
+}
+
+// ReorderAccounts writes the order the list was dragged into. An id that is not
+// this person's is skipped by the statement, so a stale list cannot move somebody
+// else's account.
+func (s *Service) ReorderAccounts(ctx context.Context, userID int32, ids []int32) error {
+	if len(ids) == 0 {
+		return &BadInput{"Send the accounts in the order you want them."}
+	}
+	return s.src.ReorderAccounts(ctx, userID, ids)
+}
+
+// SetPrimaryAccount makes one account the one new mail is sent from. The screen
+// offers it on a row that can send, and the server keeps exactly one flag set.
+func (s *Service) SetPrimaryAccount(ctx context.Context, userID, id int32) (AccountSettings, error) {
+	account, err := s.Account(ctx, userID, id)
+	if errors.Is(err, ErrNoSuchAccount) {
+		return AccountSettings{}, ErrNoSuchAccount
+	}
+	if err != nil {
+		return AccountSettings{}, err
+	}
+	if !account.Flags.Send {
+		return AccountSettings{}, &BadInput{"Sending is switched off for this account, so it cannot be the one new mail is sent from. Switch sending on first."}
+	}
+	switch err := s.src.SetPrimaryAccount(ctx, userID, id); {
+	case errors.Is(err, store.ErrNoSuchAccount):
+		return AccountSettings{}, ErrNoSuchAccount
+	case err != nil:
+		return AccountSettings{}, err
+	}
+	return s.Account(ctx, userID, id)
+}
+
+// SavePreferences writes the row's menus and answers the account as it now reads.
+func (s *Service) SavePreferences(ctx context.Context, userID, id int32, in AccountPreferences) (AccountSettings, error) {
+	if in.ColorIndex != nil && (*in.ColorIndex < 0 || *in.ColorIndex > 7) {
+		return AccountSettings{}, &BadInput{"That is not a colour number."}
+	}
+	if in.Interval != nil {
+		switch *in.Interval {
+		case 1, 2, 5, 10, 15, 30, 60:
+		default:
+			return AccountSettings{}, &BadInput{"The check interval must be one of 1, 2, 5, 10, 15, 30 or 60 minutes."}
+		}
+	}
+	updated, err := s.src.SaveAccountPreferences(ctx, userID, id, store.AccountPreferences{
+		ColorIndex:  in.ColorIndex,
+		CustomColor: in.CustomColor,
+		Interval:    in.Interval,
+		Flags:       storeFlags(in.Flags),
+	})
+	if err != nil {
+		return AccountSettings{}, err
+	}
+	if !updated {
+		return AccountSettings{}, ErrNoSuchAccount
+	}
+	return s.Account(ctx, userID, id)
+}
+
+// storeFlags maps the form's flags onto the store's, nil for nil.
+func storeFlags(flags *AccountFlags) *store.AccountFlags {
+	if flags == nil {
+		return nil
+	}
+	return &store.AccountFlags{
+		Receive: flags.Receive, Send: flags.Send, Calendar: flags.Calendar,
+		Contacts: flags.Contacts, Tasks: flags.Tasks,
+	}
+}
+
+// Aliases lists every address the person's accounts answer as.
+func (s *Service) Aliases(ctx context.Context, userID int32) ([]Alias, error) {
+	rows, err := s.src.SettingsAliases(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Alias, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, Alias{ID: row.ID, AccountID: row.AccountID, Address: row.Address, Name: row.Name, Status: row.Status})
+	}
+	return out, nil
 }
