@@ -137,3 +137,102 @@ func (s *Store) EmailState(ctx context.Context, accountID int32) (string, error)
 
 	return strconv.FormatInt(sequence, 10), nil
 }
+
+// MessageBody is the stored body of one message, as the read view draws it.
+//
+// Text and HTML are the two columns the importer filled. HTML is the sanitised
+// one (body_html_safe) and never body_html: the raw column is what the sender
+// wrote, and handing that to a browser would hand over the XSS the sanitizer
+// exists to stop. A message whose safe column is empty has no HTML body, so the
+// view has to draw Text instead.
+type MessageBody struct {
+	Text string
+	HTML string
+}
+
+// messageBodiesQuery reads the two body columns of a page of messages on one
+// account. Empty and null are the same answer here: a body that is not there is
+// not drawn.
+const messageBodiesQuery = `
+	SELECT id,
+	       COALESCE(body_text, ''),
+	       COALESCE(body_html_safe, '')
+	  FROM message
+	 WHERE account_id = $1 AND id = ANY($2)`
+
+// MessageBodies reads the bodies behind a set of ids on one account. Scoped like
+// MessagesByID, so a foreign id is absent rather than readable.
+func (s *Store) MessageBodies(ctx context.Context, accountID int32, ids []int32) (map[int32]MessageBody, error) {
+	bodies := make(map[int32]MessageBody, len(ids))
+	if len(ids) == 0 {
+		return bodies, nil
+	}
+
+	rows, err := s.pool.Query(ctx, messageBodiesQuery, accountID, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var id int32
+		var body MessageBody
+		if err := rows.Scan(&id, &body.Text, &body.HTML); err != nil {
+			return nil, err
+		}
+		bodies[id] = body
+	}
+
+	return bodies, rows.Err()
+}
+
+// MessageAttachment is one part of a message that the reader can download.
+//
+// ID is the part id, which is also what a sanitised body names after the cid
+// rewrite: `<img src="/mail/attachment/31">` is part 31. Name is the sender's
+// filename, Size the sender's byte count.
+type MessageAttachment struct {
+	ID          int32
+	ContentType string
+	Name        string
+	Size        int64
+	Inline      bool
+}
+
+// messageAttachmentsQuery lists the parts of a page of messages that a reader
+// can open. A part with no stored file is left out: a link that answers 404 is
+// worse than no link, and the row itself still says the message has one.
+const messageAttachmentsQuery = `
+	SELECT p.message_id, p.id, p.content_type, COALESCE(p.filename, ''),
+	       COALESCE(p.size, 0), p.is_inline
+	  FROM message_part p
+	  JOIN message m ON m.id = p.message_id
+	 WHERE m.account_id = $1 AND p.message_id = ANY($2)
+	   AND COALESCE(p.storage_path, '') <> ''
+	 ORDER BY p.id`
+
+// MessageAttachments maps each message id to the parts a reader may download,
+// scoped to the account the way every read here is.
+func (s *Store) MessageAttachments(ctx context.Context, accountID int32, ids []int32) (map[int32][]MessageAttachment, error) {
+	byMessage := make(map[int32][]MessageAttachment, len(ids))
+	if len(ids) == 0 {
+		return byMessage, nil
+	}
+
+	rows, err := s.pool.Query(ctx, messageAttachmentsQuery, accountID, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var messageID int32
+		var part MessageAttachment
+		if err := rows.Scan(&messageID, &part.ID, &part.ContentType, &part.Name, &part.Size, &part.Inline); err != nil {
+			return nil, err
+		}
+		byMessage[messageID] = append(byMessage[messageID], part)
+	}
+
+	return byMessage, rows.Err()
+}

@@ -3,10 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"html"
 	"net/http"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/muava12/pl_mail/server/internal/render"
+	"github.com/muava12/pl_mail/server/internal/store"
 )
 
 // The inbox view route: GET /api/mail/list?limit=…
@@ -411,10 +415,17 @@ func runEmailGet(c methodCaller, account string, ids []string) ([]listMessage, e
 // The thread view route: GET /api/mail/thread?threadId=…
 //
 // The same reason as the list: the browser cannot read the JMAP surface. It runs
-// Thread/get for the thread's email ids and Email/get for their headers. Bodies
-// are not ported yet (internal/jmap/mail/email.go:302-317 publishes no htmlBody),
-// so the answer carries the headers and an empty body, and the view prints no
-// invented text.
+// Thread/get for the thread's email ids and Email/get for their headers, then
+// reads the body the reader has to see — the two columns the importer filled,
+// cut into the new text and the folded reply history — and the parts the message
+// carries, from the store.
+//
+// The body is read from the store rather than through Email/get because the
+// protocol surface publishes no body yet: internal/jmap/mail/email.go:302-317
+// fills neither htmlBody nor bodyValues, so an Email/get answer would still be
+// headers only. A reader opening a message must not land on an empty page, and
+// the sanitised column (body_html_safe) is the one the importer wrote after
+// stripping scripts and rewriting every cid image to /mail/attachment/{id}.
 //
 // The signature verdict rides along, because the browser has no keys: crypto,
 // signatureState and signer are what ingest recorded when it checked the message
@@ -428,6 +439,13 @@ type threadMessage struct {
 	ReceivedAt    string `json:"receivedAt"`
 	Unread        bool   `json:"unread"`
 	Subject       string `json:"subject"`
+	// BodyHTML is what the message says, with the reply history cut off.
+	// QuoteHTML is that history, drawn only when the reader opens it. Both are
+	// the sanitised body: nothing the sender wrote reaches the page unparsed.
+	BodyHTML  string `json:"bodyHtml"`
+	QuoteHTML string `json:"quoteHtml"`
+	// Attachments are the parts a reader can open, in part order.
+	Attachments []threadAttachment `json:"attachments"`
 	// The signature verdict the server recorded at ingest, so the thread can say
 	// "signed by" rather than making the browser check a PGP signature it has no
 	// key for. Null means plain, unsigned, or not checked yet.
@@ -436,13 +454,33 @@ type threadMessage struct {
 	Signer         *string `json:"signer"`
 }
 
+// threadAttachment is one part of a message as the view links it. The url is the
+// path a sanitised body already names, so an attachment and the same file inline
+// in the body are one route and one check.
+type threadAttachment struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	ContentType string `json:"contentType"`
+	Size        int64  `json:"size"`
+	Inline      bool   `json:"inline"`
+	URL         string `json:"url"`
+}
+
 type threadAnswer struct {
 	ThreadID string          `json:"threadId"`
 	Subject  string          `json:"subject"`
 	Messages []threadMessage `json:"messages"`
 }
 
-func handleMailThread(mail methodCaller, accountID int32) http.HandlerFunc {
+// bodyReader is the store half of the thread route: the body and the parts of
+// the messages in one thread. An interface so a test can answer without a
+// database, and so the route cannot reach past these two reads.
+type bodyReader interface {
+	MessageBodies(ctx context.Context, accountID int32, ids []int32) (map[int32]store.MessageBody, error)
+	MessageAttachments(ctx context.Context, accountID int32, ids []int32) (map[int32][]store.MessageAttachment, error)
+}
+
+func handleMailThread(mail methodCaller, bodies bodyReader, accountID int32) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		threadID := strings.TrimSpace(r.URL.Query().Get("threadId"))
 		if threadID == "" {
@@ -450,7 +488,7 @@ func handleMailThread(mail methodCaller, accountID int32) http.HandlerFunc {
 			return
 		}
 
-		answer, found, err := runThread(mail, strconv.Itoa(int(accountID)), threadID)
+		answer, found, err := runThread(r.Context(), mail, bodies, accountID, threadID)
 		if err != nil {
 			writeJSON(w, statusForSearchError(err), map[string]string{"error": err.Error()})
 			return
@@ -463,11 +501,12 @@ func handleMailThread(mail methodCaller, accountID int32) http.HandlerFunc {
 	}
 }
 
-func runThread(c methodCaller, account, threadID string) (threadAnswer, bool, error) {
+func runThread(ctx context.Context, c methodCaller, bodies bodyReader, accountID int32, threadID string) (threadAnswer, bool, error) {
 	answer := threadAnswer{ThreadID: threadID, Messages: []threadMessage{}}
-	if account == "" || account == "0" || threadID == "" {
+	if accountID == 0 || threadID == "" {
 		return answer, false, nil
 	}
+	account := strconv.Itoa(int(accountID))
 
 	args, err := json.Marshal(map[string]any{"accountId": account, "ids": []string{threadID}})
 	if err != nil {
@@ -529,9 +568,33 @@ func runThread(c methodCaller, account, threadID string) (threadAnswer, bool, er
 	}
 	sort.SliceStable(emails.List, func(i, j int) bool { return order[emails.List[i].ID] < order[emails.List[j].ID] })
 
+	// The row's ids come back as strings because that is what JMAP answers. The
+	// body and the parts live in the frozen tables, keyed by the integer.
+	ids := make([]int32, 0, len(emails.List))
+	for _, email := range emails.List {
+		id, err := strconv.ParseInt(email.ID, 10, 32)
+		if err != nil {
+			continue
+		}
+		ids = append(ids, int32(id))
+	}
+
+	bodyOf, err := bodies.MessageBodies(ctx, accountID, ids)
+	if err != nil {
+		return answer, false, err
+	}
+	partsOf, err := bodies.MessageAttachments(ctx, accountID, ids)
+	if err != nil {
+		return answer, false, err
+	}
+
 	for _, email := range emails.List {
 		message := threadMessage{ID: email.ID, ReceivedAt: email.ReceivedAt, Unread: !email.Keywords["$seen"],
 			Crypto: email.CryptoType, SignatureState: email.SignatureState, Signer: email.Signer}
+		if id, err := strconv.ParseInt(email.ID, 10, 32); err == nil {
+			message.BodyHTML, message.QuoteHTML = readableBody(bodyOf[int32(id)])
+			message.Attachments = threadAttachments(partsOf[int32(id)])
+		}
 		if email.Subject != nil {
 			message.Subject = *email.Subject
 			if answer.Subject == "" {
@@ -557,4 +620,63 @@ func runThread(c methodCaller, account, threadID string) (threadAnswer, bool, er
 	}
 
 	return answer, true, nil
+}
+
+// readableBody cuts one stored body at its reply history and answers the two
+// halves the view draws: what the sender wrote now, and the history behind the
+// toggle. One place decides where that seam is, so the page and the body it
+// folded agree.
+func readableBody(body store.MessageBody) (newText, history string) {
+	if body.HTML != "" {
+		return render.Split(body.HTML)
+	}
+
+	// A message with no HTML body still has to read as something. The plain text
+	// is escaped here, never trusted: it is sender input like any other.
+	return plainTextToHTML(body.Text), ""
+}
+
+// plainTextToHTML draws the plain-text body as one paragraph with its line
+// breaks kept, which is the one shape a text-only message has.
+func plainTextToHTML(text string) string {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return ""
+	}
+
+	lines := strings.Split(strings.ReplaceAll(trimmed, "\r\n", "\n"), "\n")
+	var out strings.Builder
+	out.WriteString("<p>")
+	for index, line := range lines {
+		if index > 0 {
+			out.WriteString("<br>")
+		}
+		out.WriteString(html.EscapeString(line))
+	}
+	out.WriteString("</p>")
+
+	return out.String()
+}
+
+// threadAttachments is the downloadable half of a message's parts, in part
+// order. An inline part is left out: it is drawn inside the body and is no
+// separate download.
+func threadAttachments(parts []store.MessageAttachment) []threadAttachment {
+	attachments := make([]threadAttachment, 0, len(parts))
+	for _, part := range parts {
+		if part.Inline {
+			continue
+		}
+		id := strconv.FormatInt(int64(part.ID), 10)
+		attachments = append(attachments, threadAttachment{
+			ID:          id,
+			Name:        part.Name,
+			ContentType: part.ContentType,
+			Size:        part.Size,
+			Inline:      part.Inline,
+			URL:         "/mail/attachment/" + id,
+		})
+	}
+
+	return attachments
 }

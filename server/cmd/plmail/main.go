@@ -277,6 +277,16 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 		Auth: func(ctx context.Context, username, token string) (int32, bool) {
 			return authenticate(ctx, st, authService, username, token)
 		},
+		// A body the reader draws names /mail/attachment/{id} for every cid image
+		// it carries, and the browser that draws it holds a session cookie. The
+		// account comes from that cookie, never from the path.
+		Session: func(r *http.Request) (int32, bool) {
+			user, ok := sessionUser(r, sessions, authService)
+			if !ok {
+				return 0, false
+			}
+			return viewAccount(r.Context(), authService, user)
+		},
 	}
 	attachments.Register(mux)
 	// The import that fills the inbox runs in this process, and it is the same
@@ -404,7 +414,7 @@ func buildMux(addr string, ui *webui.Handler) (*http.ServeMux, error) {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "no account to read mail for"})
 			return
 		}
-		handleMailThread(mail.handler(accounts), accounts[0].ID)(w, r)
+		handleMailThread(mail.handler(accounts), st, accounts[0].ID)(w, r)
 	}))
 	// The composer's address autocomplete reads the contact tables the CardDAV
 	// importer wrote, for the reason the search box is a route of its own: the

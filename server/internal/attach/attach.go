@@ -53,6 +53,17 @@ type Server struct {
 	// function the JMAP config authenticates with, so a request reads a part only
 	// for the account it has already proved.
 	Auth func(ctx context.Context, username, token string) (accountID int32, ok bool)
+
+	// Session resolves the browser's session cookie to the account it may read.
+	//
+	// Only the body route consults it, and only when no app password was sent. The
+	// sanitised body the reader draws names this path: a cid image was rewritten
+	// to /mail/attachment/{id} at import time, and the browser that loads it holds
+	// a cookie, not a mail client's token. The reference answers the same path
+	// behind ROLE_USER for that reason (InlineAttachmentController.php:27). The
+	// download route above keeps its credential rule: a JMAP client has no cookie
+	// to offer, and one route accepting both is enough.
+	Session func(r *http.Request) (accountID int32, ok bool)
 }
 
 // Register adds both routes to mux. The caller registers them on the JMAP mux,
@@ -118,8 +129,15 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 
 // handleAttachment answers the path a sanitised body references,
 // `/mail/attachment/{id}`, with the part id the cid resolver wrote into it.
+//
+// The caller is either a mail client holding an app password or the browser
+// drawing a body, which holds the session cookie instead. Both resolve to one
+// account, and the part is read only for that account.
 func (s *Server) handleAttachment(w http.ResponseWriter, r *http.Request) {
 	accountID, ok := s.authenticate(r)
+	if !ok && s.Session != nil {
+		accountID, ok = s.Session(r)
+	}
 	if !ok {
 		unauthorized(w)
 		return

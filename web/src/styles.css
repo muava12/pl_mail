@@ -663,6 +663,7 @@ button {
 }
 
 .mail-row {
+  position: relative;
   display: flex;
   align-items: flex-start;
   gap: 12px;
@@ -684,6 +685,21 @@ button {
 
 /* The 36px circle (thread_row.html.twig:518-525). Its colour comes from the
    address, never from the row's state. */
+/* The row's one link, laid over the row so the flex line underneath keeps its
+   layout and the whole row is still the click target (#151). The move control
+   is raised above it below, so its menu is reachable. */
+.row-open {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+}
+
+.row-open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .row-avatar {
   display: flex;
   flex: none;
@@ -831,6 +847,8 @@ button {
 /* The paperclip and the date both ride the row's trailing edge, level with the
    middle of the row (thread_row.html.twig:919-975). */
 .row-meta {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex: none;
   align-items: center;
@@ -1186,6 +1204,44 @@ button {
   cursor: pointer;
 }
 
+/* The downloadable parts, under the body they belong to. A chip rather than a
+   table: a message carries one or two files, and a row of quiet pills reads
+   faster than a second layout inside the message. */
+.message-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 0 42px;
+}
+
+.attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  color: var(--ink);
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.attachment-chip:hover {
+  background: var(--surface-2);
+}
+
+.attachment-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.attachment-size {
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
 .message-quote {
   margin: 8px 0 0 42px;
   padding-left: 10px;
@@ -1201,7 +1257,8 @@ button {
 
   .message-body,
   .quote-toggle,
-  .message-quote {
+  .message-quote,
+  .message-attachments {
     margin-left: 0;
   }
 }

@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
+
+	"github.com/muava12/pl_mail/server/internal/store"
 )
 
 // fakeListMail answers the methods the list and thread routes call, in order,
@@ -43,6 +46,46 @@ func (f *fakeFolders) MailboxIDsForMessages(_ context.Context, _ int32, ids []in
 		return nil, f.err
 	}
 	return f.byMessage, nil
+}
+
+// fakeBodies is the store half of the thread route: the stored body and the
+// stored parts of the messages it names. It records the ids it was asked for, so
+// a route that reads another account's rows or skips the read altogether shows
+// up here.
+type fakeBodies struct {
+	bodies  map[int32]store.MessageBody
+	parts   map[int32][]store.MessageAttachment
+	err     error
+	askedOn [][]int32
+}
+
+func (f *fakeBodies) MessageBodies(_ context.Context, _ int32, ids []int32) (map[int32]store.MessageBody, error) {
+	f.askedOn = append(f.askedOn, ids)
+	if f.err != nil {
+		return nil, f.err
+	}
+
+	answer := make(map[int32]store.MessageBody, len(ids))
+	for _, id := range ids {
+		if body, ok := f.bodies[id]; ok {
+			answer[id] = body
+		}
+	}
+	return answer, nil
+}
+
+func (f *fakeBodies) MessageAttachments(_ context.Context, _ int32, ids []int32) (map[int32][]store.MessageAttachment, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+
+	answer := make(map[int32][]store.MessageAttachment, len(ids))
+	for _, id := range ids {
+		if parts, ok := f.parts[id]; ok {
+			answer[id] = parts
+		}
+	}
+	return answer, nil
 }
 
 // boxes is the Mailbox/get answer: one Inbox named as the IMAP import names it,
@@ -265,7 +308,7 @@ func TestThreadRunsThreadThenGet(t *testing.T) {
 		}},
 	}}
 
-	answer, found, err := runThread(mail, "1", "2")
+	answer, found, err := runThread(context.Background(), mail, &fakeBodies{}, 1, "2")
 	if err != nil || !found {
 		t.Fatalf("runThread: found=%v err=%v", found, err)
 	}
@@ -290,7 +333,7 @@ func TestThreadUnknownIsNotFound(t *testing.T) {
 		"Thread/get": map[string]any{"list": []map[string]any{}, "notFound": []string{"404"}},
 	}}
 
-	if _, found, err := runThread(mail, "1", "404"); err != nil || found {
+	if _, found, err := runThread(context.Background(), mail, &fakeBodies{}, 1, "404"); err != nil || found {
 		t.Fatalf("found=%v err=%v, want not found", found, err)
 	}
 }
@@ -345,5 +388,82 @@ func TestFolderListRefusesAnUnknownFolder(t *testing.T) {
 	}
 	if len(mail.calls) != 1 || mail.calls[0] != "Mailbox/get" {
 		t.Fatalf("calls = %v, want Mailbox/get alone", mail.calls)
+	}
+}
+
+// TestThreadCarriesTheBodyTheReaderNeeds is the bug that made a message open on
+// an empty page: the route answered the headers and no body. What it must answer
+// now is the message's own text, the reply history apart from it so the view can
+// fold it, and the parts a reader can download.
+func TestThreadCarriesTheBodyTheReaderNeeds(t *testing.T) {
+	mail := &fakeListMail{answers: map[string]any{
+		"Thread/get": map[string]any{"list": []map[string]any{{"id": "2", "emailIds": []string{"7", "9"}}}},
+		"Email/get": map[string]any{"list": []map[string]any{
+			{"id": "7", "subject": "Leiter zurueckbringen", "from": []map[string]any{{"name": "Bo", "email": "bo@hafenkran.test"}},
+				"to": []map[string]any{{"email": "me@plmail.test"}}, "receivedAt": "2026-01-03T10:00:00Z", "keywords": map[string]bool{}},
+			{"id": "9", "subject": "Re: Leiter zurueckbringen", "from": []map[string]any{{"name": "Bo", "email": "bo@hafenkran.test"}},
+				"to": []map[string]any{{"email": "me@plmail.test"}}, "receivedAt": "2026-01-03T11:00:00Z", "keywords": map[string]bool{"$seen": true}},
+		}},
+	}}
+	bodies := &fakeBodies{
+		bodies: map[int32]store.MessageBody{
+			7: {HTML: `<p>Die Leiter steht am Freitag im Hof.</p><img src="/mail/attachment/31">` +
+				`<div>Am 20.02.2026 schrieb Bo Hafenkran:</div><blockquote><p>Fruehere Zusage.</p></blockquote>`},
+			// A message with no HTML body reads as its plain text, escaped.
+			9: {Text: "Danke <b>sehr</b>\nBis Freitag"},
+		},
+		parts: map[int32][]store.MessageAttachment{
+			7: {{ID: 31, ContentType: "image/png", Name: "hof.png", Size: 68, Inline: true},
+				{ID: 32, ContentType: "application/pdf", Name: "Leihschein.pdf", Size: 48}},
+		},
+	}
+
+	answer, found, err := runThread(context.Background(), mail, bodies, 1, "2")
+	if err != nil || !found {
+		t.Fatalf("runThread: found=%v err=%v", found, err)
+	}
+	if len(bodies.askedOn) != 1 || len(bodies.askedOn[0]) != 2 {
+		t.Fatalf("the body read was asked for %v, want both ids once", bodies.askedOn)
+	}
+
+	first := answer.Messages[0]
+	if !strings.Contains(first.BodyHTML, "Die Leiter steht am Freitag im Hof.") {
+		t.Fatalf("the message's own text is missing: %q", first.BodyHTML)
+	}
+	if strings.Contains(first.BodyHTML, "Fruehere Zusage") {
+		t.Fatalf("the reply history stayed in the body: %q", first.BodyHTML)
+	}
+	if !strings.Contains(first.QuoteHTML, "Fruehere Zusage") {
+		t.Fatalf("the reply history is not folded away: %q", first.QuoteHTML)
+	}
+	if !strings.Contains(first.BodyHTML, `src="/mail/attachment/31"`) {
+		t.Fatalf("the inline image lost its rewritten cid: %q", first.BodyHTML)
+	}
+	if len(first.Attachments) != 1 || first.Attachments[0].Name != "Leihschein.pdf" ||
+		first.Attachments[0].URL != "/mail/attachment/32" {
+		t.Fatalf("attachments = %+v, want the one file with its route", first.Attachments)
+	}
+
+	second := answer.Messages[1]
+	if !strings.Contains(second.BodyHTML, "Danke &lt;b&gt;sehr&lt;/b&gt;") {
+		t.Fatalf("the plain-text body was not escaped: %q", second.BodyHTML)
+	}
+	if strings.Contains(second.BodyHTML, "<b>sehr</b>") {
+		t.Fatalf("sender HTML reached the page: %q", second.BodyHTML)
+	}
+}
+
+// A body read that fails is a refusal, not a message that opens with nothing in
+// it: an empty page is the bug this route exists to stop.
+func TestThreadSurfacesABodyReadError(t *testing.T) {
+	mail := &fakeListMail{answers: map[string]any{
+		"Thread/get": map[string]any{"list": []map[string]any{{"id": "2", "emailIds": []string{"7"}}}},
+		"Email/get": map[string]any{"list": []map[string]any{
+			{"id": "7", "subject": "s", "from": []map[string]any{{"email": "bo@hafenkran.test"}}, "receivedAt": "2026-01-03T10:00:00Z", "keywords": map[string]bool{}},
+		}},
+	}}
+
+	if _, _, err := runThread(context.Background(), mail, &fakeBodies{err: errors.New("connection reset")}, 1, "2"); err == nil {
+		t.Fatalf("want the read's error, got none")
 	}
 }

@@ -3,9 +3,13 @@
  *
  * The root list links here through a thread id, and this route asks
  * GET /api/mail/thread, which runs Thread/get and Email/get inside the Go
- * server. Bodies are not ported yet (server/internal/jmap/mail/email.go
- * publishes no htmlBody), so the answer carries the headers and the view prints
- * no invented text: what is not on the server stays off the page.
+ * server and reads each message's body from the store. The answer carries what
+ * the reader needs: the sender, the date, the sanitised body, the reply history
+ * apart from it, and the parts the message has.
+ *
+ * Nothing is invented here. A message whose body the server holds nothing for
+ * draws no body, and the view says nothing about it rather than printing text
+ * the sender never wrote.
  */
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
@@ -24,8 +28,11 @@ export function threadMessages(answer: ThreadAnswer, now = new Date()): ThreadMe
     fromAddress: message.senderAddress,
     to: message.to,
     receivedAt: formatRowDate(new Date(message.receivedAt), now),
-    // No body is published yet, so the document draws the headers only.
-    bodyHtml: '',
+    bodyHtml: message.bodyHtml ?? '',
+    // Absent rather than empty: the view draws its toggle only when there is a
+    // history to open.
+    quoteHtml: (message.quoteHtml ?? '') === '' ? undefined : message.quoteHtml,
+    attachments: message.attachments ?? [],
     color: senderShade(message.senderAddress),
     initials: senderInitial(message.sender, message.senderAddress),
     signature: signatureOf({

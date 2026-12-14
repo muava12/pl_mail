@@ -27,6 +27,7 @@ import type { MailRowData } from './MailRow'
 export function rowData(row: InboxRow): MailRowData {
   return {
     id: row.id,
+    threadId: row.threadId,
     sender: row.sender,
     senderAddress: row.senderAddress,
     subject: row.subject,
