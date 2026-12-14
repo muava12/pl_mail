@@ -20,10 +20,17 @@ type MessageRow struct {
 	FromAddress *string
 	FromName    *string
 	ToAddresses []byte // the json column, decoded by the protocol layer
-	ReceivedAt  *time.Time
-	SentAt      *time.Time
-	CreatedAt   time.Time
-	Preview     *string
+	CcAddresses []byte // the json column, decoded by the protocol layer
+	// InReplyTo and References are json columns holding bare Message-IDs.
+	InReplyTo  []byte
+	References []byte
+	// Size is the octets of the message as it arrived. Nullable in the frozen
+	// schema, and a message imported without one keeps NULL.
+	Size       *int32
+	ReceivedAt *time.Time
+	SentAt     *time.Time
+	CreatedAt  time.Time
+	Preview    *string
 	// HasAttachments is NOT NULL in the frozen schema, so it is a plain bool.
 	HasAttachments bool
 	SeenAt         *time.Time
@@ -45,6 +52,7 @@ type MessageRow struct {
 // planner returns and a stable list is easier to check.
 const messagesByIDQuery = `
 	SELECT id, thread_id, subject, from_address, from_name, to_addresses,
+	       cc_addresses, in_reply_to, thread_references, size,
 	       received_at, sent_at, created_at, preview, has_attachments,
 	       seen_at, starred_at, flags, crypto, signature_state, signer
 	  FROM message
@@ -69,7 +77,8 @@ func (s *Store) MessagesByID(ctx context.Context, accountID int32, ids []int32) 
 	for rows.Next() {
 		var m MessageRow
 		if err := rows.Scan(&m.ID, &m.ThreadID, &m.Subject, &m.FromAddress, &m.FromName,
-			&m.ToAddresses, &m.ReceivedAt, &m.SentAt, &m.CreatedAt, &m.Preview,
+			&m.ToAddresses, &m.CcAddresses, &m.InReplyTo, &m.References, &m.Size,
+			&m.ReceivedAt, &m.SentAt, &m.CreatedAt, &m.Preview,
 			&m.HasAttachments, &m.SeenAt, &m.StarredAt, &m.Flags,
 			&m.Crypto, &m.SignatureState, &m.Signer); err != nil {
 			return nil, err
@@ -113,6 +122,60 @@ func (s *Store) MailboxIDsByMessage(ctx context.Context, accountID int32, messag
 			return nil, err
 		}
 		byMessage[messageID] = append(byMessage[messageID], strconv.FormatInt(int64(bindingID), 10))
+	}
+
+	return byMessage, rows.Err()
+}
+
+// MessagePart is one `message_part` row as Email/get's bodyStructure reads it:
+// a part of the message that is not its flattened body, whether or not a file
+// was kept for it.
+type MessagePart struct {
+	ID          int32
+	ContentType string
+	Filename    *string
+	ContentID   *string
+	Disposition string
+	// Size is nullable in the frozen schema: a part the sender declared without
+	// a length has none.
+	Size   *int32
+	Inline bool
+}
+
+// messagePartsQuery lists every stored part of a page of messages. Unlike
+// messageAttachmentsQuery it keeps a part with no file, and one with no name:
+// bodyStructure describes the parts the message holds, and a reader's download
+// link is a different question.
+const messagePartsQuery = `
+	SELECT p.message_id, p.id, p.content_type, p.filename, p.content_id,
+	       p.disposition, p.size, p.is_inline
+	  FROM message_part p
+	  JOIN message m ON m.id = p.message_id
+	 WHERE m.account_id = $1 AND p.message_id = ANY($2)
+	 ORDER BY p.id`
+
+// MessageParts maps each message id to its stored parts, in the order the
+// ingest wrote them, scoped to the account the way every read here is.
+func (s *Store) MessageParts(ctx context.Context, accountID int32, ids []int32) (map[int32][]MessagePart, error) {
+	byMessage := make(map[int32][]MessagePart, len(ids))
+	if len(ids) == 0 {
+		return byMessage, nil
+	}
+
+	rows, err := s.pool.Query(ctx, messagePartsQuery, accountID, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var messageID int32
+		var part MessagePart
+		if err := rows.Scan(&messageID, &part.ID, &part.ContentType, &part.Filename,
+			&part.ContentID, &part.Disposition, &part.Size, &part.Inline); err != nil {
+			return nil, err
+		}
+		byMessage[messageID] = append(byMessage[messageID], part)
 	}
 
 	return byMessage, rows.Err()
