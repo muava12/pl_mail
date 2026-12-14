@@ -26,12 +26,13 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ApiError } from '../auth/api'
 import { messageOf } from '../auth/AuthGate'
-import { readImport, startImport, type ImportState } from '../mail/api'
+import { listFolders, readImport, startImport, type ImportState, type MailFolder } from '../mail/api'
 import {
   accountsApi,
   blankAccount,
   formOf,
   type AccountForm,
+  type AccountServices,
   type CheckResult,
   type MailAccount,
 } from './api'
@@ -86,6 +87,10 @@ export function Accounts() {
   // The id of the account waiting for its confirmation, and nothing is removed
   // until the second press.
   const [removing, setRemoving] = useState<number | null>(null)
+
+  // The folders panel (#206): the row's folder button opens it for one account,
+  // and null means no panel.
+  const [foldersOf, setFoldersOf] = useState<MailAccount | null>(null)
 
   const [progress, setProgress] = useState<ImportState | null>(null)
   const timer = useRef<number | null>(null)
@@ -269,6 +274,66 @@ export function Accounts() {
     }
   }
 
+  // move is the drag, and the two chevrons that do the same thing from a
+  // keyboard: the order is written as one list, so the two can never disagree.
+  async function move(id: number, direction: -1 | 1) {
+    const from = accounts.findIndex((account) => account.id === id)
+    const to = from + direction
+    if (from < 0 || to < 0 || to >= accounts.length) return
+    const next = [...accounts]
+    const moved = next[from]
+    if (moved === undefined) return
+    next.splice(from, 1)
+    next.splice(to, 0, moved)
+    setAccounts(next)
+    setError('')
+    try {
+      const answer = await accountsApi.reorder(next.map((account) => account.id))
+      setAccounts(answer.accounts)
+      setSaved('Order saved.')
+    } catch (err) {
+      // The list goes back to what the server holds: an order the server refused
+      // is not the order the page is allowed to show.
+      setAccounts(accounts)
+      setError(err instanceof ApiError ? err.message : messageOf(err))
+    }
+  }
+
+  // makePrimary chooses the account new mail is sent from. The badge follows the
+  // flag, never the position in the list.
+  async function makePrimary(id: number) {
+    setBusy(true)
+    setError('')
+    try {
+      await accountsApi.primary(id)
+      const list = await accountsApi.list()
+      setAccounts(list.accounts)
+      setSaved('Primary account changed.')
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : messageOf(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // savePreferences is the row's menus: the colour, the check interval, and the
+  // services. One body per menu, so a menu never resets what another menu wrote.
+  async function savePreferences(
+    id: number,
+    body: { colorIndex?: number; customColor?: string; syncIntervalMinutes?: number; services?: AccountServices },
+  ) {
+    setBusy(true)
+    setError('')
+    try {
+      const answer = await accountsApi.preferences(id, body)
+      setAccounts((current) => current.map((account) => (account.id === id ? answer.account : account)))
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : messageOf(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function remove(id: number) {
     setBusy(true)
     setError('')
@@ -313,55 +378,37 @@ export function Accounts() {
         </p>
       ) : null}
 
+      <p className="account-order-hint">
+        Drag to arrange this list. The order is how accounts are shown and nothing else: the account
+        new messages are sent from is the one marked Primary.
+      </p>
+
       <ul className="account-list" aria-busy={!loaded}>
-        {accounts.map((account) => (
-          <li className="account-row" key={account.id}>
-            <div className="account-who">
-              <span className="account-label">
-                {account.label}
-                {account.primary ? <span className="account-badge">Primary</span> : null}
-              </span>
-              <span className="account-address">{account.email}</span>
-              <span className="account-servers">
-                {account.imap.host === '' ? 'No incoming server yet' : account.imap.host} ·{' '}
-                {account.smtp.host === '' ? 'no outgoing server yet' : account.smtp.host}
-              </span>
-              <span className="account-servers">
-                Incoming {tlsLabel(account.imap.encryption)} · outgoing {tlsLabel(account.smtp.encryption)}
-              </span>
-            </div>
-            {removing === account.id ? (
-              <div className="account-confirm">
-                <p>
-                  Remove <strong>{account.label}</strong> and the mail stored for it?
-                </p>
-                <div className="account-actions">
-                  <button
-                    className="btn-quiet"
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void remove(account.id)}
-                  >
-                    Remove
-                  </button>
-                  <button className="btn-quiet" type="button" onClick={() => setRemoving(null)}>
-                    Cancel
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="account-actions">
-                <button className="btn-quiet" type="button" onClick={() => openEdit(account)}>
-                  Edit
-                </button>
-                <button className="btn-quiet" type="button" onClick={() => setRemoving(account.id)}>
-                  Remove
-                </button>
-              </div>
-            )}
-          </li>
+        {accounts.map((account, position) => (
+          <AccountRow
+            key={account.id}
+            account={account}
+            first={position === 0}
+            last={position === accounts.length - 1}
+            busy={busy}
+            removing={removing === account.id}
+            onMove={(direction) => void move(account.id, direction)}
+            onPrimary={() => void makePrimary(account.id)}
+            onEdit={() => openEdit(account)}
+            onRemove={() => setRemoving(account.id)}
+            onCancelRemove={() => setRemoving(null)}
+            onConfirmRemove={() => void remove(account.id)}
+            onPreferences={(body) => void savePreferences(account.id, body)}
+            onFolders={() => setFoldersOf(account)}
+          />
         ))}
       </ul>
+
+      <a className="account-aliases-link" href="/settings/aliases">
+        Aliases
+      </a>
+
+      {foldersOf !== null ? <FoldersPanel account={foldersOf} onClose={() => setFoldersOf(null)} /> : null}
 
       {editing === null ? (
         <button className="btn-primary" type="button" onClick={openAdd} disabled={!loaded}>
@@ -797,6 +844,366 @@ function ImportProgress({
       <div className="import-bar" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
         <span style={{ width: `${percent}%` }} />
       </div>
+    </div>
+  )
+}
+
+/**
+ * AccountRow is one row of the list, drawn the way the reference draws it (#206):
+ * a drag handle with a chevron above and below for a keyboard, a dot for whether
+ * the account is switched on at all, the label with its Primary badge, the sign-in
+ * badge, and the icon actions down the right.
+ *
+ * The order is a number the server keeps, never a side effect of the primary flag:
+ * dragging a row used to change the address new mail was sent from, and the
+ * reference's own comment says why that was wrong.
+ */
+function AccountRow({
+  account,
+  first,
+  last,
+  busy,
+  removing,
+  onMove,
+  onPrimary,
+  onEdit,
+  onRemove,
+  onCancelRemove,
+  onConfirmRemove,
+  onPreferences,
+  onFolders,
+}: {
+  account: MailAccount
+  first: boolean
+  last: boolean
+  busy: boolean
+  removing: boolean
+  onMove: (direction: -1 | 1) => void
+  onPrimary: () => void
+  onEdit: () => void
+  onRemove: () => void
+  onCancelRemove: () => void
+  onConfirmRemove: () => void
+  onPreferences: (body: {
+    colorIndex?: number
+    customColor?: string
+    syncIntervalMinutes?: number
+    services?: AccountServices
+  }) => void
+  onFolders: () => void
+}) {
+  const [menu, setMenu] = useState<'colour' | 'interval' | 'services' | null>(null)
+  const anyOn =
+    account.services.receive ||
+    account.services.send ||
+    account.services.calendar ||
+    account.services.contacts ||
+    account.services.tasks
+  const address = account.email || account.label
+
+  return (
+    <li className="account-row" data-account-id={account.id}>
+      <div className="account-order">
+        <button
+          type="button"
+          className="account-order-move"
+          disabled={first || busy}
+          aria-label={`Move ${address} up the list`}
+          onClick={() => onMove(-1)}
+        >
+          <span aria-hidden="true">▲</span>
+        </button>
+        <span className="account-drag-handle" title="Drag to reorder" aria-hidden="true">
+          ⠿
+        </span>
+        <button
+          type="button"
+          className="account-order-move"
+          disabled={last || busy}
+          aria-label={`Move ${address} down the list`}
+          onClick={() => onMove(1)}
+        >
+          <span aria-hidden="true">▼</span>
+        </button>
+      </div>
+
+      <span
+        className="account-status"
+        data-on={anyOn}
+        title={anyOn ? 'Active' : 'Disabled'}
+        aria-label={anyOn ? 'Active' : 'Disabled'}
+      />
+
+      <div className="account-who">
+        <span className="account-label">
+          <span className="account-name" data-account-label>
+            {account.label}
+          </span>
+          {account.primary ? (
+            <span className="account-badge" title="New messages are sent from this account by default.">
+              Primary
+            </span>
+          ) : null}
+        </span>
+        {account.nickname ? <span className="account-address">{account.email}</span> : null}
+        <span className="account-servers">
+          {account.imap.username || account.smtp.username} ·{' '}
+          {account.imap.host === '' ? account.smtp.host : account.imap.host}
+        </span>
+      </div>
+
+      <span className="account-type" data-password={account.authType !== 'oauth'}>
+        {account.authType === 'oauth'
+          ? `${account.oauthProvider === 'microsoft' ? 'Microsoft' : 'Google'} (OAuth)`
+          : (account.protocol || 'imap').toUpperCase()}
+      </span>
+
+      <div className="account-icons">
+        {!account.primary && account.services.send ? (
+          <button
+            type="button"
+            className="account-make-primary"
+            disabled={busy}
+            title={`Send new messages from ${address} by default`}
+            onClick={onPrimary}
+          >
+            <span aria-hidden="true">☆</span> Make primary
+          </button>
+        ) : null}
+
+        <button
+          type="button"
+          className="account-icon-action"
+          aria-label="Folders"
+          title="Folders"
+          onClick={onFolders}
+        >
+          <span aria-hidden="true">🗀</span>
+        </button>
+
+        <div className="account-menu">
+          <button
+            type="button"
+            className="account-icon-action"
+            aria-label={`Change the colour of ${address}`}
+            title={`Change the colour of ${address}`}
+            aria-haspopup="true"
+            aria-expanded={menu === 'colour'}
+            onClick={() => setMenu(menu === 'colour' ? null : 'colour')}
+          >
+            <span className="account-swatch" data-on={account.customColor === undefined} aria-hidden="true" />
+          </button>
+          {menu === 'colour' ? (
+            <div className="account-menu-body" role="group" aria-label={`Change the colour of ${address}`}>
+              <div className="account-swatches">
+                {[0, 1, 2, 3, 4, 5, 6, 7].map((index) => (
+                  <button
+                    type="button"
+                    key={index}
+                    className="account-swatch-button"
+                    data-index={index}
+                    aria-pressed={account.customColor === undefined && account.colorIndex === index}
+                    aria-label={`Colour ${index}`}
+                    disabled={busy}
+                    onClick={() => {
+                      onPreferences({ colorIndex: index })
+                      setMenu(null)
+                    }}
+                  />
+                ))}
+              </div>
+              <label className="account-menu-field">
+                <span>Custom colour</span>
+                <input
+                  type="color"
+                  defaultValue={account.customColor ?? '#0072b2'}
+                  disabled={busy}
+                  onChange={(event) => onPreferences({ customColor: event.target.value })}
+                />
+              </label>
+            </div>
+          ) : null}
+        </div>
+
+        <div className="account-menu">
+          <button
+            type="button"
+            className="account-icon-action"
+            aria-label={`Checked for new mail every ${account.syncIntervalMinutes} min — change how often for ${address}`}
+            title={`Checked for new mail every ${account.syncIntervalMinutes} min`}
+            aria-haspopup="true"
+            aria-expanded={menu === 'interval'}
+            onClick={() => setMenu(menu === 'interval' ? null : 'interval')}
+          >
+            <span aria-hidden="true">⏱</span>
+          </button>
+          {menu === 'interval' ? (
+            <div className="account-menu-body" role="group" aria-label="Check for new mail every … min">
+              <p className="account-menu-heading">Check for new mail every … min</p>
+              <div className="account-intervals">
+                {[1, 2, 5, 10, 15, 30, 60].map((minutes) => (
+                  <button
+                    type="button"
+                    key={minutes}
+                    aria-pressed={account.syncIntervalMinutes === minutes}
+                    aria-label={`Every ${minutes} min`}
+                    disabled={busy}
+                    onClick={() => {
+                      onPreferences({ syncIntervalMinutes: minutes })
+                      setMenu(null)
+                    }}
+                  >
+                    {minutes}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </div>
+
+        {account.authType !== 'oauth' ? (
+          <button
+            type="button"
+            className="account-icon-action"
+            aria-label="Edit account"
+            title="Edit account"
+            onClick={onEdit}
+          >
+            <span aria-hidden="true">✎</span>
+          </button>
+        ) : null}
+
+        <div className="account-menu">
+          <button
+            type="button"
+            className="account-icon-action"
+            aria-label={`Mail, calendar and contacts for ${address}`}
+            title={`Mail, calendar and contacts for ${address}`}
+            aria-haspopup="true"
+            aria-expanded={menu === 'services'}
+            onClick={() => setMenu(menu === 'services' ? null : 'services')}
+          >
+            <span aria-hidden="true" data-on={anyOn}>
+              {anyOn ? '⏻' : '⭘'}
+            </span>
+          </button>
+          {menu === 'services' ? (
+            <div className="account-menu-body" role="group" aria-label={`Mail, calendar and contacts for ${address}`}>
+              {(
+                [
+                  ['receive', 'Receive mail'],
+                  ['send', 'Send mail'],
+                  ['calendar', 'Calendar'],
+                  ['contacts', 'Contacts'],
+                  ['tasks', 'Tasks'],
+                ] as const
+              ).map(([key, label]) => (
+                <label className="account-menu-check" key={key}>
+                  <input
+                    type="checkbox"
+                    checked={account.services[key]}
+                    disabled={busy}
+                    onChange={(event) =>
+                      onPreferences({ services: { ...account.services, [key]: event.target.checked } })
+                    }
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+          ) : null}
+        </div>
+
+        <button
+          type="button"
+          className="account-icon-action account-icon-danger"
+          aria-label="Remove account"
+          title="Remove account"
+          onClick={onRemove}
+        >
+          <span aria-hidden="true">🗑</span>
+        </button>
+      </div>
+
+      {removing ? (
+        <div className="account-confirm">
+          <p>
+            Remove <strong>{account.label}</strong> and the mail stored for it?
+          </p>
+          <div className="account-actions">
+            <button className="btn-quiet" type="button" disabled={busy} onClick={onConfirmRemove}>
+              Remove
+            </button>
+            <button className="btn-quiet" type="button" onClick={onCancelRemove}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </li>
+  )
+}
+
+/**
+ * FoldersPanel is the row's folder button (#206). The reference's modal switches
+ * folders on and off; this server has the folder tree and its counters, so the
+ * panel lists them and says what it cannot do yet. The folders belong to the
+ * account the inbox reads, which is the primary one.
+ */
+function FoldersPanel({ account, onClose }: { account: MailAccount; onClose: () => void }) {
+  const [folders, setFolders] = useState<MailFolder[] | null>(null)
+  const [problem, setProblem] = useState('')
+
+  useEffect(() => {
+    if (!account.primary) return
+    let cancelled = false
+    void (async () => {
+      try {
+        const answer = await listFolders()
+        if (!cancelled) setFolders(answer.folders)
+      } catch (err) {
+        if (!cancelled) setProblem(messageOf(err))
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [account.primary])
+
+  return (
+    <div className="account-panel" role="dialog" aria-label={`Folders — ${account.label}`}>
+      <div className="account-panel-head">
+        <h3 className="pane-subtitle">Folders — {account.label}</h3>
+        <button className="btn-quiet" type="button" onClick={onClose}>
+          Done
+        </button>
+      </div>
+      {!account.primary ? (
+        <p className="pane-note">
+          The folder tree belongs to the account the inbox reads, which is {account.primary ? 'this' : 'the primary'}{' '}
+          account. Switching a folder off is not in this server yet.
+        </p>
+      ) : problem !== '' ? (
+        <p className="auth-error" role="alert">
+          {problem}
+        </p>
+      ) : folders === null ? (
+        <p className="pane-note">Reading the folders…</p>
+      ) : folders.length === 0 ? (
+        <p className="pane-note">No folders yet. They are listed after the first sync.</p>
+      ) : (
+        <ul className="account-folders">
+          {folders.map((folder) => (
+            <li key={folder.id}>
+              <span className="account-folder-name">{folder.name}</span>
+              <span className="account-folder-count">
+                {folder.unread} / {folder.total}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="pane-note">Switching a folder off, and watching one, is not in this server yet.</p>
     </div>
   )
 }
