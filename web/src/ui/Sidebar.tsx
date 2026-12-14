@@ -46,7 +46,7 @@ export function Sidebar({ onCompose }: { onCompose?: () => void }) {
       <section className="side-section">
         <header>
           <Icons.ChevronDown size={12} />
-          <h2>Labels</h2>
+          <span className="side-heading">Labels</span>
         </header>
         <p className="side-empty">No labels yet</p>
       </section>
@@ -54,7 +54,7 @@ export function Sidebar({ onCompose }: { onCompose?: () => void }) {
       <section className="side-section">
         <header>
           <Icons.ChevronDown size={12} />
-          <h2>Accounts</h2>
+          <span className="side-heading">Accounts</span>
         </header>
         <p className="side-empty side-empty-italic">No accounts yet</p>
       </section>

@@ -13,7 +13,10 @@ export function CalendarPane() {
         <button className="icon-btn small" aria-label="Next day">
           <Icons.ChevronRight size={14} />
         </button>
-        <span className="calendar-date">Dec 10</span>
+        {/* The date is the pane's heading, as it is in the reference
+            (templates/calendar/_toolbar_shell.html.twig:159) — a span here put
+            the pane's only title outside the page outline. */}
+        <h2 className="calendar-date">Dec 10</h2>
         <div className="spacer" />
         <button className="icon-btn small" aria-label="Agenda view">
           <Icons.List size={14} />

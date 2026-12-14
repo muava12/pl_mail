@@ -26,7 +26,27 @@ const browser = await chromium.launch()
 const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, ignoreHTTPSErrors: true })
 const page = await context.newPage()
 
-await page.goto(BASE + '/', { waitUntil: 'networkidle' })
+/**
+ * A navigation that survives the reference stack's first minute. Caddy answers
+ * with a closed socket while it reloads its certificate after a fresh start, and
+ * a run that treats that as "the app is down" fails on the one thing this script
+ * exists to do.
+ */
+async function visit(path, attempts = 3) {
+  let lastError
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      return await page.goto(BASE + path, { waitUntil: 'networkidle', timeout: 30000 })
+    } catch (error) {
+      lastError = error
+      if (!/ERR_CONNECTION|ERR_NETWORK|ERR_EMPTY_RESPONSE/.test(String(error))) throw error
+      await page.waitForTimeout(2000 * attempt)
+    }
+  }
+  throw lastError
+}
+
+await visit('/')
 console.log('landed on:', await page.title())
 
 const createHeading = page.getByRole('heading', { name: /create your account/i })
@@ -38,11 +58,27 @@ if (await createHeading.count()) {
   await page.locator('#first_admin_plainPassword_first').fill(PASSWORD)
   await page.locator('#first_admin_plainPassword_second').fill(PASSWORD)
   await page.getByRole('button', { name: /create|sign up|continue/i }).click()
-  await page.waitForLoadState('networkidle')
+  await page.waitForLoadState('networkidle').catch(() => {})
   console.log('after create:', page.url(), await page.title())
+  // The first admin ends the install, and the install restarts the container to
+  // pick up its new secrets. While it is coming back, Caddy's socket closes on
+  // every request for a minute or more, so the wait swallows those closures and
+  // polls the title instead of aborting: a session written during the restart
+  // would be a session on a container that no longer exists.
+  for (let attempt = 0; attempt < 60; attempt++) {
+    try {
+      await visit('/', 2)
+      if (!/install|restarting/i.test(await page.title())) break
+    } catch {
+      // the socket is closed because the container is mid-restart, and the loop's
+      // sleep is the wait
+    }
+    await page.waitForTimeout(3000)
+  }
+  console.log('install finished:', await page.title())
 } else {
   console.log('account exists, logging in')
-  await page.goto(BASE + '/login', { waitUntil: 'networkidle' })
+  await visit('/login')
   // The login form derives unlock_key and auth_hash in the browser from a
   // prelogin salt, so fill, then wait before submitting.
   await page.locator('#inputEmail').fill(EMAIL)
@@ -65,7 +101,7 @@ if (await createHeading.count()) {
 
 // The inbox is the screen the port must reproduce. Refuse to write state if we
 // did not reach it: a baseline of the wrong page is worse than no baseline.
-await page.goto(BASE + '/', { waitUntil: 'networkidle' })
+await visit('/')
 
 // The first run shows a 7-step onboarding modal over the inbox, which would
 // make every screenshot a screenshot of the modal. Dismiss it once, and the

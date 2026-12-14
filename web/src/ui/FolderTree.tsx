@@ -117,7 +117,7 @@ export function FolderTree() {
     <section className="side-section folder-tree" aria-label="Folders">
       <header>
         <Icons.ChevronDown size={12} />
-        <h2>Folders</h2>
+        <span className="side-heading">Folders</span>
         <button className="tree-add" type="button" aria-label="New folder" title="New folder" onClick={() => startCreate('')}>
           <Icons.Plus size={12} />
         </button>
