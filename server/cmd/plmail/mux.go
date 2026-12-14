@@ -19,6 +19,7 @@ import (
 	"github.com/muava12/pl_mail/server/internal/contacts"
 	"github.com/muava12/pl_mail/server/internal/enc"
 	"github.com/muava12/pl_mail/server/internal/imap"
+	jmapcalendar "github.com/muava12/pl_mail/server/internal/jmap/calendar"
 	mailjmap "github.com/muava12/pl_mail/server/internal/jmap/mail"
 	"github.com/muava12/pl_mail/server/internal/mailcrypto"
 	"github.com/muava12/pl_mail/server/internal/selftest"
@@ -250,10 +251,13 @@ func buildMux(ctx context.Context, addr string, ui *webui.Handler) (*http.ServeM
 	}
 	folders.Register(mux)
 	// The month view reads its month in one request, from the same frozen tables
-	// the JMAP methods read. It is a read-only view route, not a second API: the
-	// browser holds no app password, so the JMAP surface cannot be its source.
-	// Both view routes read one person's mail, so both demand that person's
-	// session cookie and both answer only the accounts that person owns.
+	// the JMAP methods read. It is a view route, not a second API: the browser
+	// holds no app password, so the JMAP surface cannot be its source. The routes
+	// beside it are the same argument for the write side (#119): the editor creates,
+	// patches and deletes through CalendarEvent/set, never through SQL of its own.
+	//
+	// Both view routes read one person's mail, so both demand that person's session
+	// cookie and both answer only the accounts that person owns.
 	guard := requireSession(sessions, authService)
 	mux.HandleFunc("GET /api/calendar/events", guard(func(w http.ResponseWriter, r *http.Request, user auth.User) {
 		account, ok := viewAccount(r.Context(), authService, user)
@@ -261,8 +265,28 @@ func buildMux(ctx context.Context, addr string, ui *webui.Handler) (*http.ServeM
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "no account to read a calendar for"})
 			return
 		}
+		// A person the port has never given a calendar gets one here, before the
+		// month is read: the grid's editor writes an event onto a calendar, and an
+		// account with none is a grid nothing can be written on
+		// (CalendarProvisioner::defaultFor in the reference).
+		if userID, err := calendars.UserOfAccount(r.Context(), account); err == nil {
+			if _, err := st.EnsureDefaultCalendar(r.Context(), userID); err != nil {
+				log.Printf("calendar: provision a default calendar for user %d: %v", userID, err)
+			}
+		}
 		handleCalendarMonth(calendars, account)(w, r)
 	}))
+	// The editor's five routes: one event read, and the three writes.
+	(&jmapcalendar.Events{
+		Handler: &jmapcalendar.Handler{Reader: calendars, Writer: st},
+		Account: func(r *http.Request) (int32, bool) {
+			user, ok := sessionUser(r, sessions, authService)
+			if !ok {
+				return 0, false
+			}
+			return viewAccount(r.Context(), authService, user)
+		},
+	}).Register(mux)
 	// The mail list's search box reads its rows here, for the reason the month
 	// view does: it runs Email/query then SearchSnippet/get inside this process.
 	mux.HandleFunc("GET /api/mail/search", guard(func(w http.ResponseWriter, r *http.Request, user auth.User) {

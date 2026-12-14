@@ -186,7 +186,8 @@ done
 # accounts routes are Settings → Accounts (#93): both refuse an anonymous request
 # before they read anything. A POST and a DELETE name the ones that would
 # otherwise write, and the connection test would otherwise dial a mail server.
-for pair in "POST /api/mail/folders" "PUT /api/mail/folders/1" "DELETE /api/mail/folders/1" \
+for pair in "POST /api/calendar/events" "PUT /api/calendar/events/1" "DELETE /api/calendar/events/1" \
+              "POST /api/mail/folders" "PUT /api/mail/folders/1" "DELETE /api/mail/folders/1" \
               "POST /api/accounts" "PUT /api/accounts/1" "DELETE /api/accounts/1" \
               "POST /api/accounts/check"; do
   method="${pair%% *}"
