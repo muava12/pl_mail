@@ -1,67 +1,162 @@
 /*
- * Settings: the tree beside the page (#123).
+ * Settings: the pane, the tree beside the page (#123).
  *
- * The reference lays the tree and the page side by side and folds the tree into
- * a panel below md (templates/settings/_nav.html.twig; app.css holds the
- * settings-nav rules). This copies the arrangement, not the file: the tree is a
- * column of 200px from 900px up, and above the page below that, because a phone
- * has room for one column and the page is the reason the person came.
+ * The reference draws Settings as a pane of its own — a rounded surface with a
+ * band across the top naming the screen — and inside it a two-column grid: the
+ * tree at 220px, the page beside it, 24px apart, 24px of padding around both
+ * (templates/settings/index.html.twig; the figures are the reference's Tailwind
+ * steps, not invented). Below md the tree becomes a panel behind one button,
+ * because a phone has room for one column and the page is why the person came.
  *
  * Tokens only, from styles.css, so a theme switch restyles this too.
  */
 
+/* ── The pane ────────────────────────────────────────────────────────────── */
+
+.settings-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+/* The band that names the screen. Its height is the mail pane's header row plus
+   the 4px above and below it that make every pane's rule line up (#678), so the
+   gear and the title sit on the same line as the mail toolbar's own. */
+.settings-pane-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 0 0 auto;
+  height: 54px;
+  padding: 0 24px;
+  color: var(--ink-faint);
+  border-bottom: 1px solid var(--border);
+}
+
+.settings-pane-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.settings-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 .settings-screen {
   display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
-  gap: 18px;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 24px;
+  padding: 24px;
   align-items: start;
-  min-height: 0;
-  padding: 16px 18px 24px;
-  overflow: auto;
 }
 
-/* One column below 900: the tree first, then the page. The tree keeps its own
-   scroll so opening a second area never hides the page behind it. */
-@media (max-width: 899px) {
-  .settings-screen {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
-    padding: 12px 12px 20px;
-  }
+/* ── The tree ────────────────────────────────────────────────────────────── */
 
-  .settings-tree {
-    max-height: 40vh;
-    overflow: auto;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--surface);
-    padding: 6px;
-  }
-}
-
-.settings-tree {
-  display: grid;
-  gap: 2px;
-  align-content: start;
+.settings-nav {
   min-width: 0;
 }
 
+/* Below md the tree is a panel behind this button, which names where you are. */
+.settings-nav-toggle {
+  display: none;
+}
+
+.settings-nav-panel {
+  min-width: 0;
+}
+
+.settings-nav-search {
+  position: relative;
+  margin-bottom: 12px;
+}
+
+.settings-nav-search-icon {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--ink-faint);
+  pointer-events: none;
+}
+
+.settings-nav-search input {
+  width: 100%;
+  height: 36px;
+  padding: 0 56px 0 32px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.settings-nav-search input::placeholder {
+  color: var(--ink-faint);
+}
+
+.settings-nav-search input:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+/* The palette's shortcut, named where people look for search. */
+.settings-nav-search kbd {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 0 6px;
+  font-family: inherit;
+  font-size: 10px;
+  line-height: 15px;
+  color: var(--ink-faint);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  pointer-events: none;
+}
+
+.settings-tree {
+  min-width: 0;
+}
+
+.settings-areas,
+.settings-pages {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-areas {
+  display: grid;
+  gap: 2px;
+}
+
 /* The area row: a toggle, not a heading, because it folds. The marker a
-   <summary> draws is replaced by the chevron below so the glyph column lines up
-   with the page rows. */
+   <summary> draws is replaced by the chevron, so the glyph column lines up with
+   the page rows under it. */
 .settings-area-heading {
   display: flex;
   align-items: center;
   gap: 8px;
   margin: 0;
-  padding: 6px 8px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  color: var(--ink-muted);
+  padding: 6px 10px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink);
   list-style: none;
   cursor: pointer;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
 }
 
 .settings-area-heading::-webkit-details-marker {
@@ -69,62 +164,225 @@
 }
 
 .settings-area-heading:hover {
-  color: var(--ink);
   background: var(--surface-2);
 }
 
-.settings-area[open] > .settings-area-heading {
-  color: var(--ink);
+.settings-area-chevron {
+  color: var(--ink-faint);
+  flex: 0 0 auto;
+  transition: transform var(--motion-fast) var(--ease-standard);
+}
+
+.settings-area[open] > details > .settings-area-heading > .settings-area-chevron,
+.settings-area > details[open] > .settings-area-heading > .settings-area-chevron {
+  transform: rotate(90deg);
+}
+
+.settings-area-heading svg:not(.settings-area-chevron) {
+  color: var(--ink-faint);
+  flex: 0 0 auto;
+}
+
+.settings-areas > .settings-area > details > .settings-area-heading > span {
+  flex: 1;
+  min-width: 0;
 }
 
 .settings-pages {
   display: grid;
-  gap: 1px;
-  margin: 0 0 4px;
-  padding: 0 0 0 8px;
-  list-style: none;
+  gap: 2px;
+  padding: 2px 0 4px 20px;
 }
 
 .settings-page {
   display: block;
-  padding: 5px 8px;
-  font-size: 13px;
+  padding: 6px 10px;
+  font-size: 14px;
   color: var(--ink-muted);
   text-decoration: none;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
 }
 
 .settings-page:hover {
-  color: var(--ink);
   background: var(--surface-2);
 }
 
 /* The open page, the same weight the reference gives its own aria-current row. */
 .settings-page.current {
+  font-weight: 500;
   color: var(--ink);
-  font-weight: 600;
+  background: var(--surface-2);
+}
+
+/* A card of the reference's index: one row per card, hidden under its page and
+   shown by the filter above the tree (#569). It is the third level the old
+   navigation did not have, so somebody looking for "time zone" gets the card. */
+.settings-card-row {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 10px 4px 24px;
+  font-size: 12px;
+  color: var(--ink-muted);
+  text-decoration: none;
+  border-radius: var(--radius-xs);
+}
+
+.settings-card-row:hover {
+  background: var(--surface-2);
+}
+
+.settings-nav-search input ~ kbd,
+.settings-tree mark {
+  color: inherit;
   background: var(--surface-3);
+  border-radius: 2px;
 }
 
-.settings-area-outside {
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--border);
+.settings-nav-empty {
+  margin: 0;
+  padding: 12px 10px;
+  font-size: 12px;
+  color: var(--ink-muted);
 }
 
+@media (max-width: 767px) {
+  .settings-screen {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    padding: 12px;
+  }
+
+  /* The phone's button: it names the area and the page, so the tree can be nine
+     folded rows behind it instead of twenty-nine wrapping pills. */
+  .settings-nav-toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    height: 40px;
+    padding: 0 12px;
+    font: inherit;
+    font-size: 14px;
+    color: var(--ink);
+    text-align: left;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+  }
+
+  .settings-nav-toggle-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .settings-nav-toggle svg {
+    flex: 0 0 auto;
+    color: var(--ink-faint);
+  }
+
+  .settings-nav-panel {
+    display: none;
+    margin-top: 8px;
+  }
+
+  .settings-nav-panel.is-open {
+    display: block;
+  }
+}
+
+/* The page column: one page at a time, and nothing here sets its own width. */
 .settings-page-body {
   min-width: 0;
   min-height: 0;
 }
 
-/* The page a live section keeps, unchanged: its own pane, its own cards. The
-   .settings grid it used to sit in stacked every card in one column, and that is
-   now one page at a time. */
 .settings-page-body > .settings {
   display: grid;
-  gap: 12px;
+  gap: 16px;
   align-content: start;
   min-height: 0;
+}
+
+/*
+ * A settings section IS a card: the reference's shell, band and body
+ * (templates/_partials/_card_chrome.html.twig) — a bordered, rounded surface
+ * with the heading in a band across the top. It was a bare column on the pane's
+ * own ground, which is what a picture of the two side by side shows first.
+ *
+ * Scoped to .settings-page-body with a child selector on purpose: the same
+ * .pane classes draw the mail screens and the admin panels, and neither is being
+ * changed here. The band is the card's first child, so the pages that already
+ * put their heading in a .pane-head get the band for nothing; the rest of the
+ * body is inset the way the reference insets a body that brings no list of its
+ * own.
+ */
+.settings-page-body .settings-pane {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  align-content: start;
+  padding: 0;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.settings-page-body .settings-pane > .pane-head {
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+  align-items: flex-start;
+}
+
+/* The card's heading: the reference's `text-sm font-semibold` h2, not a page
+   title. The pane's own <h1> says which screen this is. */
+.settings-page-body .settings-pane > .pane-head .pane-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* The heading and the line under it, stacked in the band: the reference's
+   `<h2>` and `<p class="text-xs text-ink-faint mt-0.5">`. */
+.settings-card-heading {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.settings-page-body .settings-card-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink-faint);
+}
+
+/* Everything under the band is the body. The first and last rows take the
+   card's own inset so a control never touches the radius. */
+.settings-page-body .settings-pane > .pane-head + * {
+  margin-top: 4px;
+}
+
+.settings-page-body .settings-pane > :not(.pane-head) {
+  margin-inline: 16px;
+}
+
+.settings-page-body .settings-pane > :last-child {
+  margin-bottom: 16px;
+}
+
+/* A list that draws its own rows keeps the full width of the card, the way the
+   reference's flush bodies do: one inset, not two. */
+.settings-page-body .settings-pane > .account-list,
+.settings-page-body .settings-pane > .filter-list,
+.settings-page-body .settings-pane > .token-list,
+.settings-page-body .settings-pane > .encryption-keys,
+.settings-page-body .settings-pane > .encryption-contacts {
+  margin-inline: 0;
+  padding-inline: 0;
 }
 
 /*

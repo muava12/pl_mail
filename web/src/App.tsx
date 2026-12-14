@@ -131,15 +131,23 @@ function ShellBody({ query, onQueryChange }: { query: string; onQueryChange: (va
   // The boundary below is keyed by this, so one broken screen does not follow a
   // person to the next one: a navigation remounts it and the new screen draws.
   const { pathname } = useLocation()
+  // Settings draws a pane of its own and no calendar, which is what the reference
+  // does: its settings pages fill the width right of the mail sidebar and dock
+  // nothing beside them. One column fewer is the whole of it — the mail screens
+  // keep the three they have.
+  const settingsScreen = pathname === '/settings' || pathname.startsWith('/settings/')
 
   return (
     <div className="app">
       <TopBar query={query} onQueryChange={onQueryChange} />
-      <MobileChips />
+      {/* Settings has no chips row in the reference: on a phone its own pane and
+          the tree's toggle are the whole screen, and 60px of mail navigation
+          above them is 60px the page does not get. */}
+      {settingsScreen ? null : <MobileChips />}
       {/* Setup starts the first import on the server (#75). The strip says what it
           is doing, and draws nothing once the ledger has closed. */}
       <ImportStatus />
-      <div className="body">
+      <div className={settingsScreen ? 'body body-no-calendar' : 'body'}>
         <Sidebar onCompose={openBlank} />
         {/* A screen that throws keeps the shell and says so (#104), instead of
             unmounting the page and leaving a blank one behind. */}
@@ -177,7 +185,7 @@ function ShellBody({ query, onQueryChange }: { query: string; onQueryChange: (va
             <Route path="*" element={<MailList empty="Nothing at this address." query={query} />} />
           </Routes>
         </RouteBoundary>
-        <CalendarPane />
+        {settingsScreen ? null : <CalendarPane />}
       </div>
       <nav className="sr-only" aria-label="Main">
         <NavLink to="/drafts">Drafts</NavLink>

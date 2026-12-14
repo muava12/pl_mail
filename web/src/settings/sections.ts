@@ -65,6 +65,24 @@ export type SettingsSection = {
    * count so the copy of the tree stays a copy.
    */
   extra?: boolean
+  /**
+   * True for a page the reference draws in the tree only under a condition, or
+   * while it is the page being shown: Assistant (an administrator has switched
+   * an AI feature on) and Account health (something needs attention).
+   * `SettingsNav` decides with `holds` and the page's own slug.
+   */
+  conditional?: boolean
+}
+
+/**
+ * One row of the reference's card index: the anchor a search result links to,
+ * and the card's heading, which is the row's text in the tree (#569).
+ */
+export type SettingsCard = {
+  /** `card-theme`: the card's id on the page, and the fragment of its link. */
+  anchor: string
+  /** `settings.appearance.theme.heading`, already translated. */
+  heading: string
 }
 
 /** The reference's tree order: Account first, Integrations last. */
@@ -107,7 +125,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     label: 'Profile',
     status: 'coming-soon',
     summary: 'Your name, the address people see, and the picture beside it.',
-    ticket: PORT_TRACKER,
+    ticket: 159,
   },
   // The second step at sign-in (#121). The placeholder said "Change your password
   // and switch on a second step"; the password half has no route here yet, so the
@@ -172,6 +190,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     status: 'coming-soon',
     summary: 'The accounts and connections that need a look, and what went wrong.',
     ticket: PORT_TRACKER,
+    conditional: true,
   },
 
   // Inbox.
@@ -288,8 +307,10 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
 
   // Assistant & automation. Assistant is the AI feature of #38: the endpoint, its
   // token and the two switches, plus the summary and search-by-meaning routes the
-  // same card calls.
-  { slug: 'ai', area: 'assistant', label: 'Assistant', status: 'live' },
+  // same card calls. Conditional, like the reference's entry: it appears once the
+  // installation has an endpoint to point at, which is what the reference asks
+  // when it decides the same row.
+  { slug: 'ai', area: 'assistant', label: 'Assistant', status: 'live', conditional: true },
   {
     slug: 'insights',
     area: 'assistant',
@@ -310,6 +331,11 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
  */
 export const OUTSIDE_TREE = { label: 'Admin', path: '/admin', icon: 'admin' as AreaIcon }
 
+/** The card index of one page, in the reference's order. */
+export function cardsOf(slug: string): readonly SettingsCard[] {
+  return SETTINGS_CARDS[slug] ?? []
+}
+
 /** The sections of one area, in tree order. */
 export function sectionsOf(areaKey: string): SettingsSection[] {
   return SETTINGS_SECTIONS.filter((section) => section.area === areaKey)
@@ -318,6 +344,144 @@ export function sectionsOf(areaKey: string): SettingsSection[] {
 /** The section behind a slug, or undefined for one the tree does not have. */
 export function sectionBySlug(slug: string): SettingsSection | undefined {
   return SETTINGS_SECTIONS.find((section) => section.slug === slug)
+}
+
+/**
+ * The reference's card index: every card on every page, under the page's own
+ * heading, in the table's order (#569).
+ *
+ * The tree draws these as rows hidden under their page, which is how the filter
+ * above it can find "time zone" and answer with the card rather than with a page
+ * called Language & region. They are read off SettingsNavigation::TABLE; the
+ * headings are the catalogue's `settings.*.heading` strings, and
+ * `sections.test.mjs` compares both with the reference so this copy cannot
+ * drift. One card of the reference is absent here and only from the index too:
+ * the Libravatar card is drawn only on an installation that serves Libravatar.
+ */
+export const SETTINGS_CARDS: Readonly<Record<string, readonly SettingsCard[]>> = {
+  profile: [
+    { anchor: 'card-profile', heading: 'Your profile' },
+    { anchor: 'card-handwriting', heading: 'Handwritten signature' },
+  ],
+  security: [
+    { anchor: 'card-password', heading: 'Password' },
+    { anchor: 'card-two-factor', heading: 'Two-factor authentication' },
+  ],
+  'app-passwords': [
+    { anchor: 'card-app-passwords', heading: 'App passwords' },
+    { anchor: 'card-app-setup', heading: 'Connecting an app' },
+  ],
+  encryption: [
+    { anchor: 'card-encryption-status', heading: 'End-to-end encryption' },
+    { anchor: 'card-encryption-keys', heading: 'Keys' },
+    { anchor: 'card-smime', heading: 'S/MIME certificates' },
+    { anchor: 'card-contact-keys', heading: 'Contacts\' keys' },
+    { anchor: 'card-decrypted-mail', heading: 'Decrypted mail on this server' },
+    { anchor: 'card-encrypted-sending', heading: 'Sending' },
+    { anchor: 'card-wkd', heading: 'Web Key Directory' },
+  ],
+  region: [
+    { anchor: 'card-language', heading: 'Language' },
+    { anchor: 'card-timezone', heading: 'Time zone' },
+    { anchor: 'card-clock', heading: 'Clock' },
+  ],
+  appearance: [
+    { anchor: 'card-theme', heading: 'Theme' },
+    { anchor: 'card-accent', heading: 'Accent colour' },
+    { anchor: 'card-background', heading: 'Background' },
+    { anchor: 'card-glass', heading: 'Glass' },
+    { anchor: 'card-density', heading: 'Density' },
+    { anchor: 'card-typography', heading: 'Typography' },
+    { anchor: 'card-motion', heading: 'Motion' },
+    { anchor: 'card-logo', heading: 'Logo' },
+  ],
+  layout: [
+    { anchor: 'card-sidebar', heading: 'Sidebar' },
+    { anchor: 'card-swipe-actions', heading: 'Swipe actions' },
+    { anchor: 'card-shortcuts', heading: 'Keyboard shortcuts' },
+  ],
+  notifications: [
+    { anchor: 'card-notifications', heading: 'Notifications' },
+    { anchor: 'card-notification-rules', heading: 'Which mail notifies' },
+    { anchor: 'card-tab-icon', heading: 'Browser tab icon' },
+  ],
+  'whats-new': [
+    { anchor: 'card-whats-new', heading: 'What\'s new' },
+  ],
+  accounts: [
+    { anchor: 'card-accounts', heading: 'Mail accounts' },
+  ],
+  aliases: [
+    { anchor: 'card-aliases', heading: 'Email addresses' },
+  ],
+  health: [
+    { anchor: 'card-health', heading: 'Account health' },
+  ],
+  inboxes: [
+    { anchor: 'card-unified-inboxes', heading: 'Account groups' },
+  ],
+  'message-list': [
+    { anchor: 'card-list-preview', heading: 'Preview' },
+    { anchor: 'card-conversation-view', heading: 'Conversation view' },
+    { anchor: 'card-list-layout', heading: 'Layout' },
+    { anchor: 'card-list-content', heading: 'Content' },
+    { anchor: 'card-list-markers', heading: 'Markers' },
+    { anchor: 'card-pinning', heading: 'Pinned conversations' },
+  ],
+  categories: [
+    { anchor: 'card-sorting', heading: 'Sorting' },
+    { anchor: 'card-inbox-tabs', heading: 'Tabs' },
+    { anchor: 'card-tab-counts', heading: 'Tab counts' },
+  ],
+  labels: [
+    { anchor: 'card-label-view', heading: 'Labels in the sidebar' },
+    { anchor: 'card-labels', heading: 'Labels' },
+  ],
+  filters: [
+    { anchor: 'card-filters', heading: 'Filters' },
+  ],
+  disposal: [
+    { anchor: 'card-disposal', heading: 'Disposal' },
+  ],
+  'mail-search': [
+    { anchor: 'card-search-scope', heading: 'Search' },
+    { anchor: 'card-search-meaning', heading: 'Search by meaning' },
+  ],
+  reading: [
+    { anchor: 'card-images', heading: 'Images' },
+    { anchor: 'card-sender-pictures', heading: 'Sender pictures' },
+    { anchor: 'card-mark-read', heading: 'Marking as read' },
+  ],
+  compose: [
+    { anchor: 'card-compose-behaviour', heading: 'Composing' },
+    { anchor: 'card-read-receipts', heading: 'Compose defaults' },
+  ],
+  signature: [
+    { anchor: 'card-signature', heading: 'Signatures' },
+  ],
+  templates: [
+    { anchor: 'card-templates', heading: 'Templates' },
+  ],
+  calendars: [
+    { anchor: 'card-calendars', heading: 'Calendars' },
+  ],
+  sharing: [
+    { anchor: 'card-sharing', heading: 'Sharing' },
+  ],
+  contacts: [
+    { anchor: 'card-contacts', heading: 'Contacts' },
+  ],
+  ai: [
+    { anchor: 'card-ai-features', heading: 'Assistant features' },
+    { anchor: 'card-ai-notes', heading: 'About you' },
+    { anchor: 'card-ai-context', heading: 'How much the assistant reads' },
+  ],
+  insights: [
+    { anchor: 'card-insights', heading: 'Insights' },
+  ],
+  integrations: [
+    { anchor: 'card-integrations', heading: 'Integrations' },
+  ],
 }
 
 /** Where the marker of a deliberate placeholder reads. One spelling, one place. */
@@ -338,11 +502,13 @@ export const COMING_SOON = 'Coming soon'
  */
 
 /**
- * Where /settings opens. The reference opens `profile`, which the Go server has
- * not built; opening the first page that does exist beats opening a placeholder
- * for a first visit.
+ * Where /settings opens: the reference's own first page (`SettingsNavigation::
+ * DEFAULT_PAGE`). It was `accounts` while `profile` had no screen, so a first
+ * visit landed on the first page that existed rather than on a placeholder. A
+ * landing page is part of the tree a person learns, so the port opens where the
+ * reference opens, and the page says for itself what it has not got yet.
  */
-export const DEFAULT_SECTION = 'accounts'
+export const DEFAULT_SECTION = 'profile'
 
 /** The address of one page. The one place the shape of the URL is written. */
 export function sectionPath(slug: string): string {

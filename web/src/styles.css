@@ -469,6 +469,14 @@ button {
   flex: 1;
 }
 
+/* A screen that docks nothing beside it (Settings, #123): the calendar's column
+   goes with the calendar. Two columns, and the same gutters as the reference's
+   shell, which draws these screens across the whole width. */
+.body-no-calendar {
+  grid-template-columns: 212px minmax(0, 1fr);
+  padding-top: 16px;
+}
+
 .spacer {
   flex: 1;
 }

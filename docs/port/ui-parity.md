@@ -32,19 +32,19 @@ Without it the command always exits 0 unless a screen cannot be loaded at all, b
 | folder-sidebar | `/mail/archive` | `/` | 2.6% [php](shots/ui/folder-sidebar-desktop-php.png) [go](shots/ui/folder-sidebar-desktop-go.png) | 3.7% [php](shots/ui/folder-sidebar-mobile-php.png) [go](shots/ui/folder-sidebar-mobile-go.png) | 8 fail |
 | thread | `/mail/thread/1` | `/threads/1` | unchecked | unchecked | pass |
 | compose | `/compose/new` | `/` | unchecked | unchecked | pass |
-| search | `/mail/search?q=invoice` | `/?q=invoice` | 2.7% [php](shots/ui/search-desktop-php.png) [go](shots/ui/search-desktop-go.png) | unchecked | 3 fail |
-| settings-home | `/settings` | `/settings` | 6.1% [php](shots/ui/settings-home-desktop-php.png) [go](shots/ui/settings-home-desktop-go.png) | 10.4% [php](shots/ui/settings-home-mobile-php.png) [go](shots/ui/settings-home-mobile-go.png) | 8 fail |
-| settings-security | `/settings/security` | `/settings/security` | 6.4% [php](shots/ui/settings-security-desktop-php.png) [go](shots/ui/settings-security-desktop-go.png) | 8.5% [php](shots/ui/settings-security-mobile-php.png) [go](shots/ui/settings-security-mobile-go.png) | 10 fail |
-| settings-app-passwords | `/settings/app-passwords` | `/settings/app-passwords` | 5.8% [php](shots/ui/settings-app-passwords-desktop-php.png) [go](shots/ui/settings-app-passwords-desktop-go.png) | 11.6% [php](shots/ui/settings-app-passwords-mobile-php.png) [go](shots/ui/settings-app-passwords-mobile-go.png) | 8 fail |
-| settings-encryption | `/settings/encryption` | `/settings/encryption` | 85.5% [php](shots/ui/settings-encryption-desktop-php.png) [go](shots/ui/settings-encryption-desktop-go.png) | 65.6% [php](shots/ui/settings-encryption-mobile-php.png) [go](shots/ui/settings-encryption-mobile-go.png) | 8 fail |
-| settings-appearance | `/settings/appearance` | `/settings/appearance` | 5.4% [php](shots/ui/settings-appearance-desktop-php.png) [go](shots/ui/settings-appearance-desktop-go.png) | 9.2% [php](shots/ui/settings-appearance-mobile-php.png) [go](shots/ui/settings-appearance-mobile-go.png) | 8 fail |
-| settings-accounts | `/settings/accounts` | `/settings/accounts` | 5.4% [php](shots/ui/settings-accounts-desktop-php.png) [go](shots/ui/settings-accounts-desktop-go.png) | 9.6% [php](shots/ui/settings-accounts-mobile-php.png) [go](shots/ui/settings-accounts-mobile-go.png) | 8 fail |
-| settings-filters | `/settings/filters` | `/settings/filters` | 4% [php](shots/ui/settings-filters-desktop-php.png) [go](shots/ui/settings-filters-desktop-go.png) | 5.1% [php](shots/ui/settings-filters-mobile-php.png) [go](shots/ui/settings-filters-mobile-go.png) | 8 fail |
-| settings-signature | `/settings/signature` | `/settings/signature` | 3.7% [php](shots/ui/settings-signature-desktop-php.png) [go](shots/ui/settings-signature-desktop-go.png) | 4.3% [php](shots/ui/settings-signature-mobile-php.png) [go](shots/ui/settings-signature-mobile-go.png) | 8 fail |
-| settings-vacation | `/settings/vacation` | `/settings/vacation` | 3.5% [php](shots/ui/settings-vacation-desktop-php.png) [go](shots/ui/settings-vacation-desktop-go.png) | 6.7% [php](shots/ui/settings-vacation-mobile-php.png) [go](shots/ui/settings-vacation-mobile-go.png) | 8 fail |
-| settings-ai | `/settings/ai` | `/settings/ai` | 4.9% [php](shots/ui/settings-ai-desktop-php.png) [go](shots/ui/settings-ai-desktop-go.png) | 7.3% [php](shots/ui/settings-ai-mobile-php.png) [go](shots/ui/settings-ai-mobile-go.png) | 8 fail |
-| settings-integrations | `/settings/integrations` | `/settings/integrations` | 4.8% [php](shots/ui/settings-integrations-desktop-php.png) [go](shots/ui/settings-integrations-desktop-go.png) | 6.3% [php](shots/ui/settings-integrations-mobile-php.png) [go](shots/ui/settings-integrations-mobile-go.png) | 8 fail |
-| admin | `/admin` | `/admin` | 4.3% [php](shots/ui/admin-desktop-php.png) [go](shots/ui/admin-desktop-go.png) | 5.4% [php](shots/ui/admin-mobile-php.png) [go](shots/ui/admin-mobile-go.png) | 8 fail |
+| search | `/mail/search?q=invoice` | `/?q=invoice` | 2.6% [php](shots/ui/search-desktop-php.png) [go](shots/ui/search-desktop-go.png) | unchecked | 3 fail |
+| settings-home | `/settings` | `/settings` | 4.2% [php](shots/ui/settings-home-desktop-php.png) [go](shots/ui/settings-home-desktop-go.png) | 6% [php](shots/ui/settings-home-mobile-php.png) [go](shots/ui/settings-home-mobile-go.png) | 4 fail |
+| settings-security | `/settings/security` | `/settings/security` | 5.9% [php](shots/ui/settings-security-desktop-php.png) [go](shots/ui/settings-security-desktop-go.png) | 9.6% [php](shots/ui/settings-security-mobile-php.png) [go](shots/ui/settings-security-mobile-go.png) | 2 fail |
+| settings-app-passwords | `/settings/app-passwords` | `/settings/app-passwords` | 7% [php](shots/ui/settings-app-passwords-desktop-php.png) [go](shots/ui/settings-app-passwords-desktop-go.png) | 11.9% [php](shots/ui/settings-app-passwords-mobile-php.png) [go](shots/ui/settings-app-passwords-mobile-go.png) | 2 fail |
+| settings-encryption | `/settings/encryption` | `/settings/encryption` | 85.4% [php](shots/ui/settings-encryption-desktop-php.png) [go](shots/ui/settings-encryption-desktop-go.png) | 65.6% [php](shots/ui/settings-encryption-mobile-php.png) [go](shots/ui/settings-encryption-mobile-go.png) | 4 fail |
+| settings-appearance | `/settings/appearance` | `/settings/appearance` | 5.1% [php](shots/ui/settings-appearance-desktop-php.png) [go](shots/ui/settings-appearance-desktop-go.png) | 9.1% [php](shots/ui/settings-appearance-mobile-php.png) [go](shots/ui/settings-appearance-mobile-go.png) | 4 fail |
+| settings-accounts | `/settings/accounts` | `/settings/accounts` | 6.4% [php](shots/ui/settings-accounts-desktop-php.png) [go](shots/ui/settings-accounts-desktop-go.png) | 10.6% [php](shots/ui/settings-accounts-mobile-php.png) [go](shots/ui/settings-accounts-mobile-go.png) | 2 fail |
+| settings-filters | `/settings/filters` | `/settings/filters` | 3.8% [php](shots/ui/settings-filters-desktop-php.png) [go](shots/ui/settings-filters-desktop-go.png) | 4.9% [php](shots/ui/settings-filters-mobile-php.png) [go](shots/ui/settings-filters-mobile-go.png) | 2 fail |
+| settings-signature | `/settings/signature` | `/settings/signature` | 3.5% [php](shots/ui/settings-signature-desktop-php.png) [go](shots/ui/settings-signature-desktop-go.png) | 5.5% [php](shots/ui/settings-signature-mobile-php.png) [go](shots/ui/settings-signature-mobile-go.png) | 2 fail |
+| settings-vacation | `/settings/vacation` | `/settings/vacation` | 3.2% [php](shots/ui/settings-vacation-desktop-php.png) [go](shots/ui/settings-vacation-desktop-go.png) | 8.2% [php](shots/ui/settings-vacation-mobile-php.png) [go](shots/ui/settings-vacation-mobile-go.png) | 8 fail |
+| settings-ai | `/settings/ai` | `/settings/ai` | 4.7% [php](shots/ui/settings-ai-desktop-php.png) [go](shots/ui/settings-ai-desktop-go.png) | 7.6% [php](shots/ui/settings-ai-mobile-php.png) [go](shots/ui/settings-ai-mobile-go.png) | 4 fail |
+| settings-integrations | `/settings/integrations` | `/settings/integrations` | 4.9% [php](shots/ui/settings-integrations-desktop-php.png) [go](shots/ui/settings-integrations-desktop-go.png) | 6.8% [php](shots/ui/settings-integrations-mobile-php.png) [go](shots/ui/settings-integrations-mobile-go.png) | 4 fail |
+| admin | `/admin` | `/admin` | 4.1% [php](shots/ui/admin-desktop-php.png) [go](shots/ui/admin-desktop-go.png) | 6.1% [php](shots/ui/admin-mobile-php.png) [go](shots/ui/admin-mobile-go.png) | 8 fail |
 
 A screen marked unchecked could not be compared: the reason is in the next section. No number is
 guessed for it.
@@ -65,18 +65,18 @@ The diff is cut into a 3x4 grid; the three worst cells per screen are named here
 | inbox | desktop: top left 19.5%, top right 10.2%, top centre 4.6% · mobile: top left 37.6%, top centre 8.7%, top right 8.5% |
 | folder-sidebar | desktop: top left 19.7%, top right 10.2%, top centre 4.5% · mobile: top left 37.5%, top centre 8.7%, top right 8.5% |
 | search | desktop: top left 21.2%, top right 10.2%, top centre 3.6% |
-| settings-home | desktop: upper centre 22.8%, top left 21.1%, middle centre 15.3% · mobile: lower left 29.8%, top left 27.5%, lower centre 26.8% |
-| settings-security | desktop: lower centre 22.9%, top left 20.9%, upper centre 15.1% · mobile: top left 27.5%, lower left 27.0%, middle left 21.0% |
-| settings-app-passwords | desktop: upper centre 22.4%, top left 20.9%, upper right 10.1% · mobile: top left 27.5%, lower right 27.2%, lower centre 26.5% |
-| settings-encryption | desktop: lower left 100.0%, lower right 99.9%, top centre 99.8% · mobile: top centre 99.4%, lower right 98.8%, top right 98.3% |
-| settings-appearance | desktop: top left 21.1%, upper centre 12.0%, upper right 10.4% · mobile: top left 27.4%, middle left 21.9%, middle centre 18.4% |
-| settings-accounts | desktop: top left 21.1%, upper centre 20.8%, top right 13.4% · mobile: top left 27.5%, lower centre 21.5%, lower left 19.5% |
-| settings-filters | desktop: top left 21.1%, top right 8.7%, upper left 8.5% · mobile: top left 27.4%, upper right 11.0%, upper left 10.1% |
-| settings-signature | desktop: top left 21.1%, top right 8.7%, upper left 8.6% · mobile: top left 27.5%, upper left 11.6%, middle left 9.6% |
-| settings-vacation | desktop: middle centre 17.7%, top left 12.0%, upper centre 8.0% · mobile: middle centre 26.6%, top left 23.5%, upper centre 16.6% |
-| settings-ai | desktop: top left 21.1%, upper centre 14.6%, middle centre 10.8% · mobile: top left 27.4%, middle left 17.4%, upper left 16.4% |
-| settings-integrations | desktop: top left 21.1%, upper centre 13.2%, lower centre 11.6% · mobile: top left 27.4%, middle left 17.7%, lower left 15.0% |
-| admin | desktop: top left 21.6%, middle centre 12.0%, top right 10.1% · mobile: top left 27.3%, upper centre 11.9%, upper left 11.2% |
+| settings-home | desktop: top left 21.1%, middle centre 8.4%, upper left 8.0% · mobile: top left 28.2%, upper left 12.1%, lower left 11.9% |
+| settings-security | desktop: top left 21.1%, lower centre 20.2%, middle centre 15.6% · mobile: top left 28.2%, lower centre 26.6%, lower left 25.8% |
+| settings-app-passwords | desktop: top left 21.1%, upper right 17.3%, middle centre 15.6% · mobile: middle left 28.9%, top left 28.2%, middle centre 28.0% |
+| settings-encryption | desktop: top centre 100.0%, lower left 99.9%, lower right 99.7% · mobile: lower right 100.0%, top centre 99.9%, top right 98.3% |
+| settings-appearance | desktop: top left 21.1%, upper centre 10.4%, upper right 9.5% · mobile: top left 28.3%, middle left 25.2%, middle centre 25.2% |
+| settings-accounts | desktop: top left 21.1%, upper centre 14.8%, upper right 12.8% · mobile: top left 28.3%, middle centre 23.6%, middle left 20.8% |
+| settings-filters | desktop: top left 21.1%, upper left 8.9%, top right 7.7% · mobile: top left 28.2%, upper right 12.8%, upper left 8.1% |
+| settings-signature | desktop: top left 21.1%, upper left 8.6%, top right 7.7% · mobile: top left 28.3%, upper left 10.3%, upper centre 9.3% |
+| settings-vacation | desktop: middle centre 15.9%, top left 11.9%, upper centre 7.7% · mobile: middle centre 26.9%, top left 23.4%, upper centre 21.1% |
+| settings-ai | desktop: top left 21.1%, upper centre 12.1%, middle centre 9.6% · mobile: top left 28.3%, middle centre 16.0%, lower centre 15.6% |
+| settings-integrations | desktop: top left 21.1%, lower centre 13.6%, upper centre 10.8% · mobile: top left 28.4%, middle left 19.5%, middle centre 18.4% |
+| admin | desktop: top left 21.6%, top right 9.7%, upper centre 9.1% · mobile: top left 27.3%, lower left 19.3%, lower centre 12.4% |
 
 ### Unchecked screens
 
@@ -98,17 +98,11 @@ untitled: worth knowing, not a broken screen.
 | inbox | - **headings the port adds**: h2 Dec 10<br>- **top heading**: reference none / port none |
 | folder-sidebar | - **headings the port adds**: h2 Dec 10 |
 | search | - **headings the port adds**: h2 Dec 10 |
-| settings-home | - **headings the port adds**: h2 Accounts; h2 Dec 10<br>- **headings the port adds**: h2 Accounts |
-| settings-security | - **headings the port adds**: h2 Security; h3 Password; h2 Dec 10<br>- **headings the port adds**: h2 Security; h3 Password |
-| settings-app-passwords | - **headings the port adds**: h1 App passwords; h2 Dec 10<br>- **headings the port adds**: h1 App passwords |
-| settings-encryption | - **headings the port adds**: h3 Import a recipient's key; h2 Dec 10<br>- **headings the port adds**: h3 Import a recipient's key |
-| settings-appearance | - **headings the port adds**: h2 Dec 10 |
-| settings-accounts | - **headings the port adds**: h2 Accounts; h2 Dec 10<br>- **headings the port adds**: h2 Accounts |
-| settings-filters | - **headings the port adds**: h2 Dec 10 |
-| settings-signature | - **headings the port adds**: h2 Signature; h2 Dec 10<br>- **headings the port adds**: h2 Signature |
-| settings-vacation | - **headings the port adds**: h2 Vacation responder; h2 Dec 10<br>- **headings the port adds**: h2 Vacation responder |
-| settings-ai | - **headings the port adds**: h2 AI; h2 Dec 10<br>- **headings the port adds**: h2 AI |
-| settings-integrations | - **headings the port adds**: h3 Google; h2 Dec 10<br>- **headings the port adds**: h3 Google |
+| settings-home | - **headings the port adds**: h2 Profile |
+| settings-encryption | - **headings the port adds**: h3 Import a recipient's key |
+| settings-vacation | - **headings the port adds**: h1 Settings; h2 Vacation responder |
+| settings-ai | - **headings the port adds**: h2 AI |
+| settings-integrations | - **headings the port adds**: h3 Google |
 | admin | - **headings the port adds**: h1 Operations; h2 Dec 10<br>- **headings the port adds**: h1 Operations |
 
 ### Failing assertions
@@ -261,126 +255,74 @@ untitled: worth knowing, not a broken screen.
 
 ### settings-home
 
-- **top heading** (desktop): reference h1 Settings / port h2 Accounts
-- **heading order** (desktop): missing on the port: h1 Settings; h2 Your profile; h2 Handwritten signature
-- **menu items and order** (desktop): 88 vs 31 items; missing on the port: Your profile, Handwritten  ignature, Pa word, Two-factor authentication, Connecting an app …; added by the port: Account health, Vacation re ponder, A i tant, Admin
+- **heading order** (desktop): missing on the port: h2 Your profile; h2 Handwritten signature
 - **first five tab stops** (desktop): button Show or hide the sidebar | a Mail | input[combobox] Search mail… | button What is happening soon | button Help and feedback → button Menu | a plMail | input Search mail | button 8:53 am | button Mail
-- **top heading** (mobile): reference h1 Settings / port h2 Accounts
-- **heading order** (mobile): missing on the port: h1 Settings; h2 Your profile; h2 Handwritten signature
-- **menu items and order** (mobile): 88 vs 31 items; missing on the port: Your profile, Handwritten  ignature, Pa word, Two-factor authentication, Connecting an app …; added by the port: Account health, Vacation re ponder, A i tant, Admin
-- **first five tab stops** (mobile): button Show or hide the sidebar | a Mail | button Search mail | button User menu for e2e@plmail.test | button Account › Profile → button Menu | a plMail | button Mail | button User menu for parity@plmail.test | button Mail list
+- **heading order** (mobile): missing on the port: h2 Your profile; h2 Handwritten signature
+- **first five tab stops** (mobile): button Show or hide the sidebar | a Mail | button Search mail | button User menu for e2e@plmail.test | button Account › Profile → button Menu | a plMail | button Mail | button User menu for parity@plmail.test | button Try again
 
 ### settings-security
 
-- **top heading** (desktop): reference h1 Settings / port h2 Security
-- **heading order** (desktop): missing on the port: h1 Settings; h2 Password; h2 Two-factor authentication
-- **menu items and order** (desktop): 88 vs 31 items; missing on the port: Your profile, Handwritten  ignature, Pa word, Two-factor authentication, Connecting an app …; added by the port: Account health, Vacation re ponder, A i tant, Admin
 - **first five tab stops** (desktop): button Show or hide the sidebar | a Mail | input[combobox] Search mail… | button What is happening soon | button Help and feedback → button Menu | a plMail | input Search mail | button 8:53 am | button Mail
-- **label "Two-factor"** (desktop): reference has it
-- **top heading** (mobile): reference h1 Settings / port h2 Security
-- **heading order** (mobile): missing on the port: h1 Settings; h2 Password; h2 Two-factor authentication
-- **menu items and order** (mobile): 88 vs 31 items; missing on the port: Your profile, Handwritten  ignature, Pa word, Two-factor authentication, Connecting an app …; added by the port: Account health, Vacation re ponder, A i tant, Admin
-- **first five tab stops** (mobile): button Show or hide the sidebar | a Mail | button Search mail | button User menu for e2e@plmail.test | button Account › Security → button Menu | a plMail | button Mail | button User menu for parity@plmail.test | button Mail list
-- **label "Two-factor"** (mobile): reference has it
+- **first five tab stops** (mobile): button Show or hide the sidebar | a Mail | button Search mail | button User menu for e2e@plmail.test | button Account › Security → button Menu | a plMail | button Mail | button User menu for parity@plmail.test | button Try again
 
 ### settings-app-passwords
 
-- **top heading** (desktop): reference h1 Settings / port h1 App passwords
-- **heading order** (desktop): missing on the port: h1 Settings; h2 App passwords; h2 Connecting an app
-- **menu items and order** (desktop): 88 vs 31 items; missing on the port: Your profile, Handwritten  ignature, Pa word, Two-factor authentication, Connecting an app …; added by the port: Account health, Vacation re ponder, A i tant, Admin
 - **first five tab stops** (desktop): button Show or hide the sidebar | a Mail | input[combobox] Search mail… | button What is happening soon | button Help and feedback → button Menu | a plMail | input Search mail | button 8:53 am | button Mail
-- **top heading** (mobile): reference h1 Settings / port h1 App passwords
-- **heading order** (mobile): missing on the port: h1 Settings; h2 App passwords; h2 Connecting an app
-- **menu items and order** (mobile): 88 vs 31 items; missing on the port: Your profile, Handwritten  ignature, Pa word, Two-factor authentication, Connecting an app …; added by the port: Account health, Vacation re ponder, A i tant, Admin
-- **first five tab stops** (mobile): button Show or hide the sidebar | a Mail | button Search mail | button User menu for e2e@plmail.test | button Account › App passwords → button Menu | a plMail | button Mail | button User menu for parity@plmail.test | button Mail list
+- **first five tab stops** (mobile): button Show or hide the sidebar | a Mail | button Search mail | button User menu for e2e@plmail.test | button Account › App passwords → button Menu | a plMail | button Mail | button User menu for parity@plmail.test | button Try again
 
 ### settings-encryption
 
-- **top heading** (desktop): reference h1 Settings / port h2 End-to-end encryption
-- **heading order** (desktop): missing on the port: h1 Settings; h2 Recovery phrase; h2 Known devices; h3 Look up a key; h3 Contacts' S/MIME certificates; h2 Unlock your encryption keys
-- **menu items and order** (desktop): 88 vs 31 items; missing on the port: Your profile, Handwritten  ignature, Pa word, Two-factor authentication, Connecting an app …; added by the port: Account health, Vacation re ponder, A i tant, Admin
+- **heading order** (desktop): missing on the port: h2 Recovery phrase; h2 Known devices; h3 Look up a key; h3 Contacts' S/MIME certificates; h2 Unlock your encryption keys
 - **first five tab stops** (desktop): button Not now | button Unlock | body | input | button Not now → button Menu | a plMail | input Search mail | button 8:53 am | button Mail
-- **top heading** (mobile): reference h1 Settings / port h2 End-to-end encryption
-- **heading order** (mobile): missing on the port: h1 Settings; h2 Recovery phrase; h2 Known devices; h3 Look up a key; h3 Contacts' S/MIME certificates; h2 Unlock your encryption keys
-- **menu items and order** (mobile): 88 vs 31 items; missing on the port: Your profile, Handwritten  ignature, Pa word, Two-factor authentication, Connecting an app …; added by the port: Account health, Vacation re ponder, A i tant, Admin
-- **first five tab stops** (mobile): button Not now | button Unlock | body | input | button Not now → button Menu | a plMail | button Mail | button User menu for parity@plmail.test | button Mail list
+- **heading order** (mobile): missing on the port: h2 Recovery phrase; h2 Known devices; h3 Look up a key; h3 Contacts' S/MIME certificates; h2 Unlock your encryption keys
+- **first five tab stops** (mobile): button Not now | button Unlock | body | input | button Not now → button Menu | a plMail | button Mail | button User menu for parity@plmail.test | button Try again
 
 ### settings-appearance
 
-- **top heading** (desktop): reference h1 Settings / port h2 Appearance
-- **heading order** (desktop): missing on the port: h1 Settings; h3 Theme; h3 Logo; h3 Layout; h3 Motion; h3 Density; h3 Typography; h3 Accent colour; h3 Main pane; h3 Glass; h3 Text; h3 Background
-- **menu items and order** (desktop): 88 vs 31 items; missing on the port: Your profile, Handwritten  ignature, Pa word, Two-factor authentication, Connecting an app …; added by the port: Account health, Vacation re ponder, A i tant, Admin
+- **heading order** (desktop): missing on the port: h3 Theme; h3 Logo; h3 Layout; h3 Motion; h3 Density; h3 Typography; h3 Accent colour; h3 Main pane; h3 Glass; h3 Text; h3 Background
 - **first five tab stops** (desktop): button Show or hide the sidebar | a Mail | input[combobox] Search mail… | button What is happening soon | button Help and feedback → button Menu | a plMail | input Search mail | button 8:53 am | button Mail
-- **top heading** (mobile): reference h1 Settings / port h2 Appearance
-- **heading order** (mobile): missing on the port: h1 Settings; h3 Theme; h3 Logo; h3 Layout; h3 Motion; h3 Density; h3 Typography; h3 Accent colour; h3 Main pane; h3 Glass; h3 Text; h3 Background
-- **menu items and order** (mobile): 88 vs 31 items; missing on the port: Your profile, Handwritten  ignature, Pa word, Two-factor authentication, Connecting an app …; added by the port: Account health, Vacation re ponder, A i tant, Admin
-- **first five tab stops** (mobile): button Show or hide the sidebar | a Mail | button Search mail | button User menu for e2e@plmail.test | button General › Appearance → button Menu | a plMail | button Mail | button User menu for parity@plmail.test | button Mail list
+- **heading order** (mobile): missing on the port: h3 Theme; h3 Logo; h3 Layout; h3 Motion; h3 Density; h3 Typography; h3 Accent colour; h3 Main pane; h3 Glass; h3 Text; h3 Background
+- **first five tab stops** (mobile): button Show or hide the sidebar | a Mail | button Search mail | button User menu for e2e@plmail.test | button General › Appearance → button Menu | a plMail | button Mail | button User menu for parity@plmail.test | button Try again
 
 ### settings-accounts
 
-- **top heading** (desktop): reference h1 Settings / port h2 Accounts
-- **heading order** (desktop): missing on the port: h1 Settings; h2 Mail accounts
-- **menu items and order** (desktop): 88 vs 31 items; missing on the port: Your profile, Handwritten  ignature, Pa word, Two-factor authentication, Connecting an app …; added by the port: Account health, Vacation re ponder, A i tant, Admin
 - **first five tab stops** (desktop): button Show or hide the sidebar | a Mail | input[combobox] Search mail… | button What is happening soon | button Help and feedback → button Menu | a plMail | input Search mail | button 8:53 am | button Mail
-- **top heading** (mobile): reference h1 Settings / port h2 Accounts
-- **heading order** (mobile): missing on the port: h1 Settings; h2 Mail accounts
-- **menu items and order** (mobile): 88 vs 31 items; missing on the port: Your profile, Handwritten  ignature, Pa word, Two-factor authentication, Connecting an app …; added by the port: Account health, Vacation re ponder, A i tant, Admin
-- **first five tab stops** (mobile): button Show or hide the sidebar | a Mail | button Search mail | button User menu for e2e@plmail.test | button Mail accounts › Accounts → button Menu | a plMail | button Mail | button User menu for parity@plmail.test | button Mail list
+- **first five tab stops** (mobile): button Show or hide the sidebar | a Mail | button Search mail | button User menu for e2e@plmail.test | button Mail accounts › Accounts → button Menu | a plMail | button Mail | button User menu for parity@plmail.test | button Try again
 
 ### settings-filters
 
-- **top heading** (desktop): reference h1 Settings / port h2 Filters
-- **heading order** (desktop): missing on the port: h1 Settings
-- **menu items and order** (desktop): 88 vs 31 items; missing on the port: Your profile, Handwritten  ignature, Pa word, Two-factor authentication, Connecting an app …; added by the port: Account health, Vacation re ponder, A i tant, Admin
 - **first five tab stops** (desktop): button Show or hide the sidebar | a Mail | input[combobox] Search mail… | button What is happening soon | button Help and feedback → button Menu | a plMail | input Search mail | button 8:53 am | button Mail
-- **top heading** (mobile): reference h1 Settings / port h2 Filters
-- **heading order** (mobile): missing on the port: h1 Settings
-- **menu items and order** (mobile): 88 vs 31 items; missing on the port: Your profile, Handwritten  ignature, Pa word, Two-factor authentication, Connecting an app …; added by the port: Account health, Vacation re ponder, A i tant, Admin
-- **first five tab stops** (mobile): button Show or hide the sidebar | a Mail | button Search mail | button User menu for e2e@plmail.test | button Inbox › Filters → button Menu | a plMail | button Mail | button User menu for parity@plmail.test | button Mail list
+- **first five tab stops** (mobile): button Show or hide the sidebar | a Mail | button Search mail | button User menu for e2e@plmail.test | button Inbox › Filters → button Menu | a plMail | button Mail | button User menu for parity@plmail.test | button Try again
 
 ### settings-signature
 
-- **top heading** (desktop): reference h1 Settings / port h2 Signature
-- **heading order** (desktop): missing on the port: h1 Settings; h2 Signatures
-- **menu items and order** (desktop): 88 vs 31 items; missing on the port: Your profile, Handwritten  ignature, Pa word, Two-factor authentication, Connecting an app …; added by the port: Account health, Vacation re ponder, A i tant, Admin
 - **first five tab stops** (desktop): button Show or hide the sidebar | a Mail | input[combobox] Search mail… | button What is happening soon | button Help and feedback → button Menu | a plMail | input Search mail | button 8:53 am | button Mail
-- **top heading** (mobile): reference h1 Settings / port h2 Signature
-- **heading order** (mobile): missing on the port: h1 Settings; h2 Signatures
-- **menu items and order** (mobile): 88 vs 31 items; missing on the port: Your profile, Handwritten  ignature, Pa word, Two-factor authentication, Connecting an app …; added by the port: Account health, Vacation re ponder, A i tant, Admin
-- **first five tab stops** (mobile): button Show or hide the sidebar | a Mail | button Search mail | button User menu for e2e@plmail.test | button Reading & writing › Signatures → button Menu | a plMail | button Mail | button User menu for parity@plmail.test | button Mail list
+- **first five tab stops** (mobile): button Show or hide the sidebar | a Mail | button Search mail | button User menu for e2e@plmail.test | button Reading & writing › Signatures → button Menu | a plMail | button Mail | button User menu for parity@plmail.test | button Try again
 
 ### settings-vacation
 
-- **top heading** (desktop): reference h1 Nothing at this address / port h2 Vacation responder
+- **top heading** (desktop): reference h1 Nothing at this address / port h1 Settings
 - **heading order** (desktop): missing on the port: h1 Nothing at this address
-- **menu items and order** (desktop): 0 vs 31 items; added by the port: Profile, Security, App pa word, Encryption, Language & region …
+- **menu items and order** (desktop): 0 vs 88 items; added by the port: Profile, Your profile, Handwritten  ignature, Security, Pa word …
 - **first five tab stops** (desktop): a Back to your mail | body | a Back to your mail | body | a Back to your mail → button Menu | a plMail | input Search mail | button 8:53 am | button Mail
-- **top heading** (mobile): reference h1 Nothing at this address / port h2 Vacation responder
+- **top heading** (mobile): reference h1 Nothing at this address / port h1 Settings
 - **heading order** (mobile): missing on the port: h1 Nothing at this address
-- **menu items and order** (mobile): 0 vs 31 items; added by the port: Profile, Security, App pa word, Encryption, Language & region …
-- **first five tab stops** (mobile): a Back to your mail | body | a Back to your mail | body | a Back to your mail → button Menu | a plMail | button Mail | button User menu for parity@plmail.test | button Mail list
+- **menu items and order** (mobile): 0 vs 88 items; added by the port: Profile, Your profile, Handwritten  ignature, Security, Pa word …
+- **first five tab stops** (mobile): a Back to your mail | body | a Back to your mail | body | a Back to your mail → button Menu | a plMail | button Mail | button User menu for parity@plmail.test | button Try again
 
 ### settings-ai
 
-- **top heading** (desktop): reference h1 Settings / port h2 AI
-- **heading order** (desktop): missing on the port: h1 Settings; h2 Assistant features; h2 About you; h2 How much the assistant reads; h3 What the assistant is given
-- **menu items and order** (desktop): 92 vs 31 items; missing on the port: Your profile, Handwritten  ignature, Pa word, Two-factor authentication, Connecting an app …; added by the port: Account health, Vacation re ponder, Admin
+- **heading order** (desktop): missing on the port: h2 Assistant features; h2 About you; h2 How much the assistant reads; h3 What the assistant is given
 - **first five tab stops** (desktop): button Show or hide the sidebar | a Mail | input[combobox] Search mail… | button What is happening soon | button Help and feedback → button Menu | a plMail | input Search mail | button 8:53 am | button Mail
-- **top heading** (mobile): reference h1 Settings / port h2 AI
-- **heading order** (mobile): missing on the port: h1 Settings; h2 Assistant features; h2 About you; h2 How much the assistant reads; h3 What the assistant is given
-- **menu items and order** (mobile): 92 vs 31 items; missing on the port: Your profile, Handwritten  ignature, Pa word, Two-factor authentication, Connecting an app …; added by the port: Account health, Vacation re ponder, Admin
-- **first five tab stops** (mobile): button Show or hide the sidebar | a Mail | button Search mail | button User menu for e2e@plmail.test | button Assistant & automation › Assistant → button Menu | a plMail | button Mail | button User menu for parity@plmail.test | button Mail list
+- **heading order** (mobile): missing on the port: h2 Assistant features; h2 About you; h2 How much the assistant reads; h3 What the assistant is given
+- **first five tab stops** (mobile): button Show or hide the sidebar | a Mail | button Search mail | button User menu for e2e@plmail.test | button Assistant & automation › Assistant → button Menu | a plMail | button Mail | button User menu for parity@plmail.test | button Try again
 
 ### settings-integrations
 
-- **top heading** (desktop): reference h1 Settings / port h2 Integrations
-- **heading order** (desktop): missing on the port: h1 Settings; h3 Not available here
-- **menu items and order** (desktop): 88 vs 31 items; missing on the port: Your profile, Handwritten  ignature, Pa word, Two-factor authentication, Connecting an app …; added by the port: Account health, Vacation re ponder, A i tant, Admin
+- **heading order** (desktop): missing on the port: h3 Not available here
 - **first five tab stops** (desktop): button Show or hide the sidebar | a Mail | input[combobox] Search mail… | button What is happening soon | button Help and feedback → button Menu | a plMail | input Search mail | button 8:53 am | button Mail
-- **top heading** (mobile): reference h1 Settings / port h2 Integrations
-- **heading order** (mobile): missing on the port: h1 Settings; h3 Not available here
-- **menu items and order** (mobile): 88 vs 31 items; missing on the port: Your profile, Handwritten  ignature, Pa word, Two-factor authentication, Connecting an app …; added by the port: Account health, Vacation re ponder, A i tant, Admin
-- **first five tab stops** (mobile): button Show or hide the sidebar | a Mail | button Search mail | button User menu for e2e@plmail.test | button Integrations › Integrations → button Menu | a plMail | button Mail | button User menu for parity@plmail.test | button Mail list
+- **heading order** (mobile): missing on the port: h3 Not available here
+- **first five tab stops** (mobile): button Show or hide the sidebar | a Mail | button Search mail | button User menu for e2e@plmail.test | button Integrations › Integrations → button Menu | a plMail | button Mail | button User menu for parity@plmail.test | button Try again
 
 ### admin
 
