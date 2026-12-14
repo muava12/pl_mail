@@ -7,9 +7,12 @@ import { ComposeProvider, useCompose } from './compose/Composer'
 import { DraftsList } from './drafts/DraftsList'
 import { CalendarMonth } from './ui/CalendarMonth'
 import { CalendarPane } from './ui/CalendarPane'
+import { ClockChip } from './ui/Clock'
 import { Icons } from './ui/icons'
 import { ImportStatus } from './ui/ImportStatus'
 import { InboxList } from './ui/InboxList'
+import { MailboxList } from './ui/MailboxList'
+import { MAILBOX_SCREENS } from './ui/mailboxScreen'
 import { MailList } from './ui/MailList'
 import { RouteBoundary } from './ui/RouteBoundary'
 import { Sidebar } from './ui/Sidebar'
@@ -49,10 +52,9 @@ function TopBar({ query, onQueryChange }: { query: string; onQueryChange: (value
       </div>
 
       <div className="topbar-actions">
-        <button className="chip chip-clock">
-          <Icons.Clock />
-          <span>8:53 am</span>
-        </button>
+        {/* The real time, in the reader's own zone (#165). It used to be the
+            literal "8:53 am", the same in every zone and never moving. */}
+        <ClockChip />
         <button className="chip chip-active">
           <Icons.Mail />
           <span>Mail</span>
@@ -160,6 +162,13 @@ function ShellBody({ query, onQueryChange }: { query: string; onQueryChange: (va
                 (#88). The id comes from the tree, and the server answers only the
                 folders of the signed-in person's account. */}
             <Route path="/folders/:id" element={<FolderRoute query={query} />} />
+            {/* The sidebar's Starred and Sent rows (#165). Both were links to
+                nothing: no route answered either address, so both drew the
+                wildcard's sentence. One route per row of MAILBOX_SCREENS, so a
+                row on the sidebar is a screen here and the two cannot drift. */}
+            {MAILBOX_SCREENS.map((screen) => (
+              <Route key={screen.path} path={screen.path} element={<MailboxList screen={screen} query={query} />} />
+            ))}
             <Route path="/drafts" element={<DraftsList />} />
             <Route path="/threads" element={<MailList empty="No threads yet." query={query} />} />
             <Route path="/threads/:id" element={<ThreadRoute />} />

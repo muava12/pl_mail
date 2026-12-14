@@ -309,6 +309,15 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
+/* The reading changes every minute, and "9:53 am" is not as wide as "12:53 pm".
+   The words hold the wider one, so the chips beside the clock never move when the
+   hour grows a digit (#165). Digits, the colon and the space are tabular, so one
+   character is one `ch`. */
+.chip-clock-time {
+  min-width: 8ch;
+  text-align: center;
+}
+
 .chip-wide {
   height: 32px;
   padding: 0 14px;

@@ -1,11 +1,14 @@
 import { NavLink } from 'react-router-dom'
 import { FolderTree } from './FolderTree'
 import { Icons } from './icons'
+import { MAILBOX_SCREENS, type MailboxScreen } from './mailboxScreen'
 
+// The four fixed rows, with Starred and Sent taken from the screen data so a row
+// can never point at an address the router does not draw (#165).
+const screenIcons: Record<MailboxScreen['icon'], typeof Icons.Inbox> = { star: Icons.Star, send: Icons.Send }
 const nav = [
   { to: '/', label: 'Inbox', Icon: Icons.Inbox },
-  { to: '/starred', label: 'Starred', Icon: Icons.Star },
-  { to: '/sent', label: 'Sent', Icon: Icons.Send },
+  ...MAILBOX_SCREENS.map((screen) => ({ to: screen.path, label: screen.label, Icon: screenIcons[screen.icon] })),
   { to: '/drafts', label: 'Drafts', Icon: Icons.Drafts },
 ]
 
