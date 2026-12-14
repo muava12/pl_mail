@@ -28,7 +28,9 @@ printf '   compose project %s on port %s\n' "$STACK_PROJECT" "$STACK_PORT"
 if [ "${STACK_TABLES:-0}" -ge 90 ]; then ok "schema present: ${STACK_TABLES} tables"; else fail "schema missing: ${STACK_TABLES:-0} tables"; fi
 
 printf '\n== go integration tests ==\n'
-if (cd server && DATABASE_URL="$STACK_DSN" go test -tags integration -count=1 ./internal/...); then
+# ./... and not ./internal/...: cmd/plmail holds the end-to-end suites, and the
+# one command that runs the SQL suites must run all of them (#178).
+if (cd server && DATABASE_URL="$STACK_DSN" go test -tags integration -count=1 ./...); then
   ok "integration tests pass"
 else
   fail "store integration tests"

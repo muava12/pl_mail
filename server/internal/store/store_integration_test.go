@@ -12,14 +12,8 @@ import (
 	"time"
 
 	"github.com/muava12/pl_mail/server/internal/mailparse"
+	"github.com/muava12/pl_mail/server/internal/testdb"
 )
-
-func testDSN() string {
-	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
-		return dsn
-	}
-	return "postgres://app:app@127.0.0.1:54329/app"
-}
 
 // openTestStore opens the pool for one test and registers the close with
 // t.Cleanup, never with defer. A deferred Close runs before any t.Cleanup, so a
@@ -28,7 +22,7 @@ func testDSN() string {
 // this one run before the pool goes away.
 func openTestStore(t *testing.T) *Store {
 	t.Helper()
-	s, err := Open(context.Background(), testDSN())
+	s, err := Open(context.Background(), testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -331,3 +325,7 @@ func TestThreadingByReferencesAndSubject(t *testing.T) {
 		t.Fatalf("threading method = %q, want %q", bookshelf.Method, ThreadByReferences)
 	}
 }
+
+// Main states once per package whether this run has a database, instead of every
+// test in it failing with a dial error (#178).
+func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }

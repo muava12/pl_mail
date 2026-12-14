@@ -14,6 +14,7 @@ import (
 
 	"github.com/muava12/pl_mail/server/internal/enc"
 	"github.com/muava12/pl_mail/server/internal/store"
+	"github.com/muava12/pl_mail/server/internal/testdb"
 )
 
 // loginPassword is the password every account in this file is seeded with.
@@ -161,7 +162,7 @@ func TestIntegrationRecoveryCodeWorksOnce(t *testing.T) {
 // phone is gone keeps reading mail.
 func TestIntegrationAppPasswordBypassesSecondFactor(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, testDSN())
+	st, err := store.Open(ctx, testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

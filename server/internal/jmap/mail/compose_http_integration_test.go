@@ -12,7 +12,6 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +22,7 @@ import (
 	"github.com/muava12/pl_mail/server/internal/sendqueue"
 	"github.com/muava12/pl_mail/server/internal/smtp"
 	"github.com/muava12/pl_mail/server/internal/store"
+	"github.com/muava12/pl_mail/server/internal/testdb"
 )
 
 // The browser's compose surface against real rows: what a reply-all addresses,
@@ -33,13 +33,6 @@ import (
 // per attachment" are statements about a row, a file and an assembled message
 // together, and no unit test can make them.
 
-func composeTestDSN() string {
-	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
-		return dsn
-	}
-	return "postgres://app:app@127.0.0.1:54329/app?sslmode=disable"
-}
-
 // composeFixture makes a user, an account and an inbox, and removes them after. It
 // answers the account's own address too: a reply-all is defined by what it leaves
 // out, and only the fixture knows which address that is.
@@ -47,7 +40,7 @@ func composeFixture(t *testing.T) (*store.Store, int32, int32, string) {
 	t.Helper()
 	ctx := context.Background()
 
-	s, err := store.Open(ctx, composeTestDSN())
+	s, err := store.Open(ctx, testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

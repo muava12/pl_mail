@@ -15,16 +15,11 @@ import (
 	"github.com/muava12/pl_mail/server/internal/mailparse"
 	"github.com/muava12/pl_mail/server/internal/smtp"
 	"github.com/muava12/pl_mail/server/internal/store"
+	"github.com/muava12/pl_mail/server/internal/testdb"
 )
 
-func testDSN() string {
-	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
-		return dsn
-	}
-	return "postgres://app:app@127.0.0.1:54329/app?sslmode=disable"
-}
-
 // fakeSender records what the worker tried to send, and can be told to fail.
+
 type fakeSender struct {
 	mu       sync.Mutex
 	sent     []string
@@ -123,7 +118,7 @@ func fixture(t *testing.T, s *store.Store) (mailboxID, accountID int32) {
 
 func TestWorkerSendsPendingAndNeverResends(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(ctx, testDSN())
+	s, err := store.Open(ctx, testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -180,7 +175,7 @@ func TestWorkerSendsPendingAndNeverResends(t *testing.T) {
 
 func TestWorkerLeavesFailedPending(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(ctx, testDSN())
+	s, err := store.Open(ctx, testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -281,7 +276,7 @@ func TestWorkerLeavesFailedPending(t *testing.T) {
 // has to point an operator at APP_ENCRYPTION_KEY.
 func TestWorkerRecordsACredentialItCannotOpen(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(ctx, testDSN())
+	s, err := store.Open(ctx, testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -334,7 +329,7 @@ func TestWorkerRecordsACredentialItCannotOpen(t *testing.T) {
 
 func TestWorkerOpensAnEncryptedCredential(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(ctx, testDSN())
+	s, err := store.Open(ctx, testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -391,7 +386,7 @@ func (c *captureSender) Send(_ context.Context, cfg smtp.Config, _ []byte) error
 // client files the reply in the conversation instead of a new one (#91).
 func TestWorkerSendsTheChainTheDraftStores(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(ctx, testDSN())
+	s, err := store.Open(ctx, testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -459,3 +454,7 @@ func TestWorkerSendsTheChainTheDraftStores(t *testing.T) {
 		t.Errorf("sent References = %q, want root@example.test parent@example.test", got)
 	}
 }
+
+// Main states once per package whether this run has a database, instead of every
+// test in it failing with a dial error (#178).
+func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }

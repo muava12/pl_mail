@@ -11,6 +11,7 @@ import (
 
 	"github.com/muava12/pl_mail/server/internal/rules"
 	"github.com/muava12/pl_mail/server/internal/store"
+	"github.com/muava12/pl_mail/server/internal/testdb"
 	"github.com/muava12/pl_mail/server/internal/vacation"
 )
 
@@ -187,7 +188,7 @@ func messageIDsIn(t *testing.T, s *store.Store, mailboxID int32) []int32 {
 func openStore(t *testing.T) *store.Store {
 	t.Helper()
 	ctx := context.Background()
-	s, err := store.Open(ctx, testDSN())
+	s, err := store.Open(ctx, testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

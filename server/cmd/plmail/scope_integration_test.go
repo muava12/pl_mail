@@ -17,6 +17,7 @@ import (
 
 	"github.com/muava12/pl_mail/server/internal/auth"
 	"github.com/muava12/pl_mail/server/internal/store"
+	"github.com/muava12/pl_mail/server/internal/testdb"
 	"github.com/muava12/pl_mail/server/internal/webui"
 )
 
@@ -36,21 +37,14 @@ func TestMain(m *testing.M) {
 	if os.Getenv("APP_ENCRYPTION_KEY") == "" {
 		os.Setenv("APP_ENCRYPTION_KEY", "cGxtYWlsLXQzMC1zY29wZS10ZXN0LWtleS0zMmJiYiE=")
 	}
-	os.Exit(m.Run())
-}
-
-func scopeDSN() string {
-	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
-		return dsn
-	}
-	return "postgres://app:app@127.0.0.1:54329/app?sslmode=disable"
+	os.Exit(testdb.Main(m))
 }
 
 func openScopeStore(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open(context.Background(), scopeDSN())
+	st, err := store.Open(context.Background(), testdb.DSN(t))
 	if err != nil {
-		t.Fatalf("open %s: %v", scopeDSN(), err)
+		t.Fatalf("open %s: %v", testdb.DSN(t), err)
 	}
 	return st
 }
@@ -129,9 +123,13 @@ func (u *scopeUser) addAccount(t *testing.T, st *store.Store) {
 }
 
 // newScopeServer is the whole server the way buildMux wires it, over the
-// playground database in DATABASE_URL.
+// database the harness names (internal/testdb).
 func newScopeServer(t *testing.T) *httptest.Server {
 	t.Helper()
+	// buildMux refuses to wire a server with no DSN, so the harness answers one
+	// here: a run with no database skips at this line instead of failing on the
+	// server's own startup check.
+	t.Setenv("DATABASE_URL", testdb.DSN(t))
 	ui, err := webui.New(fixtureWebroot(t))
 	if err != nil {
 		t.Fatalf("webui.New: %v", err)
@@ -199,7 +197,7 @@ func callJMAP(t *testing.T, srv *httptest.Server, u scopeUser, accountID int32, 
 // A credential reads its own account, and is refused the other person's with the
 // type a client switches on.
 func TestJMAPAnswersOnlyTheSignedInUsersAccounts(t *testing.T) {
-	t.Setenv("DATABASE_URL", scopeDSN())
+	t.Setenv("DATABASE_URL", testdb.DSN(t))
 
 	st := openScopeStore(t)
 	defer st.Close()
@@ -266,7 +264,7 @@ func TestJMAPAnswersOnlyTheSignedInUsersAccounts(t *testing.T) {
 // A server built before its first account existed has to answer that account once
 // it exists. A list read at boot would answer 401 forever (issue #52).
 func TestAccountCreatedAfterBootAnswersWithoutRestart(t *testing.T) {
-	t.Setenv("DATABASE_URL", scopeDSN())
+	t.Setenv("DATABASE_URL", testdb.DSN(t))
 
 	st := openScopeStore(t)
 	defer st.Close()
@@ -295,7 +293,7 @@ func TestAccountCreatedAfterBootAnswersWithoutRestart(t *testing.T) {
 // they answer that person's account and refuse a person who owns none. Account 0
 // was the whole server before this; it is nobody's account.
 func TestViewRoutesAnswerTheSessionUsersAccount(t *testing.T) {
-	t.Setenv("DATABASE_URL", scopeDSN())
+	t.Setenv("DATABASE_URL", testdb.DSN(t))
 
 	st := openScopeStore(t)
 	defer st.Close()
@@ -367,7 +365,7 @@ func TestViewRoutesAnswerTheSessionUsersAccount(t *testing.T) {
 // reached. The listen address cannot supply that, because PLMAIL_ADDR=:8099 has
 // no host and the library turns it into http://:8099 (issue #52).
 func TestSessionDocumentCarriesAbsoluteURLs(t *testing.T) {
-	t.Setenv("DATABASE_URL", scopeDSN())
+	t.Setenv("DATABASE_URL", testdb.DSN(t))
 
 	st := openScopeStore(t)
 	defer st.Close()

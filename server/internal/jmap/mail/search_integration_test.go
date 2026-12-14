@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -16,18 +15,12 @@ import (
 
 	"github.com/muava12/pl_mail/server/internal/mailparse"
 	"github.com/muava12/pl_mail/server/internal/store"
+	"github.com/muava12/pl_mail/server/internal/testdb"
 )
 
 // The search UI's two methods against real rows: Email/query picks the ids, and
 // SearchSnippet/get marks the words those ids matched on. Without a database
 // this package can only check the mapping, and the marking is SQL.
-
-func searchTestDSN() string {
-	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
-		return dsn
-	}
-	return "postgres://app:app@127.0.0.1:54329/app?sslmode=disable"
-}
 
 // searchFixture makes a user, an account and one mailbox, and removes both when
 // the test ends.
@@ -52,7 +45,7 @@ func searchFixture(t *testing.T, s *store.Store) (accountID, mailboxID int32) {
 	}
 	// Cleanup goes mailbox, then account, then user: message.account_id and
 	// account.usr_id have no ON DELETE CASCADE, so any other order leaves rows
-	// behind on a shared playground.
+	// behind on the run's database.
 	t.Cleanup(func() {
 		ctx := context.Background()
 		_, _ = s.DB().Exec(ctx, `DELETE FROM mailbox WHERE account_id = $1`, accountID)
@@ -124,7 +117,7 @@ func balanced(value string) bool {
 
 func TestSearchSnippetAgainstPostgres(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(ctx, searchTestDSN())
+	s, err := store.Open(ctx, testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

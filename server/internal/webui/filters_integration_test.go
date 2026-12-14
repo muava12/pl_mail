@@ -12,10 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/muava12/pl_mail/server/internal/auth"
 	"github.com/muava12/pl_mail/server/internal/store"
+	"github.com/muava12/pl_mail/server/internal/testdb"
 )
 
 // settingsPassword is what the fixture writes into the user's password column. It
@@ -107,10 +106,8 @@ func (c settingsClient) do(method, path, body string) *httptest.ResponseRecorder
 // reads it back with the folders and labels it can pick from.
 func TestFilterRoutesPersistTheRule(t *testing.T) {
 	ctx := context.Background()
-	pool := testPool(t)
-	// The routes need *store.Store, which testPool is not; open one over the same
-	// database so the test drives the same handler the binary serves.
-	st, err := store.Open(ctx, dsnOf(t, pool))
+	// The routes need a *store.Store over the database the harness names.
+	st, err := store.Open(ctx, testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -176,8 +173,7 @@ func TestFilterRoutesPersistTheRule(t *testing.T) {
 // The responder's switch, template and period survive a reload of the screen.
 func TestVacationRoutesRoundTrip(t *testing.T) {
 	ctx := context.Background()
-	pool := testPool(t)
-	st, err := store.Open(ctx, dsnOf(t, pool))
+	st, err := store.Open(ctx, testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -223,7 +219,7 @@ func TestVacationRoutesRoundTrip(t *testing.T) {
 // Signed out, both screens answer 401 instead of somebody else's settings.
 func TestSettingsRoutesNeedASession(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, dsnOf(t, testPool(t)))
+	st, err := store.Open(ctx, testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -239,13 +235,4 @@ func TestSettingsRoutesNeedASession(t *testing.T) {
 			t.Fatalf("%s answered %d without a session, want 401", path, rec.Code)
 		}
 	}
-}
-
-// dsnOf reads the DSN the pool was opened with, so a test can open the *store.Store
-// the routes need over the same database.
-func dsnOf(t *testing.T, pool *pgxpool.Pool) string {
-	t.Helper()
-	config := pool.Config().ConnConfig
-	return fmt.Sprintf("postgres://%s:%s@%s:%d/%s?sslmode=disable",
-		config.User, config.Password, config.Host, config.Port, config.Database)
 }

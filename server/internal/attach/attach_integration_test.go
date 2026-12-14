@@ -21,14 +21,8 @@ import (
 	"github.com/muava12/pl_mail/server/internal/blob"
 	"github.com/muava12/pl_mail/server/internal/store"
 	"github.com/muava12/pl_mail/server/internal/sync"
+	"github.com/muava12/pl_mail/server/internal/testdb"
 )
-
-func testDSN() string {
-	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
-		return dsn
-	}
-	return "postgres://app:app@127.0.0.1:54329/app?sslmode=disable"
-}
 
 // seeded is one user with its account, its mailbox and its app password.
 type seeded struct {
@@ -144,7 +138,7 @@ func base64Lines(data []byte) string {
 // attachment route, and the bytes come from the blob directory, not the database.
 func TestCIDImageRendersThroughTheAttachmentRoute(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(ctx, testDSN())
+	s, err := store.Open(ctx, testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -277,7 +271,7 @@ func TestCIDImageRendersThroughTheAttachmentRoute(t *testing.T) {
 // does not: one route accepting a cookie is enough, and widening the other would
 // hand a browser a surface it has no use for.
 func TestASessionCookieReadsTheBodyPathOnly(t *testing.T) {
-	dsn := testDSN()
+	dsn := testdb.DSN(t)
 	ctx := context.Background()
 	s, err := store.Open(ctx, dsn)
 	if err != nil {
@@ -351,3 +345,7 @@ func TestASessionCookieReadsTheBodyPathOnly(t *testing.T) {
 		t.Fatalf("GET %s with only a session cookie = %d, want 401", download, status)
 	}
 }
+
+// Main states once per package whether this run has a database, instead of every
+// test in it failing with a dial error (#178).
+func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }

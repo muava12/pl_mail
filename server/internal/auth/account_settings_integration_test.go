@@ -17,6 +17,7 @@ import (
 
 	"github.com/muava12/pl_mail/server/internal/enc"
 	"github.com/muava12/pl_mail/server/internal/smtp"
+	"github.com/muava12/pl_mail/server/internal/testdb"
 )
 
 // The accounts screen seals both passwords with APP_ENCRYPTION_KEY, which this
@@ -32,7 +33,7 @@ func TestMain(m *testing.M) {
 		_ = os.Setenv("APP_ENCRYPTION_KEY", "cGxtYWlsLXRlc3Qta2V5LWZvci0zMi1ieXRlcy1vayE=")
 		_ = os.Setenv(keyInjectedMarker, "1")
 	}
-	os.Exit(m.Run())
+	os.Exit(testdb.Main(m))
 }
 
 // accountsUser makes one person on the isolated pool and answers the service and

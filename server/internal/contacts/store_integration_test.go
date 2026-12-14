@@ -12,35 +12,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/muava12/pl_mail/server/internal/store"
+	"github.com/muava12/pl_mail/server/internal/testdb"
 )
-
-// The playground database. `docker compose -f compose.go-port.yaml up -d db`
-// publishes it on 54329 with the app user; the same DSN the store tests use.
-func testDSN() string {
-	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
-		return dsn
-	}
-	return "postgres://app:app@127.0.0.1:54329/app?sslmode=disable"
-}
-
-func testPool(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-
-	dsn := testDSN()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatalf("open pool: %v", err)
-	}
-	if err := pool.Ping(ctx); err != nil {
-		pool.Close()
-		t.Fatalf("ping %s: %v (is the playground db up?)", dsn, err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
-}
 
 // owner creates a user and one account, because address_book's account column
 // takes a real account id, and cleanup deletes the user, which cascades to the
@@ -74,7 +47,7 @@ func owner(t *testing.T, pool *pgxpool.Pool) (userID, accountID int32) {
 // frozen tables. The pool above is the fixtures'; this is the code under test.
 func openTestStore(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open(context.Background(), testDSN())
+	st, err := store.Open(context.Background(), testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -86,7 +59,7 @@ func openTestStore(t *testing.T) *store.Store {
 // duplicate. It reads the same fixture book twice through the same code path a
 // real import uses, and then counts the rows the frozen schema holds.
 func TestImportBookTwice(t *testing.T) {
-	pool := testPool(t)
+	pool := testdb.Pool(t)
 	userID, accountID := owner(t, pool)
 	importer := NewImporter(openTestStore(t))
 	ctx := context.Background()
@@ -144,7 +117,7 @@ func TestImportBookTwice(t *testing.T) {
 // card dropped loses its row. Without this, "idempotent" would only mean "never
 // writes again", and a corrected card would never land.
 func TestImportBookChangedCard(t *testing.T) {
-	pool := testPool(t)
+	pool := testdb.Pool(t)
 	userID, accountID := owner(t, pool)
 	importer := NewImporter(openTestStore(t))
 	ctx := context.Background()
@@ -195,7 +168,7 @@ END:VCARD
 // Two contacts that hold one address are reported, and both rows stay. The
 // importer never merges: merging is the user's decision, recorded separately.
 func TestImportReportsDuplicateAndMergesNothing(t *testing.T) {
-	pool := testPool(t)
+	pool := testdb.Pool(t)
 	userID, accountID := owner(t, pool)
 	importer := NewImporter(openTestStore(t))
 	ctx := context.Background()
@@ -245,7 +218,7 @@ func TestImportReportsDuplicateAndMergesNothing(t *testing.T) {
 // Autocomplete reads what the import wrote, best match first, and never crosses
 // users.
 func TestSuggestAfterImport(t *testing.T) {
-	pool := testPool(t)
+	pool := testdb.Pool(t)
 	userID, accountID := owner(t, pool)
 	importer := NewImporter(openTestStore(t))
 	reader := NewReader(openTestStore(t))
@@ -298,3 +271,7 @@ func TestSuggestAfterImport(t *testing.T) {
 		t.Errorf("blank query returned %d rows", len(empty))
 	}
 }
+
+// Main states once per package whether this run has a database, instead of every
+// test in it failing with a dial error (#178).
+func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }

@@ -8,38 +8,25 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"testing"
 	"time"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/muava12/pl_mail/server/internal/auth"
 	"github.com/muava12/pl_mail/server/internal/contacts"
 	"github.com/muava12/pl_mail/server/internal/store"
+	"github.com/muava12/pl_mail/server/internal/testdb"
 )
 
 // The route the composer calls must answer the contacts the importer wrote, for
 // the signed-in person only. This drives the handler through its session guard
-// against the playground database, so the wiring and the JSON shape are both
+// against the run's database, so the wiring and the JSON shape are both
 // covered: a route that answers 500 or an empty list would still pass a unit test
 // of the reader.
 func TestContactAutocompleteRoute(t *testing.T) {
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		dsn = "postgres://app:app@127.0.0.1:54329/app?sslmode=disable"
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatalf("open pool: %v", err)
-	}
-	defer pool.Close()
-	if err := pool.Ping(ctx); err != nil {
-		t.Fatalf("ping %s: %v (is the playground db up?)", dsn, err)
-	}
+	pool := testdb.Pool(t)
 
 	email := fmt.Sprintf("contacts-route-%d@plmail.test", time.Now().UnixNano())
 	var userID int32
@@ -53,7 +40,7 @@ func TestContactAutocompleteRoute(t *testing.T) {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, userID)
 	})
 
-	st, err := store.Open(ctx, dsn)
+	st, err := store.Open(ctx, testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

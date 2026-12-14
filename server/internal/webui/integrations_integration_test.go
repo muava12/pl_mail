@@ -17,6 +17,7 @@ import (
 	"github.com/muava12/pl_mail/server/internal/auth"
 	"github.com/muava12/pl_mail/server/internal/enc"
 	"github.com/muava12/pl_mail/server/internal/store"
+	"github.com/muava12/pl_mail/server/internal/testdb"
 )
 
 // Settings → Integrations (#94), against real rows: the secret a save stores is a
@@ -37,18 +38,11 @@ func TestMain(m *testing.M) {
 		// base64 of 32 bytes; not a secret, and this process only.
 		_ = os.Setenv("APP_ENCRYPTION_KEY", "cGxtYWlsLXQ5NC1pbnRlZ3JhdGlvbi1rZXktMzJieSE=")
 	}
-	os.Exit(m.Run())
-}
-
-func testDSN() string {
-	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
-		return dsn
-	}
-	return "postgres://app:app@127.0.0.1:54329/app?sslmode=disable"
+	os.Exit(testdb.Main(m))
 }
 
 // clearGoogleConfig removes the provider's credential row, before and after a
-// test: the shared playground database may hold one from another run, and the
+// test: the run's database may hold one from another test, and the
 // unconfigured state is a claim about an empty table.
 func clearGoogleConfig(t *testing.T, st *store.Store) {
 	t.Helper()
@@ -200,7 +194,7 @@ func (c integrationClient) providers(rec *httptest.ResponseRecorder) integration
 // An installation where nobody filled the form in says what is missing, names the
 // address to register, and refuses to connect.
 func TestIntegrationsScreenIsHonestWhenUnconfigured(t *testing.T) {
-	st, err := store.Open(context.Background(), testDSN())
+	st, err := store.Open(context.Background(), testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -244,7 +238,7 @@ func TestIntegrationsScreenIsHonestWhenUnconfigured(t *testing.T) {
 // a secret exists, and an empty field keeps what is stored.
 func TestSavingIntegrationCredentialsSealsTheSecret(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, testDSN())
+	st, err := store.Open(ctx, testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -309,7 +303,7 @@ func TestSavingIntegrationCredentialsSealsTheSecret(t *testing.T) {
 // is a route this server answers.
 func TestRedirectURIIsTheOneTheFlowUses(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, testDSN())
+	st, err := store.Open(ctx, testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -362,7 +356,7 @@ func TestRedirectURIIsTheOneTheFlowUses(t *testing.T) {
 // browser comes back to the screen naming the account it linked.
 func TestConnectFlowStoresTheTokenAndReportsTheAccount(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, testDSN())
+	st, err := store.Open(ctx, testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -480,7 +474,7 @@ func TestConnectFlowStoresTheTokenAndReportsTheAccount(t *testing.T) {
 // nothing is stored.
 func TestConnectFlowReportsAProviderRefusal(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, testDSN())
+	st, err := store.Open(ctx, testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

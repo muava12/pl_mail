@@ -5,26 +5,13 @@ package webui
 import (
 	"context"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-)
 
-func testPool(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		dsn = "postgres://app:app@127.0.0.1:54329/app?sslmode=disable"
-	}
-	pool, err := pgxpool.New(context.Background(), dsn)
-	if err != nil {
-		t.Fatalf("connect: %v", err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
-}
+	"github.com/muava12/pl_mail/server/internal/testdb"
+)
 
 // createUser inserts one row of the frozen schema and removes it afterwards.
 func createUser(t *testing.T, pool *pgxpool.Pool) int32 {
@@ -48,7 +35,7 @@ func createUser(t *testing.T, pool *pgxpool.Pool) int32 {
 // page load reads back, out of the row and not out of this process.
 func TestAppearancePersistsInTheUserRow(t *testing.T) {
 	ctx := context.Background()
-	pool := testPool(t)
+	pool := testdb.Pool(t)
 	userID := createUser(t, pool)
 
 	// A new row carries the reference's column defaults: 'paper', comfortable, 1.

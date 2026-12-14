@@ -13,6 +13,7 @@ import (
 	"github.com/ProtonMail/go-crypto/openpgp/packet"
 
 	"github.com/muava12/pl_mail/server/internal/store"
+	"github.com/muava12/pl_mail/server/internal/testdb"
 )
 
 // rawSource hands the importer messages as they arrived, so the test can prove
@@ -83,7 +84,7 @@ func signedRawMessage(t *testing.T, signer *openpgp.Entity, from, body string, t
 // NULLs the schema documents.
 func TestImportRecordsTheSignatureVerdict(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(ctx, testDSN())
+	s, err := store.Open(ctx, testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

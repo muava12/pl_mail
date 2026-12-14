@@ -6,73 +6,26 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
-	"os"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/muava12/pl_mail/server/internal/store"
+	"github.com/muava12/pl_mail/server/internal/testdb"
 )
 
-func testDSN() string {
-	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
-		return dsn
-	}
-	return "postgres://app:app@127.0.0.1:54329/app?sslmode=disable"
+// isolatedPool is a schema of the harness's own, carrying empty copies of the
+// three tables first-run setup writes, dropped when the test ends.
+func isolatedPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	return testdb.Schema(t, `"user"`, "account", "api_token")
 }
 
 // isolatedPool builds an empty copy of the three tables this package writes, in
 // a schema of its own, and drops it afterwards. First-run setup can only be
 // proved on a database with no user row, and the shared test database always has
 // one: every other integration test creates users too.
-func isolatedPool(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-	ctx := context.Background()
-
-	admin, err := pgxpool.New(ctx, testDSN())
-	if err != nil {
-		t.Fatalf("connect: %v", err)
-	}
-	t.Cleanup(admin.Close)
-
-	schema := fmt.Sprintf("auth_setup_%d", time.Now().UnixNano())
-	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
-		t.Fatalf("create schema: %v", err)
-	}
-	t.Cleanup(func() {
-		if _, err := admin.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE"); err != nil {
-			t.Logf("drop schema %s: %v", schema, err)
-		}
-	})
-
-	for _, table := range []string{`"user"`, "account", "api_token"} {
-		ddl := fmt.Sprintf("CREATE TABLE %s.%s (LIKE public.%s INCLUDING ALL)", schema, table, table)
-		if _, err := admin.Exec(ctx, ddl); err != nil {
-			t.Fatalf("clone %s: %v", table, err)
-		}
-	}
-
-	u, err := url.Parse(testDSN())
-	if err != nil {
-		t.Fatalf("parse dsn: %v", err)
-	}
-	query := u.Query()
-	query.Set("options", "-c search_path="+schema)
-	// url.Values.Encode writes a space as "+", and libpq reads that as a plus
-	// sign: the parameter name then arrives as "+search_path".
-	u.RawQuery = strings.ReplaceAll(query.Encode(), "+", "%20")
-
-	pool, err := pgxpool.New(ctx, u.String())
-	if err != nil {
-		t.Fatalf("connect to %s: %v", schema, err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
-}
-
 // Setup must create the owner and their account exactly once, and the password
 // they typed must be the one Login accepts.
 func TestIntegrationSetupCreatesOwnerOnce(t *testing.T) {
@@ -190,7 +143,7 @@ func activeRows(t *testing.T, pool *pgxpool.Pool, userID int32, secret string) i
 // This runs against the public schema, because that is the schema store reads.
 func TestIntegrationMintedSecretAuthenticatesInStore(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, testDSN())
+	st, err := store.Open(ctx, testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

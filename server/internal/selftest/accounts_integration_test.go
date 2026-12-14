@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/muava12/pl_mail/server/internal/testdb"
 )
 
 // The account query is a statement about the frozen schema, so this test writes
@@ -17,20 +17,9 @@ import (
 // send worker's is the one failure a fake source cannot show. The logins are
 // recorded rather than dialled, so no mail server is needed here.
 
-func testDSN() string {
-	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
-		return dsn
-	}
-	return "postgres://app:app@127.0.0.1:54329/app?sslmode=disable"
-}
-
 func TestTheAccountQueryReadsBothServersAndTheirCredentials(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testDSN())
-	if err != nil {
-		t.Fatalf("pool: %v", err)
-	}
-	defer pool.Close()
+	pool := testdb.Pool(t)
 
 	suffix := time.Now().UnixNano()
 	email := fmt.Sprintf("selftest-%d@plmail.test", suffix)
@@ -115,3 +104,7 @@ func TestTheAccountQueryReadsBothServersAndTheirCredentials(t *testing.T) {
 		t.Fatalf("submission endpoint %+v, want the stored host, port and no encryption", login)
 	}
 }
+
+// Main states once per package whether this run has a database, instead of every
+// test in it failing with a dial error (#178).
+func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }

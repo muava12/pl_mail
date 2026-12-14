@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/muava12/pl_mail/server/internal/store"
+	"github.com/muava12/pl_mail/server/internal/testdb"
 )
 
 // The unit tests above prove the expansion and the window arithmetic. This file
@@ -19,28 +20,18 @@ import (
 // prefilter that misses a recurring master, or a span test on the wrong column
 // only fails here.
 //
-// Run it with:
-//
-//	docker compose -f compose.go-port.yaml up -d db
-//	DATABASE_URL='postgres://app:app@127.0.0.1:54329/app?sslmode=disable' \
-//	  go test -tags integration ./internal/calendar/
-
-func testDSN() string {
-	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
-		return dsn
-	}
-	return "postgres://app:app@127.0.0.1:54329/app"
-}
+// Run it with server/scripts/check.sh, which starts a database of its own and
+// names it for this package (#178).
 
 // openTestStore is the read path these tests prove: internal/store against the
-// frozen tables, with its own pool for the fixtures. A database that does not
-// answer skips the file rather than failing it, which is how this file has always
-// behaved.
+// frozen tables, with its own pool for the fixtures. A run with no database
+// skips the test before it gets here (internal/testdb), so an open that fails is
+// a failure.
 func openTestStore(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open(context.Background(), testDSN())
+	st, err := store.Open(context.Background(), testdb.DSN(t))
 	if err != nil {
-		t.Skipf("no database: %v", err)
+		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(st.Close)
 	return st
@@ -304,3 +295,7 @@ func TestStateIsTheEmptyChangeLog(t *testing.T) {
 		t.Errorf("state = %q, want \"0\"", state)
 	}
 }
+
+// Main states once per package whether this run has a database, instead of every
+// test in it failing with a dial error (#178).
+func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }

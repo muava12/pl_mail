@@ -19,6 +19,7 @@ import (
 	"github.com/muava12/pl_mail/server/internal/imap"
 	"github.com/muava12/pl_mail/server/internal/store"
 	"github.com/muava12/pl_mail/server/internal/sync"
+	"github.com/muava12/pl_mail/server/internal/testdb"
 )
 
 // The runner opens the stored password with APP_ENCRYPTION_KEY, which it reads
@@ -29,19 +30,12 @@ func TestMain(m *testing.M) {
 		// base64 of 32 bytes; not a secret, and this process only.
 		_ = os.Setenv("APP_ENCRYPTION_KEY", "cGxtYWlsLXRlc3Qta2V5LWZvci0zMi1ieXRlcy1vayE=")
 	}
-	os.Exit(m.Run())
-}
-
-func testDSN() string {
-	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
-		return dsn
-	}
-	return "postgres://app:app@127.0.0.1:54329/app?sslmode=disable"
+	os.Exit(testdb.Main(m))
 }
 
 func openStore(t *testing.T) *store.Store {
 	t.Helper()
-	s, err := store.Open(context.Background(), testDSN())
+	s, err := store.Open(context.Background(), testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

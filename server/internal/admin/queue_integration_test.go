@@ -17,6 +17,7 @@ import (
 	"github.com/muava12/pl_mail/server/internal/auth"
 	"github.com/muava12/pl_mail/server/internal/mailparse"
 	"github.com/muava12/pl_mail/server/internal/store"
+	"github.com/muava12/pl_mail/server/internal/testdb"
 )
 
 // The queue view is a statement about the real rows, so this test builds rows the
@@ -24,13 +25,6 @@ import (
 // the count back through the route. Against a real database rather than a fake,
 // because the two things that can be wrong here are a predicate that disagrees
 // with the worker's and a count that disagrees with the rows it lists.
-
-func testDSN() string {
-	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
-		return dsn
-	}
-	return "postgres://app:app@127.0.0.1:54329/app?sslmode=disable"
-}
 
 // clearLeftovers removes rows an interrupted earlier run of this file left in the
 // queue. It is scoped to this file's fixture namespace, so a database that also
@@ -138,7 +132,7 @@ func indexOf(rows []QueueRow, subject string) int {
 
 func TestTheQueueViewCountsTheRowsTheWorkerWouldTake(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(ctx, testDSN())
+	s, err := store.Open(ctx, testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -200,7 +194,7 @@ func TestTheQueueViewCountsTheRowsTheWorkerWouldTake(t *testing.T) {
 // directly: a person without ROLE_ADMIN must not read the same numbers.
 func TestTheRouteAnswersTheQueueToAnOperatorAndRefusesEveryoneElse(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(ctx, testDSN())
+	s, err := store.Open(ctx, testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -268,3 +262,7 @@ func sessionCookieFor(t *testing.T, sessions *auth.Sessions, op operator) *http.
 	}
 	return &http.Cookie{Name: auth.CookieName, Value: value}
 }
+
+// Main states once per package whether this run has a database, instead of every
+// test in it failing with a dial error (#178).
+func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }
