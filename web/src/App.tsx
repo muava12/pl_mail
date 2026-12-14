@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Navigate, NavLink, Route, Routes, useLocation, useParams } from 'react-router-dom'
-import { AuthGate, useAuth } from './auth/AuthGate'
+import { AuthGate } from './auth/AuthGate'
 import { Admin } from './admin/Admin'
 import { SelfTest } from './admin/SelfTest'
 import { ComposeProvider, useCompose } from './compose/Composer'
@@ -14,12 +14,10 @@ import { MailList } from './ui/MailList'
 import { RouteBoundary } from './ui/RouteBoundary'
 import { Sidebar } from './ui/Sidebar'
 import { ThreadRoute } from './ui/ThreadRoute'
+import { UserMenu } from './ui/UserMenu'
 import { Settings } from './settings/Settings'
 
 function TopBar({ query, onQueryChange }: { query: string; onQueryChange: (value: string) => void }) {
-  const { user } = useAuth()
-  const initial = (user.nameFirst || user.email).slice(0, 1).toUpperCase()
-
   return (
     <header className="topbar">
       <button className="icon-btn" aria-label="Menu">
@@ -69,9 +67,10 @@ function TopBar({ query, onQueryChange }: { query: string; onQueryChange: (value
         <button className="icon-btn" aria-label="Refresh">
           <Icons.Refresh />
         </button>
-        <NavLink className="avatar" to="/settings" aria-label={`Account: ${user.email}`}>
-          {initial}
-        </NavLink>
+        {/* The avatar opens the reference's user menu (#145). It was a link
+            straight to /settings, which lost every other entry; Settings is one
+            row of the menu, and it still lands on /settings. */}
+        <UserMenu />
       </div>
     </header>
   )
