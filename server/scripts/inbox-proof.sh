@@ -98,12 +98,22 @@ SELECT 1, 'inbox-proof', '${APP_HASH}', 'inbox', now(), now(), u.id
 # Four messages: three in INBOX, one in Archive, with subjects unlike the demo
 # rows the bundle used to carry. The Archive message is the one the Inbox must
 # not draw.
+# The setup already made this account's Inbox for it, so its id is the setup's:
+# the counters are set here, and only a missing Inbox is created.
+INBOX_ID="$(stack_psql "SELECT id FROM mailbox WHERE account_id = ${ACCOUNT} AND upper(name) = 'INBOX' LIMIT 1" | tr -d '[:space:]')"
+if [ -n "$INBOX_ID" ]; then
+  stack_psql "UPDATE mailbox SET total_messages = 3, unread_messages = 1 WHERE id = ${INBOX_ID}" >/dev/null
+else
+  stack_psql "INSERT INTO mailbox (id, name, full_path, special_use, total_messages, unread_messages,
+                       is_sync_enabled, created_at, updated_at, account_id, is_idle_enabled)
+  VALUES (1, 'INBOX', 'INBOX', NULL, 3, 1, true, now(), now(), ${ACCOUNT}, true)" >/dev/null
+  INBOX_ID=1
+fi
+
 stack_psql "
 INSERT INTO mailbox (id, name, full_path, special_use, total_messages, unread_messages,
                      is_sync_enabled, created_at, updated_at, account_id, is_idle_enabled)
-VALUES
-  (1, 'INBOX', 'INBOX', NULL, 3, 1, true, now(), now(), ${ACCOUNT}, true),
-  (2, 'Archive', 'Archive', NULL, 1, 0, true, now(), now(), ${ACCOUNT}, true);
+VALUES (2, 'Archive', 'Archive', NULL, 1, 0, true, now(), now(), ${ACCOUNT}, true);
 
 INSERT INTO message_thread (id, subject, last_message_at, message_count, unread_count, account_id,
                             threading_method, normalized_subject, attachment_count)
@@ -121,17 +131,17 @@ VALUES
    '[{\"name\":\"Proof Owner\",\"address\":\"${EMAIL}\"}]'::json,
    now() - interval '3 hours', now(), now() - interval '3 hours',
    'The ledger for the fourth quarter is attached, signed by both partners.',
-   true, '[]'::json, 1, 11, false, ${ACCOUNT}),
+   true, '[]'::json, ${INBOX_ID}, 11, false, ${ACCOUNT}),
   (2, 2, 'Re: Pallet delivery on Friday', 'bo@hafenkran.test', 'Bo Hafenkran',
    '[{\"name\":\"Proof Owner\",\"address\":\"${EMAIL}\"}]'::json,
    now() - interval '2 hours', now(), now() - interval '2 hours',
    'The pallet fits on the early van if we load it before seven.',
-   false, '[]'::json, 1, 12, false, ${ACCOUNT}),
+   false, '[]'::json, ${INBOX_ID}, 12, false, ${ACCOUNT}),
   (3, 3, 'Invoice 9931 settled', 'cai@nordwerk.test', 'Cai Nordwerk',
    '[{\"name\":\"Proof Owner\",\"address\":\"${EMAIL}\"}]'::json,
    now() - interval '1 hour', now(), now() - interval '1 hour',
    'Payment arrived this morning; nothing is outstanding.',
-   false, '[]'::json, 1, 13, false, ${ACCOUNT}),
+   false, '[]'::json, ${INBOX_ID}, 13, false, ${ACCOUNT}),
   (4, 4, 'Old lease copy', 'ada@nordwerk.test', 'Ada Nordwerk',
    '[{\"name\":\"Proof Owner\",\"address\":\"${EMAIL}\"}]'::json,
    now() - interval '30 days', now(), now() - interval '30 days',
@@ -139,7 +149,7 @@ VALUES
    false, '[]'::json, 2, 14, false, ${ACCOUNT});
 
 INSERT INTO message_location (message_id, mailbox_id)
-VALUES (1, 1), (2, 1), (3, 1), (4, 2);
+VALUES (1, ${INBOX_ID}), (2, ${INBOX_ID}), (3, ${INBOX_ID}), (4, 2);
 " >/dev/null
 
 printf 'seeded %s: three messages in INBOX, one in Archive\n' "$EMAIL"

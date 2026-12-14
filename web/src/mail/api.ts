@@ -38,6 +38,16 @@ export type ThreadHeader = {
   unread: boolean
   subject: string
   /**
+   * What the message says, as the server answered it: the sanitised HTML body
+   * with the reply history already cut off, and that history apart so the view
+   * can fold it. A message with no HTML body carries its plain text, escaped,
+   * so the page never parses something the server did not sanitise.
+   */
+  bodyHtml: string
+  quoteHtml: string
+  /** The parts a reader can open, with the route that answers them. */
+  attachments: ThreadAttachment[]
+  /**
    * What the server recorded when it ingested the message: the PGP wrapping it
    * found, what checking the signature concluded, and the signing key. All null
    * for a plain or unsigned message, and for one no check has run on yet.
@@ -45,6 +55,16 @@ export type ThreadHeader = {
   crypto: string | null
   signatureState: string | null
   signer: string | null
+}
+
+/** One downloadable part of a message, as the thread route answers it. */
+export type ThreadAttachment = {
+  id: string
+  name: string
+  contentType: string
+  size: number
+  inline: boolean
+  url: string
 }
 
 export type ThreadAnswer = {
@@ -85,8 +105,9 @@ export function listFolder(folderId: string, signal?: AbortSignal): Promise<Inbo
 }
 
 /**
- * One thread's headers, and what checking each message's signature found.
- * Bodies are not ported yet, so the view draws none.
+ * One thread's headers, its bodies and its attachments. The route reads the
+ * bodies from the store because the JMAP surface publishes none yet; the answer
+ * is shaped so the view draws it without reading anything else.
  */
 export function readThread(threadId: string, signal?: AbortSignal): Promise<ThreadAnswer> {
   return read<ThreadAnswer>(`/api/mail/thread?threadId=${encodeURIComponent(threadId)}`, signal)

@@ -269,3 +269,85 @@ func TestCIDImageRendersThroughTheAttachmentRoute(t *testing.T) {
 		t.Fatalf("GET a missing part = %d, want 404", status)
 	}
 }
+
+// TestASessionCookieReadsTheBodyPathOnly is the reader's half: the browser that
+// draws a message holds a session cookie, not an app password, and every cid
+// image in that body names /mail/attachment/{id}. That path takes the cookie,
+// scoped to the account the session owns. The download route a JMAP client uses
+// does not: one route accepting a cookie is enough, and widening the other would
+// hand a browser a surface it has no use for.
+func TestASessionCookieReadsTheBodyPathOnly(t *testing.T) {
+	dsn := testDSN()
+	ctx := context.Background()
+	s, err := store.Open(ctx, dsn)
+	if err != nil {
+		t.Skipf("no database at %s: %v", dsn, err)
+	}
+	defer s.Close()
+	s.Blobs = &blob.Store{Dir: t.TempDir()}
+
+	own := seed(t, s, "session")
+	png := []byte("\x89PNG\r\n\x1a\nan image a browser draws")
+	im := &sync.Importer{Store: s, Source: oneMessage{raw: cidMessage(png)}, PageSize: 5}
+	if err := im.Run(ctx, own.MailboxID); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+
+	var messageID, partID int32
+	if err := s.DB().QueryRow(ctx, `SELECT id FROM message WHERE mailbox_id = $1`, own.MailboxID).
+		Scan(&messageID); err != nil {
+		t.Fatalf("read message: %v", err)
+	}
+	if err := s.DB().QueryRow(ctx, `SELECT id FROM message_part WHERE message_id = $1`, messageID).
+		Scan(&partID); err != nil {
+		t.Fatalf("read part: %v", err)
+	}
+
+	const cookie = "plmail_session"
+	session := func(r *http.Request) (int32, bool) {
+		value, err := r.Cookie(cookie)
+		if err != nil || value.Value != "signed-in" {
+			return 0, false
+		}
+		return own.AccountID, true
+	}
+	mux := http.NewServeMux()
+	(&Server{Store: s, Blobs: s.Blobs, Session: session}).Register(mux)
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	get := func(path string, send bool) int {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, server.URL+path, nil)
+		if err != nil {
+			t.Fatalf("build request: %v", err)
+		}
+		if send {
+			req.AddCookie(&http.Cookie{Name: cookie, Value: "signed-in"})
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		defer resp.Body.Close()
+		data, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode == http.StatusOK && !bytes.Equal(data, png) {
+			t.Fatalf("GET %s served %q, want %q", path, data, png)
+		}
+		return resp.StatusCode
+	}
+
+	body := "/mail/attachment/" + strconv.Itoa(int(partID))
+	if status := get(body, true); status != http.StatusOK {
+		t.Fatalf("GET %s with the session cookie = %d, want 200", body, status)
+	}
+	if status := get(body, false); status != http.StatusUnauthorized {
+		t.Fatalf("GET %s without a credential = %d, want 401", body, status)
+	}
+
+	download := "/jmap/download/" + strconv.Itoa(int(own.AccountID)) + "/p" +
+		strconv.Itoa(int(partID)) + "/logo.png"
+	if status := get(download, true); status != http.StatusUnauthorized {
+		t.Fatalf("GET %s with only a session cookie = %d, want 401", download, status)
+	}
+}

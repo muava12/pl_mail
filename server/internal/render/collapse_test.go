@@ -93,3 +93,35 @@ func TestPlainTextIsUntouched(t *testing.T) {
 		t.Fatalf("plain text was rewritten: %q", out)
 	}
 }
+
+// Split is what the reader draws: the new text on the page, the history behind
+// its toggle. The two must add up to the body the reader would otherwise get,
+// or opening a message would lose text.
+func TestSplitAnswersNewTextAndHistory(t *testing.T) {
+	newText, history := Split(gmailStyle)
+	if !strings.Contains(newText, "Terima kasih") {
+		t.Fatalf("new text missing from %q", newText)
+	}
+	if strings.Contains(newText, "Alcove is 182cm") {
+		t.Fatalf("the history stayed in the new text: %q", newText)
+	}
+	if !strings.Contains(history, "Alcove is 182cm") {
+		t.Fatalf("the history is not in the folded half: %q", history)
+	}
+	if strings.Contains(history, "Terima kasih") {
+		t.Fatalf("the new text was folded into the history: %q", history)
+	}
+}
+
+// A body with no reply history is all new text: no toggle to offer, and nothing
+// to fold away.
+func TestSplitWithoutHistoryIsAllNewText(t *testing.T) {
+	body := `<p>Nothing to fold here.</p>`
+	newText, history := Split(body)
+	if newText != body {
+		t.Fatalf("new text = %q, want the body unchanged", newText)
+	}
+	if history != "" {
+		t.Fatalf("history = %q, want none", history)
+	}
+}

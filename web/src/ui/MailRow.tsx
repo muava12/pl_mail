@@ -6,10 +6,11 @@
  * container widths, drafts, scheduled sends, spam menus, swipe actions. What is
  * ported here is the part the reference screenshot shows (docs/screenshots/
  * inbox.png): avatar, sender, subject, snippet, label pills, attachment mark and
- * the smart date. Nothing interactive yet, so nothing here posts anything.
+ * the smart date. The row opens its conversation and offers the move menu; it
+ * posts nothing itself, so both of those are the caller's to answer.
  */
 import { useEffect, useRef, useState } from 'react'
-
+import { Link } from 'react-router-dom'
 import type { FolderNode } from './folderTree'
 import { Icons } from './icons'
 
@@ -33,6 +34,10 @@ export type MailRowData = {
    *  more than one (line 710-712). */
   count?: number
   hasAttachment?: boolean
+  /** The conversation this message belongs to. Given, the row opens it: a row
+   *  that names no thread is a row nothing can open, and it stays plain text
+   *  rather than a link to nowhere (#151). */
+  threadId?: string
 }
 
 /*
@@ -184,6 +189,23 @@ export function MailRow({ row, now = new Date(), hour12 = true, moveTargets, onM
 
   return (
     <li className={unread ? 'mail-row is-unread' : 'mail-row'}>
+      {/*
+        The whole row is one link to its conversation. It is laid over the row
+        rather than wrapped around the columns because the row is a flex line
+        that reorders itself on a phone: an anchor around every column would
+        have to re-implement the layout, and an anchor that is one flex item
+        would collapse it. The name is spelled out, so a screen reader hears
+        "Open <subject> from <sender>" instead of the row's four fragments.
+        The move control sits above it, so a click there still opens the menu.
+      */}
+      {row.threadId === undefined ? null : (
+        <Link
+          className="row-open"
+          to={`/threads/${row.threadId}`}
+          aria-label={`Open ${row.subject || 'message'} from ${row.sender}`}
+        />
+      )}
+
       {/*
         The avatar, 36px, doubling as the row's checkbox in the reference
         (thread_row.html.twig:518-525). Nothing is selectable yet, so the circle

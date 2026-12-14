@@ -85,6 +85,39 @@ func WithoutQuote(body string) string {
 	return renderChildren(root)
 }
 
+// Split cuts the body at the seam Collapse wraps, and answers the new text and
+// the folded reply history as two fragments.
+//
+// The reader draws the two separately: the new text on the page, the history
+// behind a toggle the browser opens without a reload. Same detection as
+// Collapse, so a body that shows no toggle shows no cut either — the whole body
+// is the new text and the history is empty.
+func Split(body string) (newText, history string) {
+	root, err := parseFragment(body)
+	if err != nil {
+		return body, ""
+	}
+
+	boundary := seam(root)
+	if boundary == nil {
+		return body, ""
+	}
+
+	// The history is the boundary's subtree plus every sibling after it: the
+	// quote is one run to the end of the body, which is what a trailing reply
+	// history is.
+	parent := boundary.Parent
+	var quoted strings.Builder
+	for node := boundary; node != nil; {
+		next := node.NextSibling
+		parent.RemoveChild(node)
+		_ = html.Render(&quoted, node)
+		node = next
+	}
+
+	return renderChildren(root), quoted.String()
+}
+
 // seam is the top of the reply history, but only when real new text precedes it.
 func seam(root *html.Node) *html.Node {
 	candidates := candidatesOf(root)
