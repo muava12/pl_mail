@@ -23,10 +23,13 @@ var (
 )
 
 // AccountServer is one side of an account as the settings list reads it. The
-// password is not a field, on purpose: no route can open it.
+// password is not a field, on purpose: no route can open it. Encryption is how the
+// socket for this half is opened ("ssl", "starttls" or "none"); it is stored, so
+// the importer, the queue and the screen cannot disagree about the same account.
 type AccountServer struct {
 	Host        string
 	Port        int
+	Encryption  string
 	Username    string
 	HasPassword bool
 }
@@ -48,9 +51,9 @@ type AccountSettings struct {
 // empty list.
 const accountColumns = `
 	SELECT id, COALESCE(name, ''), COALESCE(email, username), is_primary,
-	       COALESCE(imap_host, ''), COALESCE(imap_port, 0), COALESCE(username, ''),
+	       COALESCE(imap_host, ''), COALESCE(imap_port, 0), COALESCE(imap_encryption, ''), COALESCE(username, ''),
 	       (password IS NOT NULL AND password <> ''),
-	       COALESCE(smtp_host, ''), COALESCE(smtp_port, 0), COALESCE(smtp_username, username, ''),
+	       COALESCE(smtp_host, ''), COALESCE(smtp_port, 0), COALESCE(smtp_encryption, ''), COALESCE(smtp_username, username, ''),
 	       (smtp_password IS NOT NULL AND smtp_password <> '')
 	FROM account`
 
@@ -58,8 +61,8 @@ const accountColumns = `
 func scanAccount(row pgx.Row) (AccountSettings, error) {
 	var out AccountSettings
 	err := row.Scan(&out.ID, &out.Label, &out.Email, &out.IsPrimary,
-		&out.IMAP.Host, &out.IMAP.Port, &out.IMAP.Username, &out.IMAP.HasPassword,
-		&out.SMTP.Host, &out.SMTP.Port, &out.SMTP.Username, &out.SMTP.HasPassword)
+		&out.IMAP.Host, &out.IMAP.Port, &out.IMAP.Encryption, &out.IMAP.Username, &out.IMAP.HasPassword,
+		&out.SMTP.Host, &out.SMTP.Port, &out.SMTP.Encryption, &out.SMTP.Username, &out.SMTP.HasPassword)
 	if err != nil {
 		return AccountSettings{}, err
 	}
@@ -137,6 +140,7 @@ type AccountWrite struct {
 	SealedPassword     string
 	IMAPHost           string
 	IMAPPort           int
+	IMAPEncryption     string
 	SMTPHost           string
 	SMTPPort           int
 	SMTPEncryption     string
@@ -155,15 +159,15 @@ func (s *Store) InsertAccount(ctx context.Context, userID int32, in AccountWrite
 		                     created_at, updated_at, usr_id, is_primary, graph_delta_links,
 		                     incoming_protocol, sort_order)
 		VALUES ($1, $2, $3, 'password', NULLIF($4, ''),
-		        $5, $6, 'ssl',
-		        $7, $8, $9, NULLIF($10, ''), NULLIF($11, ''),
-		        now(), now(), $12,
-		        NOT EXISTS (SELECT 1 FROM account WHERE usr_id = $12),
+		        $5, $6, $7,
+		        $8, $9, $10, NULLIF($11, ''), NULLIF($12, ''),
+		        now(), now(), $13,
+		        NOT EXISTS (SELECT 1 FROM account WHERE usr_id = $13),
 		        '{}'::json, 'imap',
-		        (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM account WHERE usr_id = $12))
+		        (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM account WHERE usr_id = $13))
 		RETURNING id`,
 		in.Label, in.Email, in.Username, in.SealedPassword,
-		in.IMAPHost, in.IMAPPort,
+		in.IMAPHost, in.IMAPPort, in.IMAPEncryption,
 		in.SMTPHost, in.SMTPPort, in.SMTPEncryption, in.SMTPUsername, in.SealedSMTPPassword,
 		userID).Scan(&id)
 	if err != nil {
@@ -183,17 +187,17 @@ func (s *Store) UpdateAccount(ctx context.Context, userID, id int32, in AccountW
 		    username = $5,
 		    imap_host = $6,
 		    imap_port = $7,
-		    imap_encryption = 'ssl',
-		    password = CASE WHEN $8 = '' THEN password ELSE $8 END,
-		    smtp_host = $9,
-		    smtp_port = $10,
-		    smtp_encryption = $11,
-		    smtp_username = NULLIF($12, ''),
-		    smtp_password = CASE WHEN $13 = '' THEN smtp_password ELSE $13 END,
+		    imap_encryption = $8,
+		    password = CASE WHEN $9 = '' THEN password ELSE $9 END,
+		    smtp_host = $10,
+		    smtp_port = $11,
+		    smtp_encryption = $12,
+		    smtp_username = NULLIF($13, ''),
+		    smtp_password = CASE WHEN $14 = '' THEN smtp_password ELSE $14 END,
 		    updated_at = now()
 		WHERE id = $1 AND usr_id = $2`,
-		id, userID, in.Label, in.Email, in.Username, in.IMAPHost, in.IMAPPort, in.SealedPassword,
-		in.SMTPHost, in.SMTPPort, in.SMTPEncryption, in.SMTPUsername, in.SealedSMTPPassword)
+		id, userID, in.Label, in.Email, in.Username, in.IMAPHost, in.IMAPPort, in.IMAPEncryption,
+		in.SealedPassword, in.SMTPHost, in.SMTPPort, in.SMTPEncryption, in.SMTPUsername, in.SealedSMTPPassword)
 	if err != nil {
 		return false, fmt.Errorf("update account %d: %w", id, err)
 	}

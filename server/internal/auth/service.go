@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/muava12/pl_mail/server/internal/enc"
+	"github.com/muava12/pl_mail/server/internal/imap"
 	"github.com/muava12/pl_mail/server/internal/smtp"
 	"github.com/muava12/pl_mail/server/internal/store"
 )
@@ -142,7 +143,7 @@ type Service struct {
 
 	// The two logins a Test connection button proves (#93). A nil field means the
 	// real transport, so a test can answer them without a mail server.
-	imapCheck func(ctx context.Context, addr, username, password string) error
+	imapCheck func(ctx context.Context, addr, username, password string, enc imap.Encryption) error
 	smtpCheck func(ctx context.Context, cfg smtp.Config) error
 }
 

@@ -288,7 +288,11 @@ func (r *Runner) state(ctx context.Context, mailboxID int32, account string) (St
 // reference's enc:v1 format.
 type credentials struct {
 	host, user, password, mailbox string
-	port                          int
+	// encryption is the account's stored mode: "ssl", "starttls" or "none". The
+	// importer dials with it, so a mailbox the screen saved over STARTTLS is read
+	// over STARTTLS.
+	encryption string
+	port       int
 }
 
 // credentials reads what setup stored. A mailbox with no host is not an error
@@ -303,8 +307,8 @@ func (r *Runner) credentials(ctx context.Context, accountID int32) (credentials,
 		pass *string
 	)
 	err := r.Store.DB().QueryRow(ctx, `
-		SELECT imap_host, imap_port, COALESCE(username, ''), password
-		FROM account WHERE id = $1`, accountID).Scan(&host, &port, &user, &pass)
+		SELECT imap_host, imap_port, COALESCE(imap_encryption, ''), COALESCE(username, ''), password
+		FROM account WHERE id = $1`, accountID).Scan(&host, &port, &c.encryption, &user, &pass)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, fmt.Errorf("account %d: %w", accountID, pgx.ErrNoRows)
 	}
@@ -338,7 +342,7 @@ func (r *Runner) credentials(ctx context.Context, accountID int32) (credentials,
 func (r *Runner) dial(c credentials) (sync.Source, io.Closer, error) {
 	dial := r.Dial
 	if dial == nil {
-		dial = dialTLS
+		dial = dialStored(c.encryption)
 	}
 	if c.host == "" {
 		return nil, nil, fmt.Errorf("%s has no IMAP host: set one before importing", c.user)
@@ -346,14 +350,16 @@ func (r *Runner) dial(c credentials) (sync.Source, io.Closer, error) {
 	return dial(net.JoinHostPort(c.host, fmt.Sprintf("%d", c.port)), c.user, c.password, c.mailbox)
 }
 
-// dialTLS is the production dialer. A Client is both the Source and the thing
-// that has to be closed after it.
-func dialTLS(addr, user, password, mailbox string) (sync.Source, io.Closer, error) {
-	client, err := DialTLS(addr, user, password, mailbox)
-	if err != nil {
-		return nil, nil, err
+// dialStored is the production dialer, for the mode the account row holds. A
+// Client is both the Source and the thing that has to be closed after it.
+func dialStored(encryption string) Dialer {
+	return func(addr, user, password, mailbox string) (sync.Source, io.Closer, error) {
+		client, err := DialStored(addr, user, password, mailbox, encryption)
+		if err != nil {
+			return nil, nil, err
+		}
+		return client, client, nil
 	}
-	return client, client, nil
 }
 
 // pageSize is the page the CLI runs with, so a resumable run and a hand-run one

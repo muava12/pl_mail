@@ -155,6 +155,40 @@ func TestDeleteAccountRefusesTheLastOne(t *testing.T) {
 	}
 }
 
+// A half-filled form is refused, and the answer names the field to fix rather than
+// saying the save failed: the screen shows it as the reason under that field, and
+// the browser proof posts exactly this body to prove it.
+func TestCreateAccountRefusesAHalfForm(t *testing.T) {
+	h, svc, cookie := signedInHandler(t)
+
+	half := `{"label":"Half","email":"half@example.test","imapHost":"","imapPort":993,` +
+		`"imapUsername":"half@example.test","imapPassword":"x","smtpHost":"smtp.half.test","smtpPort":587,` +
+		`"smtpUsername":"","smtpPassword":""}`
+	rec := do(t, h, http.MethodPost, "/api/accounts", half, "application/json", cookie)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	msg, _ := decodeBody(t, rec)["error"].(string)
+	if !strings.Contains(msg, "incoming mail server") {
+		t.Fatalf("error = %q, want the sentence naming the incoming host", msg)
+	}
+	if svc.saves != 0 {
+		t.Fatalf("service saved %d accounts, want 0", svc.saves)
+	}
+
+	// The same form with the outgoing host missing names that half instead.
+	half = `{"label":"Half","email":"half@example.test","imapHost":"imap.half.test","imapPort":993,` +
+		`"imapUsername":"half@example.test","imapPassword":"x","smtpHost":"","smtpPort":587,` +
+		`"smtpUsername":"","smtpPassword":""}`
+	rec = do(t, h, http.MethodPost, "/api/accounts", half, "application/json", cookie)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	if msg, _ := decodeBody(t, rec)["error"].(string); !strings.Contains(msg, "outgoing mail server") {
+		t.Fatalf("error = %q, want the sentence naming the outgoing host", msg)
+	}
+}
+
 // The Test connection button must show the server's own words, and the check is
 // what the form says, not what is stored: the person is still editing.
 func TestCheckAccountShowsTheRealError(t *testing.T) {

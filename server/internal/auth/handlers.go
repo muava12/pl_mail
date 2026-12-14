@@ -140,6 +140,7 @@ type appPasswordPayload struct {
 type accountServerPayload struct {
 	Host        string `json:"host"`
 	Port        int    `json:"port"`
+	Encryption  string `json:"encryption"`
 	Username    string `json:"username"`
 	HasPassword bool   `json:"hasPassword"`
 }
@@ -574,20 +575,26 @@ type accountForm struct {
 	Email    string `json:"email"`
 	IMAPHost string `json:"imapHost"`
 	IMAPPort int    `json:"imapPort"`
-	IMAPUser string `json:"imapUsername"`
-	IMAPPass string `json:"imapPassword"`
-	SMTPHost string `json:"smtpHost"`
-	SMTPPort int    `json:"smtpPort"`
-	SMTPUser string `json:"smtpUsername"`
-	SMTPPass string `json:"smtpPassword"`
+	// The transport each half asks for: "ssl", "starttls" or "none". Blank is the
+	// default for the port, which is what a form saved before this field sent.
+	IMAPEncryption string `json:"imapEncryption"`
+	IMAPUser       string `json:"imapUsername"`
+	IMAPPass       string `json:"imapPassword"`
+	SMTPHost       string `json:"smtpHost"`
+	SMTPPort       int    `json:"smtpPort"`
+	SMTPEncryption string `json:"smtpEncryption"`
+	SMTPUser       string `json:"smtpUsername"`
+	SMTPPass       string `json:"smtpPassword"`
 }
 
 // input maps the form onto the service's own type.
 func (f accountForm) input() AccountInput {
 	return AccountInput{
 		Label: f.Label, Email: f.Email,
-		IMAPHost: f.IMAPHost, IMAPPort: f.IMAPPort, IMAPUser: f.IMAPUser, IMAPPass: f.IMAPPass,
-		SMTPHost: f.SMTPHost, SMTPPort: f.SMTPPort, SMTPUser: f.SMTPUser, SMTPPass: f.SMTPPass,
+		IMAPHost: f.IMAPHost, IMAPPort: f.IMAPPort, IMAPEncryption: f.IMAPEncryption,
+		IMAPUser: f.IMAPUser, IMAPPass: f.IMAPPass,
+		SMTPHost: f.SMTPHost, SMTPPort: f.SMTPPort, SMTPEncryption: f.SMTPEncryption,
+		SMTPUser: f.SMTPUser, SMTPPass: f.SMTPPass,
 	}
 }
 

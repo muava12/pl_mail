@@ -127,3 +127,25 @@ func TestVerifyReportsAnUnknownHost(t *testing.T) {
 // deadline is the same bound the settings screen waits: a fake that hangs would
 // hang the suite instead of failing it.
 func deadline() time.Time { return time.Now().Add(10 * time.Second) }
+
+// The stored column is read as the transport it names, and a row written before
+// the screen asked for one is dialled the way it always was: implicit TLS.
+func TestEncryptionOfReadsTheStoredMode(t *testing.T) {
+	for _, call := range []struct {
+		stored string
+		want   Encryption
+	}{
+		{"ssl", EncryptionTLS},
+		{"SSL", EncryptionTLS},
+		{"", EncryptionTLS},
+		{"nonsense", EncryptionTLS},
+		{"starttls", EncryptionStartTLS},
+		{" STARTTLS ", EncryptionStartTLS},
+		{"none", EncryptionNone},
+		{"plain", EncryptionNone},
+	} {
+		if got := EncryptionOf(call.stored); got != call.want {
+			t.Fatalf("EncryptionOf(%q) = %v, want %v", call.stored, got, call.want)
+		}
+	}
+}
