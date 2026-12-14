@@ -1,21 +1,26 @@
 #!/usr/bin/env bash
 # Diagnostic for the move slice: do the rows move, and does something put them back?
+#
+# The database belongs to this run (lib-stack.sh: own compose project, own port),
+# so the shared playground stack on 54329 is never touched (#55, #66).
 set -euo pipefail
-cd "$(dirname "$0")/../.."
-COMPOSE=(docker compose -f compose.go-port.yaml)
-PORT=18204
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$ROOT"
+
+# shellcheck source=server/scripts/lib-stack.sh
+source "$ROOT/server/scripts/lib-stack.sh"
+
+PORT="${MOVE_PROBE_PORT:-$(stack_free_port)}"
 BASE="http://127.0.0.1:${PORT}"
 TOKEN="plmail_moveprobe"
 HASH="$(printf '%s' "$TOKEN" | sha256sum | cut -d' ' -f1)"
 BIN="$(mktemp -d)/plmail"
 q() { "${COMPOSE[@]}" exec -T db psql -U app -d app -tAc "$1"; }
-cleanup() { [ -n "${SERVER_PID:-}" ] && kill "$SERVER_PID" 2>/dev/null || true; "${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1 || true; rm -rf "$(dirname "$BIN")"; }
+cleanup() { [ -n "${SERVER_PID:-}" ] && kill "$SERVER_PID" 2>/dev/null || true; stack_stop; rm -rf "$(dirname "$BIN")"; }
 trap cleanup EXIT
 
-"${COMPOSE[@]}" up -d db >/dev/null
-for _ in $(seq 1 60); do "${COMPOSE[@]}" exec -T db psql -U app -d app -tAc 'SELECT 1' >/dev/null 2>&1 && break; sleep 1; done
-[ "$(q "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'")" -ge 90 ] || \
-  "${COMPOSE[@]}" exec -T db psql -U app -d app -v ON_ERROR_STOP=1 -q < server/db/schema.sql >/dev/null
+stack_start "$ROOT"
+printf 'compose project %s on port %s, %s tables\n' "$STACK_PROJECT" "$STACK_PORT" "${STACK_TABLES:-0}"
 
 "${COMPOSE[@]}" exec -T db psql -U app -d app -q -v ON_ERROR_STOP=1 <<SQL >/dev/null
 INSERT INTO "user" (email, roles, password, name_first, name_last, created_at, updated_at)
@@ -37,7 +42,7 @@ SELECT m.mailbox_id, m.imap_uid, m.id, '[]'::json FROM message m WHERE m.message
 SQL
 
 (cd server && go build -o "$BIN" ./cmd/plmail)
-DATABASE_URL="postgres://app:app@127.0.0.1:54329/app?sslmode=disable" PLMAIL_ADDR="127.0.0.1:${PORT}" \
+DATABASE_URL="$STACK_DSN" PLMAIL_ADDR="127.0.0.1:${PORT}" \
   PLMAIL_WEBROOT="$(cd web/dist && pwd)" "$BIN" >/tmp/move-probe-server.log 2>&1 &
 SERVER_PID=$!
 for _ in $(seq 1 50); do curl -sf -o /dev/null "${BASE}/healthz" 2>/dev/null && break; sleep 0.2; done

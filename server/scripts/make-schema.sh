@@ -4,13 +4,18 @@
 #
 # Usage: server/scripts/make-schema.sh
 #
-# Starts a disposable Postgres 18, runs the published plMail image once to
-# migrate it, dumps the schema, then tears everything down.
+# Starts a disposable Postgres 18 that belongs to this run (lib-stack.sh: own
+# compose project and host port, so the shared playground stack on 54329 is never
+# touched), runs the published plMail image once to migrate it, dumps the schema,
+# then tears everything down.
 set -euo pipefail
 
-cd "$(dirname "$0")/../.."
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$ROOT"
 
-COMPOSE=(docker compose -f compose.go-port.yaml)
+# shellcheck source=server/scripts/lib-stack.sh
+source "$ROOT/server/scripts/lib-stack.sh"
+
 OUT="server/db/schema.sql"
 
 export APP_SECRET
@@ -19,19 +24,18 @@ export APP_ENCRYPTION_KEY
 APP_ENCRYPTION_KEY="$(openssl rand -base64 32)"
 
 cleanup() {
-  "${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
+  stack_stop
 }
 trap cleanup EXIT
 
 echo '== starting db =='
-"${COMPOSE[@]}" up -d db
+stack_open "$ROOT"
+echo "   compose project ${STACK_PROJECT} on port ${STACK_PORT}"
 
+# The database is empty on purpose: the point of this script is to build the
+# schema by running the migrations, so stack_open (not stack_start) applies none.
 echo '== waiting for postgres =='
-for _ in $(seq 1 60); do
-  if "${COMPOSE[@]}" exec -T db pg_isready -U app -d app >/dev/null 2>&1; then break; fi
-  sleep 1
-done
-"${COMPOSE[@]}" exec -T db pg_isready -U app -d app
+stack_wait
 
 echo '== applying 248 migrations with the reference image =='
 "${COMPOSE[@]}" run --rm --no-deps -T migrate

@@ -6,22 +6,29 @@
 #
 # Usage: IMAP_HOST=... IMAP_USER=... IMAP_PASSWORD=... server/scripts/imap-import.sh
 set -euo pipefail
-cd "$(dirname "$0")/../.."
 
-COMPOSE=(docker compose -f compose.go-port.yaml)
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$ROOT"
+
+# shellcheck source=server/scripts/lib-stack.sh
+source "$ROOT/server/scripts/lib-stack.sh"
+
 : "${IMAP_HOST:?set IMAP_HOST}"
 : "${IMAP_USER:?set IMAP_USER}"
 : "${IMAP_PASSWORD:?set IMAP_PASSWORD}"
 IMAP_PORT="${IMAP_PORT:-993}"
 IMAP_MAILBOX="${IMAP_MAILBOX:-INBOX}"
-DSN="postgres://app:app@127.0.0.1:54329/app?sslmode=disable"
 
 q() { "${COMPOSE[@]}" exec -T db psql -U app -d app -tAc "$1" | tr -d '[:space:]'; }
 
-"${COMPOSE[@]}" up -d db >/dev/null
-for _ in $(seq 1 60); do "${COMPOSE[@]}" exec -T db psql -U app -d app -tAc 'SELECT 1' >/dev/null 2>&1 && break; sleep 1; done
-[ "$(q "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'")" -ge 90 ] || \
-  "${COMPOSE[@]}" exec -T db psql -U app -d app -v ON_ERROR_STOP=1 -q < server/db/schema.sql >/dev/null
+trap stack_stop EXIT
+
+# The database belongs to this run (lib-stack.sh: own compose project, own port,
+# its own copy of the frozen schema). A run removes only what it created, so the
+# shared playground stack on 54329 is never touched (#55, #66).
+stack_start "$ROOT"
+DSN="$STACK_DSN"
+printf 'compose project %s on port %s, %s tables\n' "$STACK_PROJECT" "$STACK_PORT" "${STACK_TABLES:-0}"
 
 # One account and one mailbox row for the address being imported. Idempotent.
 "${COMPOSE[@]}" exec -T db psql -U app -d app -q -v ON_ERROR_STOP=1 -v user="${IMAP_USER}" <<'SQL' >/dev/null
