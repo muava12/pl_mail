@@ -32,7 +32,7 @@ Without it the command always exits 0 unless a screen cannot be loaded at all, b
 | folder-sidebar | `/mail/archive` | `/` | 2.6% [php](shots/ui/folder-sidebar-desktop-php.png) [go](shots/ui/folder-sidebar-desktop-go.png) | 3.7% [php](shots/ui/folder-sidebar-mobile-php.png) [go](shots/ui/folder-sidebar-mobile-go.png) | 8 fail |
 | thread | `/mail/thread/1` | `/threads/1` | unchecked | unchecked | pass |
 | compose | `/compose/new` | `/` | unchecked | unchecked | pass |
-| search | `/mail/search?q=invoice` | `/?q=invoice` | 2.6% [php](shots/ui/search-desktop-php.png) [go](shots/ui/search-desktop-go.png) | unchecked | 4 fail |
+| search | `/mail/search?q=invoice` | `/?q=invoice` | 2.7% [php](shots/ui/search-desktop-php.png) [go](shots/ui/search-desktop-go.png) | unchecked | 3 fail |
 | settings-home | `/settings` | `/settings` | 6.1% [php](shots/ui/settings-home-desktop-php.png) [go](shots/ui/settings-home-desktop-go.png) | 10.4% [php](shots/ui/settings-home-mobile-php.png) [go](shots/ui/settings-home-mobile-go.png) | 8 fail |
 | settings-security | `/settings/security` | `/settings/security` | 6.4% [php](shots/ui/settings-security-desktop-php.png) [go](shots/ui/settings-security-desktop-go.png) | 8.5% [php](shots/ui/settings-security-mobile-php.png) [go](shots/ui/settings-security-mobile-go.png) | 10 fail |
 | settings-app-passwords | `/settings/app-passwords` | `/settings/app-passwords` | 5.8% [php](shots/ui/settings-app-passwords-desktop-php.png) [go](shots/ui/settings-app-passwords-desktop-go.png) | 11.6% [php](shots/ui/settings-app-passwords-mobile-php.png) [go](shots/ui/settings-app-passwords-mobile-go.png) | 8 fail |
@@ -64,7 +64,7 @@ The diff is cut into a 3x4 grid; the three worst cells per screen are named here
 | login | desktop: middle centre 9.6%, upper centre 7.1%, lower centre 0.0% · mobile: upper left 10.5%, middle centre 8.7%, middle left 8.2% |
 | inbox | desktop: top left 19.5%, top right 10.2%, top centre 4.6% · mobile: top left 37.6%, top centre 8.7%, top right 8.5% |
 | folder-sidebar | desktop: top left 19.7%, top right 10.2%, top centre 4.5% · mobile: top left 37.5%, top centre 8.7%, top right 8.5% |
-| search | desktop: top left 21.2%, top right 10.2%, top centre 3.5% |
+| search | desktop: top left 21.2%, top right 10.2%, top centre 3.6% |
 | settings-home | desktop: upper centre 22.8%, top left 21.1%, middle centre 15.3% · mobile: lower left 29.8%, top left 27.5%, lower centre 26.8% |
 | settings-security | desktop: lower centre 22.9%, top left 20.9%, upper centre 15.1% · mobile: top left 27.5%, lower left 27.0%, middle left 21.0% |
 | settings-app-passwords | desktop: upper centre 22.4%, top left 20.9%, upper right 10.1% · mobile: top left 27.5%, lower right 27.2%, lower centre 26.5% |
@@ -97,7 +97,7 @@ untitled: worth knowing, not a broken screen.
 | login | - **top heading**: reference none / port h1 PLMail<br>- **headings the port adds**: h1 PLMail; h2 Sign in |
 | inbox | - **headings the port adds**: h2 Dec 10<br>- **top heading**: reference none / port none |
 | folder-sidebar | - **headings the port adds**: h2 Dec 10 |
-| search | - **headings the port adds**: h2 Search results invoice; h2 Dec 10 |
+| search | - **headings the port adds**: h2 Dec 10 |
 | settings-home | - **headings the port adds**: h2 Accounts; h2 Dec 10<br>- **headings the port adds**: h2 Accounts |
 | settings-security | - **headings the port adds**: h2 Security; h3 Password; h2 Dec 10<br>- **headings the port adds**: h2 Security; h3 Password |
 | settings-app-passwords | - **headings the port adds**: h1 App passwords; h2 Dec 10<br>- **headings the port adds**: h1 App passwords |
@@ -232,8 +232,7 @@ untitled: worth knowing, not a broken screen.
 
 ### search
 
-- **top heading** (desktop): reference h2 Search results for invoice / port h2 Search results invoice
-- **heading order** (desktop): missing on the port: h2 Search results for invoice; h2 Dec 14Dec 14
+- **heading order** (desktop): missing on the port: h2 Dec 14Dec 14
 - **menu items and order** (desktop): 21 vs 12 items; missing on the port: 0, 0, Sent
                                                 
         

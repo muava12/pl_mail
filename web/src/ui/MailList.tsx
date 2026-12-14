@@ -76,7 +76,7 @@ export function MailList({ rows = [], empty = 'No messages in this tab.', now, h
           a heading, not a label, because it is what the screen is about. */}
       {query.trim() === '' ? null : (
         <h2 className="list-title">
-          Search results <span className="list-title-query">{query.trim()}</span>
+          Search results for <span className="list-title-query">{query.trim()}</span>
         </h2>
       )}
       <div className="list-body">
