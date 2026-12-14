@@ -72,6 +72,71 @@ required, and the domain must not point at the app until the gates above are ope
 - A JMAP session call with an app password returns a Session object.
 - The inbox renders rows from an imported mailbox.
 
+## Browser suite: a stored session, and the two commands
+
+The Go app's browser checks signed in through the login form, because each one started its own
+server and could seed an owner for it (`server/scripts/inbox-proof.sh` and its siblings). The
+deployed app cannot be seeded that way. Its account signs in with a password and a TOTP code, and a
+suite that needs either of those cannot be rerun by anybody.
+
+So the suite starts from a stored session instead: the real sealed `plmail_session` cookie, minted
+once with the server's own sealing (`internal/auth`), written as the `storageState` file Playwright
+loads. No step in the suite types a password, and the first thing it asserts is that the app
+answered instead of the login form.
+
+- **Where it lives.** `/data/home/appdata/plmail-go/ops/browser-state.json` on box-03, mode 600, one
+  cookie for `https://mail.otomates.my.id`, no `origins`. `PLMAIL_E2E_STATE` overrides the path.
+- **What it is.** A live credential for the session's whole life, which is 30 days
+  (`auth.SessionTTL`). `server/scripts/e2e-go.sh` refuses a file that is missing, group-readable,
+  without the cookie, or past its expiry, and names the command below when it does.
+- **When it ends.** A password change, a password reset, or the expiry. The cookie carries a
+  fingerprint of the password hash, not the hash, and the app compares that print on every request,
+  so a new password refuses every cookie the old one minted. Mint again, run again.
+
+**1. Mint the session.** Build the tool, run it inside the container that already holds
+`APP_ENCRYPTION_KEY` and `DATABASE_URL` (so neither is copied anywhere), and install the file at
+the path above. It prints the path, the address and the expiry, never the cookie. The build is
+static on purpose: the container is alpine, and a binary built with cgo says
+`no such file or directory` there.
+
+```bash
+CGO_ENABLED=0 GOOS=linux go build -trimpath -o /tmp/plmail-session ./server/cmd/plmail-session
+scp -q /tmp/plmail-session box-03:/tmp/plmail-session
+ssh box-03 'set -eu
+C=plmail-go-t39-plmail-go-1
+EMAIL=$(docker exec plmail-go-t39-db-1 psql -U app -d app -tAc "select email from \"user\" order by id limit 1")
+docker cp /tmp/plmail-session $C:/tmp/plmail-session >/dev/null
+docker exec $C /tmp/plmail-session -email "$EMAIL" -out /tmp/browser-state.json -origin https://mail.otomates.my.id
+docker cp $C:/tmp/browser-state.json /tmp/browser-state.json >/dev/null
+docker exec -u root $C rm -f /tmp/plmail-session /tmp/browser-state.json
+install -m 600 /tmp/browser-state.json /data/home/appdata/plmail-go/ops/browser-state.json
+rm -f /tmp/browser-state.json /tmp/plmail-session
+ls -l /data/home/appdata/plmail-go/ops/browser-state.json'
+```
+
+**2. Run the suite.** It reads that file and never signs in.
+
+```bash
+server/scripts/e2e-go.sh              # --state-only checks the file and stops
+```
+
+The browser is a laptop's, not the box's, when the box carries no Playwright browsers: copy the
+file once (`scp box-03:/data/home/appdata/plmail-go/ops/browser-state.json
+~/.config/plmail/e2e-go/browser-state.json`, then `chmod 600`), and run
+`PLMAIL_E2E_STATE=~/.config/plmail/e2e-go/browser-state.json server/scripts/e2e-go.sh`. The copy is
+the same credential, so it lives in a directory only its owner can read.
+
+**What it covers.** The flows the owner clicks on the domain: the inbox draws the rows the list
+route answers for this session, a row opens its own thread, the avatar menu opens with the
+reference's five rows and Escape closes it and returns focus, Settings → Accounts lists the
+account and the Add account form's OAuth tab replaces the password panel (Cancel saves nothing), and
+Settings → Security shows the two-factor state and the recovery-code count the API answers.
+
+**What it does not cover.** Anything that writes: no save, no delete, no send. Nothing on the admin
+queue, no mobile width, no attachment, and no login or logout path. Those need a database of the
+run's own, which is what the proof scripts under `server/scripts` start; this suite runs against a
+deployment that holds the owner's real mail, so it opens forms and saves nothing.
+
 ## Backup and restore, exercised
 
 A backup nobody has restored is a hypothesis, so the cutover (#116) waits on a drill run that
