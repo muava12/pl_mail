@@ -128,7 +128,8 @@ func TestCalendarReadsAnswerFromTheFrozenTables(t *testing.T) {
 	if len(rows) != 1 || rows[0].ID != inside {
 		t.Fatalf("window rows = %+v, want only the March event", rows)
 	}
-	// The row carries the wall clock and the zone beside it, never an instant.
+	// The row carries the instant and the zone beside it, which is what the
+	// reference stores (CalendarEvent.php:41-45).
 	if rows[0].TimeZone != "Europe/Berlin" || !rows[0].StartsAt.Equal(time.Date(2026, time.March, 10, 9, 0, 0, 0, time.UTC)) {
 		t.Fatalf("row = %+v, want the stored wall clock and zone", rows[0])
 	}
