@@ -1721,6 +1721,202 @@ button:active,
   padding-left: 12px;
 }
 
+/*
+ * A cell's rows. Each row is a grid of lanes, so two meetings at the same hour sit
+ * side by side rather than one under the other: stacked, a list reads as one after
+ * the other, which is the one thing they are not. One lane is the ordinary case
+ * and renders exactly as it always did (calendarLayout.ts).
+ */
+.cal-row {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cal-row > .cal-event {
+  width: 100%;
+}
+
+/*
+ * The chip is a button now, because clicking it opens the editor. These are the
+ * four properties a button does not inherit, and nothing else changes: the size,
+ * the dot and the truncation stay the ones the month grid was measured with.
+ */
+button.cal-event {
+  font: inherit;
+  font-size: 12px;
+  color: inherit;
+  text-align: left;
+  border: 0;
+  cursor: pointer;
+}
+
+button.cal-event:hover {
+  background: var(--surface-2);
+}
+
+.cal-month-busy {
+  cursor: progress;
+}
+
+/*
+ * The event editor, over the month. One column, the reference's field order, and a
+ * footer that keeps Delete away from Save: a delete is asked for twice, and the
+ * second press is the one that does it (calendarEditor.ts).
+ */
+.cal-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(24, 22, 18, 0.42);
+}
+
+.cal-dialog {
+  width: min(520px, 100%);
+  max-height: min(88vh, 760px);
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 18px 44px rgba(20, 18, 15, 0.28);
+}
+
+.cal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+}
+
+.cal-form-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cal-form-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.cal-form-head .icon-btn {
+  margin-left: auto;
+}
+
+.cal-form-summary {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 13px;
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+}
+
+.cal-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.cal-field input,
+.cal-field select,
+.cal-field textarea {
+  font: inherit;
+  font-size: 14px;
+  color: var(--ink);
+  padding: 8px 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+}
+
+.cal-field input:focus-visible,
+.cal-field select:focus-visible,
+.cal-field textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.cal-field input[aria-invalid='true'],
+.cal-field select[aria-invalid='true'] {
+  border-color: var(--accent);
+}
+
+.cal-field-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+
+.cal-field-error {
+  font-size: 11.5px;
+  font-style: normal;
+  color: var(--ink);
+}
+
+.cal-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.cal-check input {
+  accent-color: var(--accent);
+}
+
+.cal-checks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 10px;
+}
+
+.cal-fieldset {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+}
+
+.cal-fieldset legend {
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.cal-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.cal-delete {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+@media (max-width: 560px) {
+  .cal-field-row,
+  .cal-checks {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .cal-empty {
   margin: 0;
   padding: 12px 10px;

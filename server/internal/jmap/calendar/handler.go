@@ -1,6 +1,6 @@
 // Package calendar answers the JMAP calendar methods this slice covers:
-// CalendarEvent/get and CalendarEvent/query, with JSCalendar (RFC 8984) objects
-// on the wire.
+// CalendarEvent/get, CalendarEvent/query and CalendarEvent/set, with JSCalendar
+// (RFC 8984) objects on the wire.
 //
 // It follows internal/jmap/mail in shape: the same account resolution, the same
 // method-level error type, the same "refuse rather than invent" answers. The
@@ -75,6 +75,11 @@ type Reader interface {
 type Handler struct {
 	Reader Reader
 
+	// Writer is where a CalendarEvent/set lands. Nil refuses every write: a read
+	// surface that answered a write by doing nothing would tell a client its event
+	// was saved.
+	Writer Writer
+
 	// AccountList is what Accounts() advertises, and the only accounts a call can
 	// name. The handler is built per request from the accounts that request's
 	// credential owns, so another user's calendar id reaches no reader.
@@ -106,6 +111,8 @@ func (h *Handler) HandleContext(ctx context.Context, method string, args json.Ra
 		return h.query(ctx, userID, number, args)
 	case "CalendarEvent/get":
 		return h.get(ctx, userID, number, args)
+	case "CalendarEvent/set":
+		return h.set(ctx, userID, number, args)
 	default:
 		// The mail handler answers unknown methods itself; this one is only
 		// reached for a CalendarEvent method, so an unknown one is a programming
@@ -229,8 +236,17 @@ func (h *Handler) get(ctx context.Context, userID, accountID int32, args json.Ra
 
 	list := make([]map[string]any, 0, len(events))
 	if !expand {
+		found := make(map[int32]bool, len(events))
 		for _, e := range events {
+			found[e.ID] = true
 			list = append(list, selectProperties(e.JSCalendar(), req.Properties))
+		}
+		// An id that names no event of this account is notFound, which is what a
+		// client reads to learn that the event it holds is gone (RFC 8620 §5.1).
+		for _, id := range ids {
+			if !found[id] {
+				notFound = append(notFound, strconv.Itoa(int(id)))
+			}
 		}
 	} else {
 		instances, err := h.Reader.Instances(ctx, cal.Query{UserID: userID, Window: window, CalendarIDs: nil})

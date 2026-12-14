@@ -70,8 +70,12 @@ func (j *jmapSurface) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// packages; it forwards the blob methods too, which keeps /jmap/upload/
 	// registered.
 	router := &calendarjmap.Router{
-		Mail:     j.mail.handler(accounts),
-		Calendar: &calendarjmap.Handler{Reader: j.calendars, AccountList: jmapAccounts(accounts)},
+		Mail: j.mail.handler(accounts),
+		Calendar: &calendarjmap.Handler{
+			Reader:      j.calendars,
+			Writer:      j.st,
+			AccountList: jmapAccounts(accounts),
+		},
 	}
 
 	// An upload is filed under the account its URL names, which is the one thing
