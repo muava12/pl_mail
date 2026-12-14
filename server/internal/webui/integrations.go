@@ -71,7 +71,8 @@ type providerSpec struct {
 	Console string
 	// Scopes are what the flow asks for. openid, email and profile are what make
 	// the callback able to name the account it linked; a file driver adds its own
-	// scope to this list when it lands.
+	// scope to this list when it lands. Google asks for the mailbox and its
+	// calendars on one grant, so a single consent screen covers mail and calendar.
 	Scopes    []string
 	Endpoints Endpoints
 }
@@ -81,7 +82,13 @@ var googleProvider = providerSpec{
 	Key:     "google",
 	Label:   "Google",
 	Console: "https://console.cloud.google.com/auth/clients",
-	Scopes:  []string{"openid", "email", "profile"},
+	// Both are restricted scopes (#157): the project must list them on its
+	// consent screen, and an unverified project shows Google's warning first.
+	Scopes: []string{
+		"openid", "email", "profile",
+		"https://mail.google.com/",
+		"https://www.googleapis.com/auth/calendar",
+	},
 	Endpoints: Endpoints{
 		Authorize: "https://accounts.google.com/o/oauth2/v2/auth",
 		Token:     "https://oauth2.googleapis.com/token",
@@ -370,7 +377,7 @@ func (i *Integrations) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if refused := r.URL.Query().Get("error"); refused != "" {
-		i.backWithError(w, r, refused)
+		i.backWithError(w, r, refusalSentence(spec, refused))
 		return
 	}
 
@@ -789,6 +796,19 @@ func openState(key [32]byte, value string) (string, bool) {
 		return "", false
 	}
 	return payload, true
+}
+
+// refusalSentence is what the screen says when the provider refused before it
+// returned a code. Google answers a declined consent screen with
+// error=access_denied and no description, and the bare code is a log word, not a
+// sentence the person who pressed Cancel can act on. A code this file does not
+// know goes through as it arrived: the provider's own word beats a sentence
+// invented for an error nobody classified.
+func refusalSentence(spec providerSpec, refused string) string {
+	if refused == "access_denied" {
+		return spec.Label + " did not grant access. Nothing was connected. Press Connect to try again."
+	}
+	return refused
 }
 
 // providerSentence is what a token endpoint said, without the code that means
