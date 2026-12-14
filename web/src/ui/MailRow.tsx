@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { JSX } from 'react'
 
 import type { FolderNode } from './folderTree'
+import { usePresence } from './presence'
 
 /** One row of the list. The reference names these fields across ThreadRow and
  *  TemplateRow for the thread row (`sender`, `subjectLine`, `snippet`, `date`). */
@@ -181,9 +182,13 @@ export function MailRow({ row, now = new Date(), hour12 = true, moveTargets, onM
 
   // The move menu is open for one row at a time, and it closes on Escape or on
   // a click anywhere else: a menu that outlives its row is how a message ends up
-  // in the wrong folder.
+  // in the wrong folder. Escape hands focus back to the button that opened it,
+  // and the list stays one exit duration longer than `menu`, so it leaves the
+  // way it arrived instead of vanishing.
   const [menu, setMenu] = useState(false)
+  const { mounted: menuMounted, closing: menuClosing } = usePresence(menu)
   const menuRef = useRef<HTMLDivElement | null>(null)
+  const moveRef = useRef<HTMLButtonElement | null>(null)
   const canMove = onMove !== undefined && moveTargets !== undefined && moveTargets.length > 0
 
   useEffect(() => {
@@ -193,7 +198,9 @@ export function MailRow({ row, now = new Date(), hour12 = true, moveTargets, onM
       setMenu(false)
     }
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMenu(false)
+      if (event.key !== 'Escape') return
+      setMenu(false)
+      moveRef.current?.focus()
     }
     document.addEventListener('mousedown', close)
     document.addEventListener('keydown', onKey)
@@ -258,7 +265,9 @@ export function MailRow({ row, now = new Date(), hour12 = true, moveTargets, onM
             <button
               className="row-move"
               type="button"
+              ref={moveRef}
               aria-label={`Move ${row.subject || 'message'} to a folder`}
+              aria-haspopup="menu"
               aria-expanded={menu}
               onClick={() => setMenu((open) => !open)}
             >
@@ -266,8 +275,13 @@ export function MailRow({ row, now = new Date(), hour12 = true, moveTargets, onM
                 <path d="M3.5 7.5a1.6 1.6 0 011.6-1.6h4l2 2.4h6.8a1.6 1.6 0 011.6 1.6v7.6a1.6 1.6 0 01-1.6 1.6H5.1a1.6 1.6 0 01-1.6-1.6z" />
               </svg>
             </button>
-            {menu ? (
-              <ul className="move-menu" role="menu" aria-label="Move to folder">
+            {menuMounted ? (
+              <ul
+                className={menuClosing ? 'move-menu is-closing' : 'move-menu'}
+                role="menu"
+                aria-label="Move to folder"
+                data-state={menuClosing ? 'closed' : 'open'}
+              >
                 {moveTargets.map((folder) => (
                   <li key={folder.id}>
                     <button
