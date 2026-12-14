@@ -22,12 +22,13 @@ import (
 // handler that answers those methods over JMAP, so the browser and a JMAP
 // client cannot disagree about which messages exist.
 //
-// Email/query here carries no filter on purpose: the frozen store compiles only
-// the "text" condition and refuses every other one
-// (internal/store/message_query.go:309-322), so membership of the Inbox is
-// decided from Email/get's mailboxIds. That is why the query asks for a window
-// wider than the page: a row that sits in another mailbox is dropped after the
-// read, and the page still fills.
+// Email/query here carries no filter, and that is unchanged on purpose: this
+// route already asks Mailbox/get for the Inbox id, so membership is decided
+// from Email/get's mailboxIds. The store compiles inMailbox now (#187), which
+// would make this one filtered query, and turning it into one is a change of
+// its own. That is also why the query asks for a window wider than the page: a
+// row that sits in another mailbox is dropped after the read, and the page
+// still fills.
 
 const (
 	// inboxPageLimit is what the list draws before the reader scrolls.
