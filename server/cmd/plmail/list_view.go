@@ -107,7 +107,12 @@ func handleMailList(mail methodCaller, folders folderReader, accountID int32) ht
 		// which is the route the shell's root draws.
 		mailboxID := strings.TrimSpace(r.URL.Query().Get("mailbox"))
 
-		answer, err := runMailbox(r.Context(), mail, folders, accountID, mailboxID, limit)
+		// ?starred=1 is the sidebar's Starred row (#165). No folder holds that
+		// pile: the flag is on the message, and the reference's starred list
+		// crosses every folder the person has (MailController::starred).
+		starred := r.URL.Query().Get("starred") == "1"
+
+		answer, err := runList(r.Context(), mail, folders, accountID, mailboxID, starred, limit)
 		if err != nil {
 			writeJSON(w, statusForSearchError(err), map[string]string{"error": err.Error()})
 			return
@@ -127,6 +132,18 @@ func runInbox(ctx context.Context, c methodCaller, folders folderReader, account
 // folder of this account all answer with no rows: the list draws its empty
 // state, never a sample row.
 func runMailbox(ctx context.Context, c methodCaller, folders folderReader, accountID int32, mailboxID string, limit int) (listAnswer, error) {
+	return runList(ctx, c, folders, accountID, mailboxID, false, limit)
+}
+
+// starredHeading is the name the starred answer carries. There is no folder row
+// behind it, so the name is the screen's, and the counters are the rows kept.
+const starredHeading = "Starred"
+
+// runList is Mailbox/get, then Email/query, then Email/get, in that order, for
+// one folder or — with starred — for every flagged message of the account. The
+// starred list is Mailbox/get, then the same query and get, because a starred
+// row is one the account already holds: nothing about it is a second read.
+func runList(ctx context.Context, c methodCaller, folders folderReader, accountID int32, mailboxID string, starred bool, limit int) (listAnswer, error) {
 	account := strconv.Itoa(int(accountID))
 	answer := listAnswer{Emails: []listRow{}}
 	if accountID == 0 {
@@ -137,17 +154,21 @@ func runMailbox(ctx context.Context, c methodCaller, folders folderReader, accou
 	if err != nil {
 		return answer, err
 	}
-	var inbox listMailbox
+	// The box the rows are chosen by. The starred pile has none: its answer names
+	// the screen and leaves the id empty, so nothing here can read as a folder.
+	box := listMailbox{Name: starredHeading}
 	var ok bool
-	if mailboxID == "" {
-		inbox, ok = inboxOf(boxes)
+	if starred {
+		ok = true
+	} else if mailboxID == "" {
+		box, ok = inboxOf(boxes)
 	} else {
-		inbox, ok = mailboxOf(boxes, mailboxID)
+		box, ok = mailboxOf(boxes, mailboxID)
 	}
 	if !ok {
 		return answer, nil
 	}
-	answer.Mailbox = mailboxAnswer{ID: inbox.ID, Name: inbox.Name, Total: inbox.Total, Unread: inbox.Unread}
+	answer.Mailbox = mailboxAnswer{ID: box.ID, Name: box.Name, Total: box.Total, Unread: box.Unread}
 
 	window := limit * 4
 	if window < inboxQueryWindow {
@@ -197,12 +218,19 @@ func runMailbox(ctx context.Context, c methodCaller, folders folderReader, accou
 	}
 
 	rows := make([]listRow, 0, limit)
+	unread := 0
 	for _, message := range messages {
 		boxesOf := membershipOf(message, membership)
-		if !boxesOf[inbox.ID] {
+		// A starred row is chosen by its own keyword, wherever it is filed. Any
+		// other list is the folder's, so membership decides.
+		if starred {
+			if !message.Keywords["$flagged"] {
+				continue
+			}
+		} else if !boxesOf[box.ID] {
 			continue
 		}
-		rows = append(rows, listRow{
+		row := listRow{
 			ID:            message.ID,
 			ThreadID:      derefOr(message.ThreadID, ""),
 			Sender:        message.Sender,
@@ -212,14 +240,25 @@ func runMailbox(ctx context.Context, c methodCaller, folders folderReader, accou
 			ReceivedAt:    message.ReceivedAt,
 			Unread:        !message.Keywords["$seen"],
 			HasAttachment: message.HasAttachment,
-			Labels:        labelsOf(boxesOf, names, inbox.ID),
-		})
+			Labels:        labelsOf(boxesOf, names, box.ID),
+		}
+		if row.Unread {
+			unread++
+		}
+		rows = append(rows, row)
 		if len(rows) == limit {
 			break
 		}
 	}
 
 	answer.Emails = rows
+	if starred {
+		// The query's total counts every message of the account, so it would
+		// overstate this list. The rows kept are what the screen can count.
+		answer.Total = len(rows)
+		answer.Mailbox.Total = len(rows)
+		answer.Mailbox.Unread = unread
+	}
 	return answer, nil
 }
 

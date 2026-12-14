@@ -96,6 +96,15 @@ export function listInbox(signal?: AbortSignal): Promise<InboxAnswer> {
 }
 
 /**
+ * Every starred message of the account, whichever folder holds it (#165). The
+ * sidebar's Starred row draws this: the flag lives on the message, so no folder
+ * id can name the pile and the server picks the rows by their keyword.
+ */
+export function listStarred(signal?: AbortSignal): Promise<InboxAnswer> {
+  return read<InboxAnswer>('/api/mail/list?starred=1', signal)
+}
+
+/**
  * The newest page of one folder of the account (#88). The folder tree links to
  * the list of each folder, and the route answers the same shape the inbox does,
  * with that folder's own counters.

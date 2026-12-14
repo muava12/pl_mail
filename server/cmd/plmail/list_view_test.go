@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -388,6 +390,70 @@ func TestFolderListRefusesAnUnknownFolder(t *testing.T) {
 	}
 	if len(mail.calls) != 1 || mail.calls[0] != "Mailbox/get" {
 		t.Fatalf("calls = %v, want Mailbox/get alone", mail.calls)
+	}
+}
+
+// TestStarredListKeepsEveryFlaggedMessage is the sidebar's Starred row (#165).
+// No folder holds that pile, so the rows are chosen by the $flagged keyword and a
+// message filed anywhere is in it: id 5 sits in Travel, id 7 in the Inbox, and id
+// 9 carries no flag at all.
+func TestStarredListKeepsEveryFlaggedMessage(t *testing.T) {
+	mail := &fakeListMail{answers: map[string]any{
+		"Mailbox/get": boxes(),
+		"Email/query": map[string]any{"ids": []string{"9", "7", "5"}, "total": 3},
+		"Email/get": map[string]any{"list": []map[string]any{
+			{"id": "5", "threadId": "1", "mailboxIds": map[string]bool{}, "keywords": map[string]bool{"$flagged": true}, "subject": "Travel"},
+			{"id": "7", "threadId": "2", "mailboxIds": map[string]bool{}, "keywords": map[string]bool{"$seen": true, "$flagged": true}, "subject": "Hotels"},
+			{"id": "9", "threadId": "3", "mailboxIds": map[string]bool{}, "keywords": map[string]bool{}, "subject": "Bookshelf"},
+		}},
+	}}
+	folders := &fakeFolders{byMessage: map[int32][]string{5: {"3"}, 7: {"1"}, 9: {"1"}}}
+
+	answer, err := runList(context.Background(), mail, folders, 1, "", true, inboxPageLimit)
+	if err != nil {
+		t.Fatalf("runList starred: %v", err)
+	}
+
+	// The query answers newest first (9, 7, 5), so the two flagged rows arrive in
+	// that order once the unflagged one is dropped.
+	if len(answer.Emails) != 2 || answer.Emails[0].ID != "7" || answer.Emails[1].ID != "5" {
+		t.Fatalf("emails = %+v, want the two flagged rows in query order", answer.Emails)
+	}
+	// The answer names the screen. Everything the reference's starred list says
+	// about it comes from the rows kept, because no folder row counts them.
+	if answer.Mailbox.ID != "" || answer.Mailbox.Name != starredHeading {
+		t.Fatalf("mailbox = %+v, want the Starred name and no folder id", answer.Mailbox)
+	}
+	if answer.Total != 2 || answer.Mailbox.Total != 2 || answer.Mailbox.Unread != 1 {
+		t.Fatalf("counters = total %d, %d/%d, want 2 and 2/1", answer.Total, answer.Mailbox.Total, answer.Mailbox.Unread)
+	}
+}
+
+// TestListRouteReadsTheStarredFlag is the route's half: the screen asks
+// /api/mail/list?starred=1, and the handler has to read that query.
+func TestListRouteReadsTheStarredFlag(t *testing.T) {
+	mail := &fakeListMail{answers: map[string]any{
+		"Mailbox/get": boxes(),
+		"Email/query": map[string]any{"ids": []string{"7", "9"}, "total": 2},
+		"Email/get": map[string]any{"list": []map[string]any{
+			{"id": "7", "mailboxIds": map[string]bool{}, "keywords": map[string]bool{"$flagged": true}, "subject": "Hotels"},
+			{"id": "9", "mailboxIds": map[string]bool{}, "keywords": map[string]bool{}, "subject": "Bookshelf"},
+		}},
+	}}
+	folders := &fakeFolders{byMessage: map[int32][]string{7: {"1"}, 9: {"1"}}}
+
+	record := httptest.NewRecorder()
+	handleMailList(mail, folders, 1)(record, httptest.NewRequest(http.MethodGet, "/api/mail/list?starred=1", nil))
+	if record.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", record.Code, record.Body.String())
+	}
+
+	var answer listAnswer
+	if err := json.Unmarshal(record.Body.Bytes(), &answer); err != nil {
+		t.Fatalf("decode the answer: %v", err)
+	}
+	if len(answer.Emails) != 1 || answer.Emails[0].ID != "7" || answer.Mailbox.Name != starredHeading {
+		t.Fatalf("answer = %+v, want the one flagged row under the Starred name", answer)
 	}
 }
 

@@ -27,8 +27,7 @@ import {
   type CheckResult,
   type MailAccount,
 } from './api'
-
-const MASK = '••••••••'
+import { outgoingPasswordHint, savedPasswordHint } from './passwordMask'
 
 export function Accounts() {
   const [accounts, setAccounts] = useState<MailAccount[]>([])
@@ -320,7 +319,7 @@ export function Accounts() {
                 name="imapPassword"
                 type="password"
                 autoComplete="new-password"
-                placeholder={editing !== 0 && hasPassword(accounts, editing) ? `${MASK} (saved)` : ''}
+                placeholder={savedPasswordHint(editing !== 0 && storedPassword(accounts, editing, 'imap'))}
                 value={form.imapPassword}
                 onChange={(event) => change('imapPassword', event.target.value)}
               />
@@ -369,7 +368,7 @@ export function Accounts() {
                 name="smtpPassword"
                 type="password"
                 autoComplete="new-password"
-                placeholder="Same as the incoming password"
+                placeholder={outgoingPasswordHint(editing !== 0 && storedPassword(accounts, editing, 'smtp'))}
                 value={form.smtpPassword}
                 onChange={(event) => change('smtpPassword', event.target.value)}
               />
@@ -415,9 +414,14 @@ export function Accounts() {
   }
 }
 
-/** hasPassword is the mask an edit shows: a stored secret must not read as none. */
-function hasPassword(accounts: MailAccount[], id: number): boolean {
-  return accounts.find((account) => account.id === id)?.imap.hasPassword ?? false
+/**
+ * storedPassword is whether the account being edited already holds a sealed
+ * secret, per side: the incoming login and the outgoing one are two secrets, and
+ * the outgoing one falls back to the incoming only when it has none of its own
+ * (#165).
+ */
+function storedPassword(accounts: MailAccount[], id: number, side: 'imap' | 'smtp'): boolean {
+  return accounts.find((account) => account.id === id)?.[side].hasPassword ?? false
 }
 
 /**
