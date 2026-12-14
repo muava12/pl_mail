@@ -377,7 +377,7 @@ func (i *Integrations) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if refused := r.URL.Query().Get("error"); refused != "" {
-		i.backWithError(w, r, refused)
+		i.backWithError(w, r, refusalSentence(spec, refused))
 		return
 	}
 
@@ -796,6 +796,19 @@ func openState(key [32]byte, value string) (string, bool) {
 		return "", false
 	}
 	return payload, true
+}
+
+// refusalSentence is what the screen says when the provider refused before it
+// returned a code. Google answers a declined consent screen with
+// error=access_denied and no description, and the bare code is a log word, not a
+// sentence the person who pressed Cancel can act on. A code this file does not
+// know goes through as it arrived: the provider's own word beats a sentence
+// invented for an error nobody classified.
+func refusalSentence(spec providerSpec, refused string) string {
+	if refused == "access_denied" {
+		return spec.Label + " did not grant access. Nothing was connected. Press Connect to try again."
+	}
+	return refused
 }
 
 // providerSentence is what a token endpoint said, without the code that means

@@ -83,3 +83,20 @@ func TestProviderConfigNamesWhatIsMissing(t *testing.T) {
 		}
 	}
 }
+
+// A declined consent screen comes back as error=access_denied with no
+// description, and the callback puts that value in the screen's address as the
+// sentence to show. The code alone says nothing a person can act on, so the one
+// case that is certain gets a sentence; anything else stays the provider's word.
+func TestRefusalSentenceIsASentenceForADeclinedConsent(t *testing.T) {
+	got := refusalSentence(googleProvider, "access_denied")
+	if !strings.Contains(got, "did not grant access") || !strings.Contains(got, "Nothing was connected") {
+		t.Fatalf("a declined consent is shown as %q", got)
+	}
+	if strings.Contains(got, "access_denied") {
+		t.Fatalf("a declined consent still shows the code: %q", got)
+	}
+	if other := refusalSentence(googleProvider, "invalid_scope"); other != "invalid_scope" {
+		t.Fatalf("an unclassified refusal is shown as %q", other)
+	}
+}
