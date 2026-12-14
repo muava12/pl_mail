@@ -12,8 +12,12 @@ import (
 	"unicode/utf8"
 )
 
-// The three timeouts, each priced against what it waits for.
-const (
+// The four timeouts, each priced against what it waits for.
+//
+// Variables rather than constants for one reason: a test that waits for a
+// timeout has to be able to shorten it, and a test that waits two minutes does
+// not run. Nothing but a test assigns them.
+var (
 	// EmbedTimeout covers a server that has to load the model first, which is
 	// the whole of why an embedding is not instantaneous.
 	embedTimeout = 60 * time.Second
@@ -21,6 +25,19 @@ const (
 	// ChatTimeout is the reference's GENERATE_TIMEOUT (OllamaClient.php:83): a
 	// summary of a long thread is a long answer on a small box.
 	chatTimeout = 120 * time.Second
+
+	// ModelsTimeout is the model list, and it is longer than probeTimeout for a
+	// measured reason: the deployment's own host answers /v1/models with 3 MiB
+	// of JSON in three to five seconds, because a router in front of 28
+	// upstreams describes every model each of them offers. Five seconds was the
+	// whole of why the Test button said "could not be reached" against a healthy
+	// endpoint (#143).
+	//
+	// Still shorter than a chat, deliberately. The Test button is a screen
+	// somebody is watching, and a list of models is a few megabytes of metadata:
+	// thirty seconds is six times the worst measurement, and a probe that hangs
+	// as long as a completion is a worse answer than one that says it timed out.
+	modelsTimeout = 30 * time.Second
 
 	// probeTimeout keeps a health check from hanging a screen. A check that says
 	// no is worth more than one that never answers.
@@ -178,6 +195,12 @@ func (e *Error) Error() string {
 	case KindNoModelList:
 		return "That address answered but lists no models. It may be missing its version segment (usually /v1), or this server simply has no list; chat can still work, so try a summary."
 	case KindBadResponse:
+		// The detail, when there is one, is the specific reason ("the model list
+		// is larger than the 32 MiB this server will read") and is worth more
+		// than the general sentence over it.
+		if detail := strings.TrimSpace(e.Detail); detail != "" {
+			return fmt.Sprintf("The AI endpoint answered something this server cannot read: %s.", detail)
+		}
 		return "The AI endpoint answered something this server cannot read. Check that the address is the API's own address, not its web page."
 	case KindNotAnAPI:
 		return "That address answered with something that is not JSON, so nothing behind it speaks this format. Check the address in Settings → AI."
