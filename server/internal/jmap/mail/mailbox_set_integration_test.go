@@ -10,6 +10,7 @@ import (
 
 	"github.com/muava12/pl_mail/server/internal/mailparse"
 	"github.com/muava12/pl_mail/server/internal/store"
+	"github.com/muava12/pl_mail/server/internal/testdb"
 )
 
 // Mailbox/set against real rows. The unit tests check how the arguments are
@@ -18,7 +19,7 @@ import (
 func mailboxFixture(t *testing.T) (*Handler, *store.Store, int32, int32) {
 	t.Helper()
 	ctx := context.Background()
-	s, err := store.Open(ctx, searchTestDSN())
+	s, err := store.Open(ctx, testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

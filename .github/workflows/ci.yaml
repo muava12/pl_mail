@@ -8,8 +8,10 @@ name: CI
 #
 #  - `go`          format, vet, and the unit tests. No database. Seconds.
 #  - `integration` the `//go:build integration` suites against a real Postgres
-#                  with pgvector, loaded from the frozen schema. This is
-#                  server/scripts/db-check.sh without the compose build.
+#                  with pgvector, on a database `internal/testdb` fills from the
+#                  frozen schema. This is server/scripts/db-check.sh without the
+#                  compose build, and it fails when a test skipped: a gate that
+#                  passes by skipping is the bug #178 exists to end.
 #  - `web`         npm ci, typecheck, and the Vite build of web/.
 #  - `checks`      server/scripts/check.sh end to end — the script the project
 #                  already trusts, unchanged, including its own compose-built
@@ -66,12 +68,17 @@ jobs:
                     exit 1
                   fi
 
+            # With the tag, so the suites below are vetted as well as built: a
+            # plain `go vet ./...` ignores a file it cannot see.
             - name: go vet
               working-directory: server
-              run: go vet ./...
+              run: go vet -tags integration ./...
 
-            # No tag, so the integration suites compile out and this job needs
-            # no database.
+            # No tag, so the SQL suites compile out and this job needs no
+            # database. That is the unit gate and nothing more: the job below
+            # runs the same command with the tag and a database, and fails if
+            # anything skipped. A `go test ./...` here cannot be mistaken for
+            # that gate, because with no -v it reports only "ok" per package.
             - name: go test
               working-directory: server
               run: go test ./...
@@ -101,7 +108,8 @@ jobs:
         env:
             # The suite reads DATABASE_URL and skips itself when it is empty,
             # which is what keeps `go test ./...` in the job above database-
-            # free. Here it is set, so a skip is a failure to notice.
+            # free. Here it is set for every step, and the last step fails when
+            # a test skipped: with no -v a skip is otherwise invisible.
             DATABASE_URL: postgres://app:app@127.0.0.1:5432/app?sslmode=disable
         steps:
             - name: Checkout
@@ -113,22 +121,38 @@ jobs:
                   go-version-file: server/go.mod
                   cache-dependency-path: server/go.sum
 
-            # server/db/schema.sql is a pg_dump 18 output and uses psql 18
-            # meta-commands, so it is loaded by the service container's own
-            # psql rather than by whatever client the runner happens to carry.
-            - name: Load the frozen schema
+            # No psql step: server/internal/testdb loads server/db/schema.sql
+            # into the empty database itself, once, dropping the pg_dump's two
+            # psql-only lines. One loader for CI, for check.sh and for a shell
+            # that exports a DSN by hand (#178).
+
+            # The suites do not all touch pgvector, so proving the extension is
+            # there is a claim of its own. It comes after the tests because the
+            # schema is what creates it.
+            - name: Integration tests
+              working-directory: server
               run: |
-                  docker exec -i "${{ job.services.db.id }}" \
-                    psql -U app -d app -v ON_ERROR_STOP=1 -q < server/db/schema.sql
+                  set -o pipefail
+                  go test -tags integration -count=1 -v ./... 2>&1 | tee /tmp/integration.log
+
+            # The harness prints a line beginning "testdb: " only when it found
+            # no database. That is the failure this job refuses: a suite that
+            # skips proves nothing, and with no -v the skip is invisible. A test
+            # that skips for a reason of its own is not this job's business.
+            - name: No suite skipped for want of a database
+              working-directory: server
+              run: |
+                  if grep -q '^testdb: ' /tmp/integration.log; then
+                    echo 'the suites found no database although DATABASE_URL was set:'
+                    grep '^testdb: ' /tmp/integration.log
+                    exit 1
+                  fi
+                  echo 'every SQL suite ran against the database this job set'
 
             - name: Prove pgvector loaded
               run: |
                   docker exec -i "${{ job.services.db.id }}" \
                     psql -U app -d app -tAc "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
-
-            - name: Integration tests
-              working-directory: server
-              run: go test -tags integration -count=1 ./...
 
     web:
         name: Web (typecheck, build)

@@ -17,6 +17,7 @@ import (
 	"github.com/muava12/pl_mail/server/internal/mailcrypto"
 	"github.com/muava12/pl_mail/server/internal/mailparse"
 	"github.com/muava12/pl_mail/server/internal/store"
+	"github.com/muava12/pl_mail/server/internal/testdb"
 )
 
 // TestSealNeverSendsPlaintextForAlwaysWithoutTheKey is the send path's
@@ -27,7 +28,7 @@ import (
 // the policy stands on the key's row, and the key is not usable yet.
 func TestSealNeverSendsPlaintextForAlwaysWithoutTheKey(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(ctx, testDSN())
+	s, err := store.Open(ctx, testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -107,7 +108,7 @@ func TestSealNeverSendsPlaintextForAlwaysWithoutTheKey(t *testing.T) {
 // auto is the default the person kept, and the clear is that default's answer.
 func TestSealAutoFallsBackToTheClearForARecipientWithoutAKey(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(ctx, testDSN())
+	s, err := store.Open(ctx, testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -165,7 +166,7 @@ func TestSealAutoFallsBackToTheClearForARecipientWithoutAKey(t *testing.T) {
 // signed with the sender's, and the clear body is not on the wire.
 func TestSealEncryptsAndSignsForARecipientOnAlwaysWithTheKey(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(ctx, testDSN())
+	s, err := store.Open(ctx, testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

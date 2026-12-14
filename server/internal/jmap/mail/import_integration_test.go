@@ -16,6 +16,7 @@ import (
 
 	"github.com/muava12/pl_mail/server/internal/blob"
 	"github.com/muava12/pl_mail/server/internal/store"
+	"github.com/muava12/pl_mail/server/internal/testdb"
 )
 
 // Email/import and the blob routes are the two ways a client hands the server
@@ -25,13 +26,6 @@ import (
 // These three checks fail on the code before issue #164: a foreign mailbox
 // accepted, another account's upload readable by id, and a second import
 // overwriting the first message in the same mailbox.
-
-func importTestDSN() string {
-	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
-		return dsn
-	}
-	return "postgres://app:app@127.0.0.1:54329/app?sslmode=disable"
-}
 
 // importFixture makes a user, an account and one inbox, and removes them after.
 // The account is the unit these checks are about, so every fixture is its own.
@@ -278,10 +272,14 @@ func TestTwoImportsIntoOneMailboxKeepBothMessages(t *testing.T) {
 // fixture's own cleanup has run.
 func openImportStore(t *testing.T) *store.Store {
 	t.Helper()
-	s, err := store.Open(context.Background(), importTestDSN())
+	s, err := store.Open(context.Background(), testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(s.Close)
 	return s
 }
+
+// Main states once per package whether this run has a database, instead of every
+// test in it failing with a dial error (#178).
+func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }

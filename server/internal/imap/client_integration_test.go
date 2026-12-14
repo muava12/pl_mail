@@ -7,7 +7,6 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -18,14 +17,8 @@ import (
 
 	"github.com/muava12/pl_mail/server/internal/store"
 	"github.com/muava12/pl_mail/server/internal/sync"
+	"github.com/muava12/pl_mail/server/internal/testdb"
 )
-
-func testDSN() string {
-	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
-		return dsn
-	}
-	return "postgres://app:app@127.0.0.1:54329/app?sslmode=disable"
-}
 
 // literal is an IMAP literal that reads once, in order. A fresh bytes.Reader on
 // every Read call would replay the same bytes forever and hang the server.
@@ -163,7 +156,7 @@ func TestImportFromRealIMAPServer(t *testing.T) {
 	addr := startMemServerWithExtra(t, 7) // 7 plain + 1 multipart + 1 html-only reply
 
 	ctx := context.Background()
-	s, err := store.Open(ctx, testDSN())
+	s, err := store.Open(ctx, testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -332,7 +325,7 @@ func TestImportFromRealIMAPServer(t *testing.T) {
 // A changed UIDVALIDITY makes every stored UID stale, so the import restarts.
 func TestUIDValidityChangeRestartsImport(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(ctx, testDSN())
+	s, err := store.Open(ctx, testdb.DSN(t))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

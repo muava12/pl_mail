@@ -11,9 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/muava12/pl_mail/server/internal/auth"
+	"github.com/muava12/pl_mail/server/internal/testdb"
 )
 
 // The app-password row is a statement about the frozen schema, so this test writes
@@ -25,11 +24,7 @@ import (
 // that matches no row, then one that does.
 func TestTheAppPasswordRowFollowsTheFileAndTheSchema(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testDSN())
-	if err != nil {
-		t.Fatalf("pool: %v", err)
-	}
-	defer pool.Close()
+	pool := testdb.Pool(t)
 
 	suffix := time.Now().UnixNano()
 	email := fmt.Sprintf("app-password-%d@plmail.test", suffix)

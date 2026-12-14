@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/muava12/pl_mail/server/internal/store"
+	"github.com/muava12/pl_mail/server/internal/testdb"
 )
 
 // The upload route against real rows: the blob is filed under the account its URL
@@ -89,7 +90,7 @@ type uploadAnswer struct {
 // The account the URL names is the account the blob is filed under, even when the
 // caller owns more than one: on origin/main every upload lands on the first.
 func TestUploadIsFiledUnderTheAccountTheURLNames(t *testing.T) {
-	t.Setenv("DATABASE_URL", scopeDSN())
+	t.Setenv("DATABASE_URL", testdb.DSN(t))
 	t.Setenv("PLMAIL_BLOB_DIR", t.TempDir())
 
 	st := openScopeStore(t)
@@ -129,7 +130,7 @@ func TestUploadIsFiledUnderTheAccountTheURLNames(t *testing.T) {
 // An upload that names another person's account is refused with the type the
 // reference uses, and stores nothing.
 func TestUploadNamingAForeignAccountIsRefused(t *testing.T) {
-	t.Setenv("DATABASE_URL", scopeDSN())
+	t.Setenv("DATABASE_URL", testdb.DSN(t))
 	t.Setenv("PLMAIL_BLOB_DIR", t.TempDir())
 
 	st := openScopeStore(t)

@@ -13,27 +13,16 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/muava12/pl_mail/server/internal/enc"
+	"github.com/muava12/pl_mail/server/internal/testdb"
 )
 
-// The frozen schema, on the playground database. Everything here runs inside a
-// transaction that is rolled back, so the row a run writes is gone before the
-// next test looks, and no fixture has to be cleaned up by hand.
-func testDSN() string {
-	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
-		return dsn
-	}
-	return "postgres://app:app@127.0.0.1:54329/app?sslmode=disable"
-}
-
-// rolledBack opens the pool and one transaction, and never commits.
+// The frozen schema, on the run's database. Every test here runs inside a
+// transaction that is rolled back, so the row it writes is gone before the next
+// test looks, and no fixture has to be cleaned up by hand.
 func rolledBack(t *testing.T) (pgx.Tx, *pgxpool.Pool) {
 	t.Helper()
 
-	pool, err := pgxpool.New(t.Context(), testDSN())
-	if err != nil {
-		t.Fatalf("open pool: %v", err)
-	}
-	t.Cleanup(pool.Close)
+	pool := testdb.Pool(t)
 
 	tx, err := pool.Begin(t.Context())
 	if err != nil {
@@ -330,3 +319,7 @@ func TestThreadAndVectorsAreScopedToOnePerson(t *testing.T) {
 		t.Errorf("vectors at another width = %d (%v), want 0", len(other), err)
 	}
 }
+
+// Main states once per package whether this run has a database, instead of every
+// test in it failing with a dial error (#178).
+func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }

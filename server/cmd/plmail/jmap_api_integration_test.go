@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/muava12/pl_mail/server/internal/store"
+	"github.com/muava12/pl_mail/server/internal/testdb"
 	"github.com/muava12/pl_mail/server/internal/webui"
 )
 
@@ -70,7 +71,7 @@ func callJMAPWithArgs(t *testing.T, srv *httptest.Server, u scopeUser, method, a
 // origin/main every one of them arrives as serverFail, which is the bug: a client
 // cannot choose between "never call this", "refetch" and "the server broke".
 func TestMethodErrorsCarryTheirOwnWireType(t *testing.T) {
-	t.Setenv("DATABASE_URL", scopeDSN())
+	t.Setenv("DATABASE_URL", testdb.DSN(t))
 
 	st := openScopeStore(t)
 	defer st.Close()
@@ -121,7 +122,7 @@ func TestMethodErrorsCarryTheirOwnWireType(t *testing.T) {
 // instead of holding the connection and the backend after the browser is gone
 // (#188).
 func TestCancelledRequestStopsTheQuery(t *testing.T) {
-	t.Setenv("DATABASE_URL", scopeDSN())
+	t.Setenv("DATABASE_URL", testdb.DSN(t))
 
 	st := openScopeStore(t)
 	t.Cleanup(st.Close)

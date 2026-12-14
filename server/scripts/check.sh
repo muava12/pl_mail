@@ -1,9 +1,17 @@
 #!/usr/bin/env bash
-# Deterministic check for the Go server: format, vet, unit tests, and the live
+# Deterministic check for the Go server: format, vet, the tests, and the live
 # assertions on a real listening process against a real Postgres.
 #
 # Usage: server/scripts/check.sh [port]
 # Every step runs, and the exit code says whether any of them failed.
+#
+# THIS IS THE ONE COMMAND THAT RUNS THE SQL SUITES (#178). They live behind
+# `//go:build integration`, and a plain `go test ./...` compiles them out without
+# saying so: with no -v, go test prints one "ok" line per package and nothing the
+# test binary printed. A command that cannot report what it skipped cannot be
+# trusted to have run it. So this script starts a database, exports its DSN, runs
+# `go test -tags integration -count=1 -v ./...`, and fails when any test skipped.
+# `server/internal/testdb` reads that DSN; nothing here names a port.
 #
 # The live assertions need a database: the server refuses to start without one
 # (`no DSN: pass one or set DATABASE_URL`) and its session route verifies the app
@@ -37,6 +45,8 @@ cleanup() {
   [ -n "${SERVER_PID:-}" ] && kill "$SERVER_PID" 2>/dev/null || true
   [ -n "${SERVER_PID:-}" ] && wait "$SERVER_PID" 2>/dev/null || true
   stack_stop
+  rm -f "${TEST_LOG:-}" /tmp/check_healthz.$$ /tmp/check_hdr.$$ /tmp/check_view.$$ \
+        /tmp/check_folders.$$ /tmp/check_ops.$$ /tmp/check_nope.$$
   rm -rf "$(dirname "$BIN")"
 }
 trap cleanup EXIT
@@ -49,11 +59,34 @@ else
   ok "all files formatted"
 fi
 
-step "go vet"
-if go vet ./... ; then ok "vet clean"; else fail "go vet reported problems"; fi
+step "go vet (the tag included, so the SQL suites are vetted too)"
+if go vet -tags integration ./... ; then ok "vet clean"; else fail "go vet reported problems"; fi
 
-step "go test"
-if go test ./... ; then ok "unit tests pass"; else fail "unit tests failed"; fi
+step "database"
+if stack_start "$ROOT"; then
+  ok "this run's database on port ${STACK_PORT} (project ${STACK_PROJECT}), ${STACK_TABLES} tables"
+else
+  fail "could not start a database; the suites below cannot run"
+  printf '\nCHECK FAILED\n'
+  exit 1
+fi
+
+step "go test (unit tests and the SQL suites, against this run's database)"
+TEST_LOG="$(mktemp)"
+if DATABASE_URL="$STACK_DSN" go test -tags integration -count=1 -v ./... >"$TEST_LOG" 2>&1; then
+  # The harness prints this line only when it found no database of its own. A
+  # test that skips for a reason of its own (internal/auth's keyless path does,
+  # by design, when the tag injects a key) is not this script's business.
+  if grep -q '^testdb: ' "$TEST_LOG"; then
+    fail "the suite found no database although this script started one:"
+    grep '^testdb: ' "$TEST_LOG" | head -5
+  else
+    ok "every SQL suite ran against this run's database"
+  fi
+else
+  fail "go test failed; the end of its output:"
+  tail -40 "$TEST_LOG"
+fi
 
 step "build"
 if go build -o "$BIN" ./cmd/plmail ; then ok "binary built"; else fail "build failed"; fi
@@ -63,15 +96,6 @@ if [ ! -d ../web/node_modules ]; then
   if (cd ../web && npm install --no-audit --no-fund >/dev/null 2>&1); then ok "web deps installed"; else fail "npm install in web/"; fi
 fi
 if (cd ../web && npm run build >/dev/null 2>&1); then ok "react bundle built"; else fail "vite build in web/"; fi
-
-step "database"
-if stack_start "$ROOT"; then
-  ok "this run's database on port ${STACK_PORT} (project ${STACK_PROJECT}), ${STACK_TABLES} tables"
-else
-  fail "could not start a database; the live assertions below cannot run"
-  printf '\nCHECK FAILED\n'
-  exit 1
-fi
 
 # One user with a verified app password: the session route reads the api_token
 # row, so the assertion below proves the real authentication path, not a shape.
