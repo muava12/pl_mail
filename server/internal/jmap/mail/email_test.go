@@ -2,6 +2,7 @@ package mail
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -44,20 +45,28 @@ func TestEmailObjectFullProperties(t *testing.T) {
 		FromAddress:    strptr("billing@example.com"),
 		FromName:       strptr("Billing"),
 		ToAddresses:    []byte(`[{"name":"Ana","address":"ana@example.com"},{"address":"bob@example.com"},{"name":"nobody"}]`),
+		CcAddresses:    []byte(`[{"name":"Accounts","address":"accounts@example.com"}]`),
+		InReplyTo:      []byte(`["<parent@example.com>"]`),
+		References:     []byte(`["<root@example.com>","<parent@example.com>"]`),
+		Size:           i32ptr(4096),
 		ReceivedAt:     timeptr(received),
+		SentAt:         timeptr(received.Add(-time.Hour)),
 		Preview:        strptr("Hi Ana, the invoice is attached."),
 		HasAttachments: true,
 		SeenAt:         timeptr(received),
 		Flags:          []byte(`["\\Seen","\\Draft"]`),
 	}
 
-	got := marshal(t, emailObject(row, []string{"11", "12"}, nil))
+	got := marshal(t, emailObject(row, []string{"11", "12"}, emailRead{}, emailRequest{}))
 
-	want := `{"cryptoType":null,"from":[{"email":"billing@example.com","name":"Billing"}],` +
-		`"hasAttachment":true,"id":"42","keywords":{"$draft":true,"$seen":true},` +
+	want := `{"bodyValues":{},"cc":[{"email":"accounts@example.com","name":"Accounts"}],` +
+		`"cryptoType":null,"from":[{"email":"billing@example.com","name":"Billing"}],` +
+		`"hasAttachment":true,"id":"42","inReplyTo":["parent@example.com"],` +
+		`"keywords":{"$draft":true,"$seen":true},` +
 		`"mailboxIds":{"11":true,"12":true},"preview":"Hi Ana, the invoice is attached.",` +
-		`"receivedAt":"2026-12-10T06:03:04Z","signatureState":null,"signer":null,` +
-		`"subject":"Quarterly invoice","threadId":"7",` +
+		`"receivedAt":"2026-12-10T06:03:04Z","references":["root@example.com","parent@example.com"],` +
+		`"replyTo":null,"sentAt":"2026-12-10T05:03:04Z","signatureState":null,"signer":null,` +
+		`"size":4096,"subject":"Quarterly invoice","threadId":"7",` +
 		`"to":[{"email":"ana@example.com","name":"Ana"},{"email":"bob@example.com","name":null}]}`
 
 	if got != want {
@@ -77,12 +86,12 @@ func TestEmailObjectSparseRow(t *testing.T) {
 		Flags:     []byte(`[]`),
 	}
 
-	got := marshal(t, emailObject(row, nil, nil))
+	got := marshal(t, emailObject(row, nil, emailRead{}, emailRequest{}))
 
-	want := `{"cryptoType":null,"from":null,"hasAttachment":false,"id":"1",` +
-		`"keywords":{"$flagged":true},"mailboxIds":{},"preview":"",` +
-		`"receivedAt":"2025-01-02T03:04:05Z","signatureState":null,"signer":null,` +
-		`"subject":null,"threadId":null,"to":null}`
+	want := `{"bodyValues":{},"cc":null,"cryptoType":null,"from":null,"hasAttachment":false,"id":"1",` +
+		`"inReplyTo":null,"keywords":{"$flagged":true},"mailboxIds":{},"preview":"",` +
+		`"receivedAt":"2025-01-02T03:04:05Z","references":null,"replyTo":null,"sentAt":null,` +
+		`"signatureState":null,"signer":null,"size":0,"subject":null,"threadId":null,"to":null}`
 
 	if got != want {
 		t.Errorf("sparse object\n got: %s\nwant: %s", got, want)
@@ -127,11 +136,148 @@ func TestPreviewIsCutToTheRFCLength(t *testing.T) {
 func TestEmailObjectKeepsOnlyTheRequestedProperties(t *testing.T) {
 	row := store.MessageRow{ID: 9, Subject: strptr("Hello"), CreatedAt: time.Now()}
 
-	got := marshal(t, emailObject(row, nil, []string{"subject", "senderPicture", "hasAttachment"}))
+	got := marshal(t, emailObject(row, nil, emailRead{}, emailRequest{properties: []string{"subject", "senderPicture", "hasAttachment"}}))
 
 	want := `{"hasAttachment":false,"id":"9","subject":"Hello"}`
 	if got != want {
 		t.Errorf("filtered object\n got: %s\nwant: %s", got, want)
+	}
+}
+
+// The body bytes are read only for the properties that carry them: a list that
+// asks for subjects must not turn into a body read, and a get with no properties
+// publishes no bodyStructure and an empty bodyValues.
+func TestOnlyTheBodyPropertiesAskForTheBytes(t *testing.T) {
+	cases := []struct {
+		name    string
+		request emailRequest
+		want    bool
+	}{
+		{name: "no properties at all", request: emailRequest{}},
+		{name: "a list row", request: emailRequest{properties: []string{"id", "subject", "receivedAt", "preview"}}},
+		{name: "bodyValues named without a fetch flag", request: emailRequest{properties: []string{"bodyValues"}}},
+		{name: "a fetch flag, but bodyValues not named", request: emailRequest{fetchText: true, properties: []string{"id"}}},
+		{name: "bodyValues with a fetch flag", request: emailRequest{fetchText: true, properties: []string{"bodyValues"}}, want: true},
+		{name: "bodyStructure", request: emailRequest{properties: []string{"bodyStructure"}}, want: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.request.wantsBodyStructure() || tc.request.wantsBodyValues()
+			if got != tc.want {
+				t.Errorf("reads the body = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// bodyValues carries the two synthetic parts, and only the ones a fetch flag
+// asked for (EmailMapper.php:496-524).
+func TestBodyValuesFollowTheFetchFlags(t *testing.T) {
+	read := emailRead{hasBody: true, body: store.MessageBody{Text: "Hi Ana", HTML: "Hi Ana, in bold"}}
+
+	text := marshal(t, bodyValues(read, emailRequest{fetchText: true}))
+	wantText := `{"text":{"isEncodingProblem":false,"isTruncated":false,"value":"Hi Ana"}}`
+	if text != wantText {
+		t.Errorf("text only\n got: %s\nwant: %s", text, wantText)
+	}
+
+	html := marshal(t, bodyValues(read, emailRequest{fetchHTML: true}))
+	wantHTML := `{"html":{"isEncodingProblem":false,"isTruncated":false,"value":"Hi Ana, in bold"}}`
+	if html != wantHTML {
+		t.Errorf("html only\n got: %s\nwant: %s", html, wantHTML)
+	}
+
+	if got := marshal(t, bodyValues(read, emailRequest{})); got != `{}` {
+		t.Errorf("no fetch flags = %s, want an empty object", got)
+	}
+
+	// A body column that is empty is not a part the client can read.
+	empty := marshal(t, bodyValues(emailRead{hasBody: true}, emailRequest{fetchText: true, fetchHTML: true}))
+	if empty != `{}` {
+		t.Errorf("no body = %s, want an empty object", empty)
+	}
+}
+
+// bodyStructure describes what is stored: the flattened body as at most two
+// synthetic parts, then one part per message_part row.
+func TestBodyStructureDescribesTheStoredParts(t *testing.T) {
+	read := emailRead{
+		hasBody: true,
+		body:    store.MessageBody{Text: "Hi Ana", HTML: "<p>Hi Ana</p>"},
+		parts: []store.MessagePart{{
+			ID:          31,
+			ContentType: "image/png",
+			Filename:    strptr("logo.png"),
+			ContentID:   strptr("<logo@example.com>"),
+			Disposition: "inline",
+			Size:        i32ptr(120),
+			Inline:      true,
+		}},
+	}
+
+	leaf := `{"blobId":null,"charset":%s,"cid":%s,"disposition":%s,"headers":null,` +
+		`"language":null,"location":null,"name":%s,"partId":%s,"size":%d,"type":%s}`
+	want := `{"blobId":null,"charset":null,"cid":null,"disposition":null,"headers":null,` +
+		`"language":null,"location":null,"name":null,"partId":null,"size":139,` +
+		`"subParts":[` +
+		fmt.Sprintf(leaf, `"utf-8"`, `null`, `null`, `null`, `"text"`, 6, `"text/plain"`) + `,` +
+		fmt.Sprintf(leaf, `"utf-8"`, `null`, `null`, `null`, `"html"`, 13, `"text/html"`) + `,` +
+		fmt.Sprintf(leaf, `null`, `"logo@example.com"`, `"inline"`, `"logo.png"`, `"31"`, 120, `"image/png"`) +
+		`],"type":"multipart/mixed"}`
+
+	if got := marshal(t, bodyStructure(read, nil)); got != want {
+		t.Errorf("bodyStructure\n got: %s\nwant: %s", got, want)
+	}
+}
+
+// A part is cut to the properties bodyProperties names, with partId always
+// there (EmailMapper.php:452-490).
+func TestBodyStructureFollowsBodyProperties(t *testing.T) {
+	read := emailRead{hasBody: true, body: store.MessageBody{Text: "Hi Ana"}}
+
+	got := marshal(t, bodyStructure(read, []string{"partId", "type", "size"}))
+	want := `{"partId":"text","size":6,"type":"text/plain"}`
+	if got != want {
+		t.Errorf("filtered part\n got: %s\nwant: %s", got, want)
+	}
+}
+
+// A message with no stored part has no tree to publish, and one with a single
+// part publishes that part rather than a container around it.
+func TestBodyStructureForAnEmptyAndASinglePartMessage(t *testing.T) {
+	if got := bodyStructure(emailRead{hasBody: true}, nil); got != nil {
+		t.Errorf("no parts = %v, want null", got)
+	}
+
+	one := emailRead{hasBody: true, body: store.MessageBody{Text: "Hi Ana"}}
+	got := marshal(t, bodyStructure(one, nil))
+	if !strings.Contains(got, `"partId":"text"`) || strings.Contains(got, "subParts") {
+		t.Errorf("single part = %s, want the part itself", got)
+	}
+}
+
+// inReplyTo and references are bare Message-IDs, and null when the list is
+// empty or unreadable.
+func TestMessageIDList(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{name: "brackets stripped", raw: `["<a@example.com>","b@example.com"]`, want: `["a@example.com","b@example.com"]`},
+		{name: "an empty list", raw: `[]`, want: `null`},
+		{name: "no column at all", raw: ``, want: `null`},
+		{name: "an empty entry", raw: `["<>"]`, want: `null`},
+		{name: "not a list", raw: `{"a":1}`, want: `null`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := marshal(t, messageIDList([]byte(tc.raw))); got != tc.want {
+				t.Errorf("messageIDList = %s, want %s", got, tc.want)
+			}
+		})
 	}
 }
 

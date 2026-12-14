@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/mail"
 	"strconv"
+	"strings"
 
 	jmapserver "github.com/yno9/go-jmapserver"
 
@@ -23,6 +25,55 @@ const previewLength = 256
 // timestampFormat is the reference's format('Y-m-d\TH:i:s\Z'): always UTC, no
 // fractional seconds (EmailMapper.php:535-542).
 const timestampFormat = "2006-01-02T15:04:05Z"
+
+// The two synthetic body parts the flattened body is published under. plMail
+// stores a flattened body, not a MIME tree, so a client gets at most these two
+// and treats a partId as opaque (docs/CLIENT_DEVELOPMENT.md, "Bodies are
+// synthetic parts"; EmailMapper.php:45-46).
+const (
+	textPartID = "text"
+	htmlPartID = "html"
+)
+
+// emailRequest is the part of Email/get's arguments that decides how much is
+// read and how much of what is read reaches the client.
+type emailRequest struct {
+	properties     []string // nil means every property this slice can fill
+	bodyProperties []string // nil means every BodyPart property; partId always
+	fetchText      bool     // fetchTextBodyValues
+	fetchHTML      bool     // fetchHTMLBodyValues
+}
+
+// wantsBodyStructure reports whether the client asked for the body tree, which
+// is the one property whose answer needs the stored bytes.
+func (r emailRequest) wantsBodyStructure() bool {
+	return r.names("bodyStructure")
+}
+
+// wantsBodyValues reports whether the answer will carry body text. The values
+// themselves arrive only when a fetch flag asked for them, so this is the flag
+// and the property together: a client that names bodyValues without the flag
+// gets an empty object, and its body is never read.
+func (r emailRequest) wantsBodyValues() bool {
+	return (r.fetchText || r.fetchHTML) && r.names("bodyValues")
+}
+
+// names reports whether the client will actually receive this property. A get
+// with no properties publishes no bodyStructure and an empty bodyValues, so
+// neither counts as asked for (EmailGetMethod.php:112-115).
+func (r emailRequest) names(property string) bool {
+	if r.properties == nil {
+		return false
+	}
+
+	for _, name := range r.properties {
+		if name == property {
+			return true
+		}
+	}
+
+	return false
+}
 
 // emailQuery answers Email/query: ids of the Emails matching a filter, in sort
 // order, windowed by position and limit.
@@ -80,9 +131,11 @@ func (h *Handler) emailQuery(ctx context.Context, account jmapserver.Account, nu
 // emailGet answers Email/get for the properties this slice can fill.
 func (h *Handler) emailGet(ctx context.Context, account jmapserver.Account, number int32, args json.RawMessage) (any, error) {
 	var arguments struct {
-		IDs            json.RawMessage `json:"ids"`
-		Properties     json.RawMessage `json:"properties"`
-		BodyProperties json.RawMessage `json:"bodyProperties"`
+		IDs                 json.RawMessage `json:"ids"`
+		Properties          json.RawMessage `json:"properties"`
+		BodyProperties      json.RawMessage `json:"bodyProperties"`
+		FetchTextBodyValues json.RawMessage `json:"fetchTextBodyValues"`
+		FetchHTMLBodyValues json.RawMessage `json:"fetchHTMLBodyValues"`
 	}
 	_ = json.Unmarshal(args, &arguments)
 
@@ -108,21 +161,24 @@ func (h *Handler) emailGet(ctx context.Context, account jmapserver.Account, numb
 		}
 	}
 
-	properties, err := propertyList(arguments.Properties)
+	properties, err := propertyList(arguments.Properties, "properties")
 	if err != nil {
 		return nil, err
 	}
 
-	// "bodyProperties" is checked here and used by the body slices; no body is
-	// published yet, so only its type matters (EmailGetMethod.php:126-130).
-	if !isNull(arguments.BodyProperties) {
-		var raw []json.RawMessage
-		if err := json.Unmarshal(arguments.BodyProperties, &raw); err != nil {
-			return nil, &MethodError{
-				Type:        CodeInvalidArguments,
-				Description: `"bodyProperties" must be an array or null.`,
-			}
-		}
+	bodyProperties, err := propertyList(arguments.BodyProperties, "bodyProperties")
+	if err != nil {
+		return nil, err
+	}
+
+	request := emailRequest{
+		properties:     properties,
+		bodyProperties: bodyProperties,
+		// The RFC spelling is fetchHTMLBodyValues; a client that sends another
+		// one is simply not understood, as in the reference
+		// (EmailGetMethod.php:189-190).
+		fetchText: boolArg(arguments.FetchTextBodyValues),
+		fetchHTML: boolArg(arguments.FetchHTMLBodyValues),
 	}
 
 	// A "#creationId" names an Email created earlier in the same request. This
@@ -155,6 +211,25 @@ func (h *Handler) emailGet(ctx context.Context, account jmapserver.Account, numb
 		return nil, unexpected("Email/get", err)
 	}
 
+	// The bytes are read only when the answer will carry them: a client listing
+	// 50 messages by subject must not pay for 50 bodies, and a get that names
+	// neither bodyStructure nor bodyValues never sees one
+	// (EmailGetMethod.php:180-191).
+	var bodies map[int32]store.MessageBody
+	var parts map[int32][]store.MessagePart
+	if request.wantsBodyStructure() || request.wantsBodyValues() {
+		bodies, err = h.Store.MessageBodies(ctx, number, messageIDs)
+		if err != nil {
+			return nil, unexpected("Email/get", err)
+		}
+	}
+	if request.wantsBodyStructure() {
+		parts, err = h.Store.MessageParts(ctx, number, messageIDs)
+		if err != nil {
+			return nil, unexpected("Email/get", err)
+		}
+	}
+
 	state, err := h.Store.EmailState(ctx, number)
 	if err != nil {
 		return nil, unexpected("Email/get", err)
@@ -165,7 +240,11 @@ func (h *Handler) emailGet(ctx context.Context, account jmapserver.Account, numb
 	for _, message := range messages {
 		id := strconv.FormatInt(int64(message.ID), 10)
 		found[id] = true
-		list = append(list, emailObject(message, mailboxes[message.ID], properties))
+		list = append(list, emailObject(message, mailboxes[message.ID], emailRead{
+			body:    bodies[message.ID],
+			hasBody: bodies != nil,
+			parts:   parts[message.ID],
+		}, request))
 	}
 
 	// notFound keeps the requested order and its duplicates, as array_diff does
@@ -232,17 +311,18 @@ func scalarText(raw json.RawMessage) string {
 	}
 }
 
-// propertyList reads "properties". Absent or null means every property this
-// slice can fill; a non-string entry never matches a property name, so it is
-// dropped, as in the reference's in_array() test (EmailMapper.php:77-81).
-func propertyList(raw json.RawMessage) ([]string, error) {
+// propertyList reads an array of property names. Absent or null means every
+// property this slice can fill; a non-string entry never matches a property
+// name, so it is dropped, as in the reference's in_array() test
+// (EmailMapper.php:77-81).
+func propertyList(raw json.RawMessage, name string) ([]string, error) {
 	if isNull(raw) {
 		return nil, nil
 	}
 
 	var entries []json.RawMessage
 	if err := json.Unmarshal(raw, &entries); err != nil {
-		return nil, &MethodError{Type: CodeInvalidArguments, Description: `"properties" must be an array or null.`}
+		return nil, &MethodError{Type: CodeInvalidArguments, Description: `"` + name + `" must be an array or null.`}
 	}
 
 	properties := make([]string, 0, len(entries))
@@ -255,6 +335,13 @@ func propertyList(raw json.RawMessage) ([]string, error) {
 	}
 
 	return properties, nil
+}
+
+// boolArg reads a boolean argument. Anything a JSON bool is not is false, which
+// is what the reference's true === ($arguments[...] ?? false) answers.
+func boolArg(raw json.RawMessage) bool {
+	var value bool
+	return json.Unmarshal(raw, &value) == nil && value
 }
 
 // methodErrorOf converts an error from the envelope parser into the JMAP error
@@ -278,19 +365,27 @@ func storeErrorOf(method string, err error) *MethodError {
 	return unexpected(method, err)
 }
 
+// emailRead is what Email/get read for one message beyond its row. Both fields
+// are empty unless the client asked for a property that needs them.
+type emailRead struct {
+	body    store.MessageBody // the stored text and the sanitised HTML
+	hasBody bool              // false when no body was read at all
+	parts   []store.MessagePart
+}
+
 // emailObject is one Email/get entry: the requested properties, with "id"
 // always present. A property name this slice cannot fill is ignored rather than
 // answered as null, which is what the reference's array_key_exists() check does
 // (EmailMapper.php:70-83).
-func emailObject(row store.MessageRow, mailboxIDs []string, properties []string) map[string]any {
-	full := fullEmail(row, mailboxIDs)
+func emailObject(row store.MessageRow, mailboxIDs []string, read emailRead, request emailRequest) map[string]any {
+	full := fullEmail(row, mailboxIDs, read, request)
 
-	if properties == nil {
+	if request.properties == nil {
 		return full
 	}
 
 	filtered := map[string]any{"id": full["id"]}
-	for _, property := range properties {
+	for _, property := range request.properties {
 		if value, ok := full[property]; ok {
 			filtered[property] = value
 		}
@@ -301,17 +396,29 @@ func emailObject(row store.MessageRow, mailboxIDs []string, properties []string)
 
 // fullEmail is every property this slice fills, built once so a filtered answer
 // and a full one cannot disagree.
-func fullEmail(row store.MessageRow, mailboxIDs []string) map[string]any {
-	return map[string]any{
-		"id":            strconv.FormatInt(int64(row.ID), 10),
-		"threadId":      optionalID(row.ThreadID),
-		"mailboxIds":    mailboxIDMap(mailboxIDs),
-		"keywords":      keywords(row),
-		"subject":       row.Subject,
-		"from":          fromAddress(row),
-		"to":            addressList(row.ToAddresses),
-		"receivedAt":    receivedAt(row),
-		"preview":       preview(row.Preview),
+func fullEmail(row store.MessageRow, mailboxIDs []string, read emailRead, request emailRequest) map[string]any {
+	full := map[string]any{
+		"id":         strconv.FormatInt(int64(row.ID), 10),
+		"threadId":   optionalID(row.ThreadID),
+		"mailboxIds": mailboxIDMap(mailboxIDs),
+		"keywords":   keywords(row),
+		"size":       size(row),
+		"subject":    row.Subject,
+		"from":       fromAddress(row),
+		"to":         addressList(row.ToAddresses),
+		"cc":         addressList(row.CcAddresses),
+		// plMail keeps no Reply-To of its own: the header is in the raw message
+		// and in the headers column, which this slice does not read. The
+		// reference answers null for the same reason (EmailMapper.php:120).
+		"replyTo":    nil,
+		"inReplyTo":  messageIDList(row.InReplyTo),
+		"references": messageIDList(row.References),
+		"sentAt":     sentAt(row),
+		"receivedAt": receivedAt(row),
+		"preview":    preview(row.Preview),
+		// An empty object rather than null when the client asked for no bytes, so
+		// a client can read the property without a nil check (EmailMapper.php:496).
+		"bodyValues":    bodyValues(read, request),
 		"hasAttachment": row.HasAttachments,
 		// plMail extensions, `urn:plmail:params:jmap:keys`, with the names the
 		// reference's mapper gives them (src/Jmap/Mapper/EmailMapper.php:142-145):
@@ -322,6 +429,14 @@ func fullEmail(row store.MessageRow, mailboxIDs []string) map[string]any {
 		"signatureState": row.SignatureState,
 		"signer":         row.Signer,
 	}
+
+	// The body tree is in the answer only when it was asked for by name, because
+	// only that answer read the bytes (emailRequest.wantsBodyStructure).
+	if read.hasBody {
+		full["bodyStructure"] = bodyStructure(read, request.bodyProperties)
+	}
+
+	return full
 }
 
 // optionalID renders a nullable id as a string, or null.
@@ -388,9 +503,15 @@ func fromAddress(row store.MessageRow) any {
 	return []map[string]any{{"name": row.FromName, "email": *row.FromAddress}}
 }
 
-// addressList translates the stored {name, address} list into JMAP
-// EmailAddress objects ({name, email}). An entry with no address is dropped,
-// and an empty list is null (EmailMapper.php:254-294).
+// addressList translates a stored address column into JMAP EmailAddress objects
+// ({name, email}). An entry with no address is dropped, and an empty list is
+// null (EmailMapper.php:254-294).
+//
+// The column holds two shapes: the reference's {"name":…,"address":…} object,
+// and the bare "Name <address>" string mailparse writes from a header (both are
+// documented in store/vacation.go). A client reads one shape, so both are read
+// here — a message imported by the Go importer would otherwise publish no
+// sender list at all.
 func addressList(raw []byte) any {
 	if len(raw) == 0 {
 		return nil
@@ -403,29 +524,9 @@ func addressList(raw []byte) any {
 
 	list := make([]map[string]any, 0, len(entries))
 	for _, entry := range entries {
-		var address struct {
-			Name    json.RawMessage `json:"name"`
-			Address json.RawMessage `json:"address"`
-			Email   json.RawMessage `json:"email"`
+		if address, ok := storedAddress(entry); ok {
+			list = append(list, address)
 		}
-		if err := json.Unmarshal(entry, &address); err != nil {
-			continue // not an object, so it names no address
-		}
-
-		email := textOrEmpty(address.Address)
-		if email == "" {
-			email = textOrEmpty(address.Email)
-		}
-		if email == "" {
-			continue
-		}
-
-		var name any
-		if text := textOrEmpty(address.Name); text != "" {
-			name = text
-		}
-
-		list = append(list, map[string]any{"name": name, "email": email})
 	}
 
 	if len(list) == 0 {
@@ -433,6 +534,50 @@ func addressList(raw []byte) any {
 	}
 
 	return list
+}
+
+// storedAddress is one element of an address column as a JMAP EmailAddress.
+func storedAddress(entry json.RawMessage) (map[string]any, bool) {
+	// The bare string an import writes.
+	var bare string
+	if err := json.Unmarshal(entry, &bare); err == nil {
+		parsed, err := mail.ParseAddress(bare)
+		if err != nil {
+			return nil, false
+		}
+
+		var name any
+		if parsed.Name != "" {
+			name = parsed.Name
+		}
+
+		return map[string]any{"name": name, "email": parsed.Address}, true
+	}
+
+	// The object the composer writes.
+	var object struct {
+		Name    json.RawMessage `json:"name"`
+		Address json.RawMessage `json:"address"`
+		Email   json.RawMessage `json:"email"`
+	}
+	if err := json.Unmarshal(entry, &object); err != nil {
+		return nil, false // not an object, so it names no address
+	}
+
+	email := textOrEmpty(object.Address)
+	if email == "" {
+		email = textOrEmpty(object.Email)
+	}
+	if email == "" {
+		return nil, false
+	}
+
+	var name any
+	if text := textOrEmpty(object.Name); text != "" {
+		name = text
+	}
+
+	return map[string]any{"name": name, "email": email}, true
 }
 
 // textOrEmpty reads a JSON string, or "" for anything else.
@@ -475,4 +620,262 @@ func preview(stored *string) string {
 	}
 
 	return string(runes[:previewLength])
+}
+
+// size is the RFC's "size": the octets of the message as it arrived, or 0 when
+// the column is empty, which is what the reference's `$message->size ?? 0` says
+// (EmailMapper.php:114).
+func size(row store.MessageRow) int64 {
+	if row.Size == nil {
+		return 0
+	}
+
+	return int64(*row.Size)
+}
+
+// sentAt is the Date the sender wrote, or null for a message without one.
+// receivedAt falls back through sentAt to createdAt; sentAt does not, because a
+// message that carried no Date was sent at no time the server knows
+// (EmailMapper.php:110).
+func sentAt(row store.MessageRow) any {
+	if row.SentAt == nil {
+		return nil
+	}
+
+	return row.SentAt.UTC().Format(timestampFormat)
+}
+
+// messageIDList is inReplyTo and references: bare Message-IDs, angle brackets
+// stripped, and null when the list is empty (EmailMapper.php:312-337).
+func messageIDList(raw []byte) any {
+	if len(raw) == 0 {
+		return nil
+	}
+
+	var entries []json.RawMessage
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		return nil
+	}
+
+	list := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		id := strings.Trim(textOrEmpty(entry), "<>")
+		if id == "" {
+			continue
+		}
+		list = append(list, id)
+	}
+
+	if len(list) == 0 {
+		return nil
+	}
+
+	return list
+}
+
+// bodyValues carries the bytes of the parts the client asked for. It is an
+// empty map rather than null when nothing was fetched, so the property is always
+// readable and a 50 row list that asked for no bytes pays for none
+// (EmailMapper.php:496-524).
+func bodyValues(read emailRead, request emailRequest) map[string]any {
+	values := map[string]any{}
+	if !read.hasBody {
+		return values
+	}
+
+	// The HTML published is the sanitised column and never body_html: this body
+	// goes straight to third-party clients that render it (message_read.go).
+	if request.fetchText && read.body.Text != "" {
+		values[textPartID] = bodyValue(read.body.Text)
+	}
+	if request.fetchHTML && read.body.HTML != "" {
+		values[htmlPartID] = bodyValue(read.body.HTML)
+	}
+
+	return values
+}
+
+// bodyValue is one part's text. It is already UTF-8 and never a truncated head,
+// so both flags are false.
+func bodyValue(value string) map[string]any {
+	return map[string]any{
+		"value":             value,
+		"isEncodingProblem": false,
+		"isTruncated":       false,
+	}
+}
+
+// bodyStructure is the part tree of one message (RFC 8621 §4.1.4), built from
+// what this server actually keeps.
+//
+// plMail stores a flattened body (body_text, body_html_safe) rather than the
+// MIME tree the sender wrote, so the tree here is the one the storage can
+// support: at most two synthetic body parts, then one part per stored
+// message_part row. Above one part the container is multipart/mixed, the MIME
+// type that claims no relationship between its children — the flattened body
+// cannot say whether the sender wrote multipart/alternative or multipart/mixed.
+//
+// Two honest gaps, both marked on the wire rather than filled in:
+//
+//   - blobId is null on every part. No blob endpoint of this server answers for
+//     a message body or a stored part, so an id here would be one the client
+//     could not download.
+//   - headers, language and location are null on every part: the flattening at
+//     ingest dropped the per-part header fields, and the message's own headers
+//     are not this property's to publish.
+func bodyStructure(read emailRead, bodyProperties []string) any {
+	leaves := make([]map[string]any, 0, 2+len(read.parts))
+
+	if read.body.Text != "" {
+		leaves = append(leaves, bodyPart(textPartID, "text/plain", "utf-8", len(read.body.Text), nil, nil, nil).
+			object(bodyProperties))
+	}
+	if read.body.HTML != "" {
+		leaves = append(leaves, bodyPart(htmlPartID, "text/html", "utf-8", len(read.body.HTML), nil, nil, nil).
+			object(bodyProperties))
+	}
+
+	for _, part := range read.parts {
+		var size int
+		if part.Size != nil {
+			size = int(*part.Size)
+		}
+
+		disposition := part.Disposition
+		if disposition == "" {
+			disposition = "attachment"
+		}
+
+		leaves = append(leaves, bodyPart(
+			strconv.FormatInt(int64(part.ID), 10),
+			part.ContentType,
+			// A stored part's charset went with its header fields.
+			nil,
+			size,
+			optionalText(part.Filename),
+			&disposition,
+			optionalContentID(part.ContentID),
+		).object(bodyProperties))
+	}
+
+	// Nothing stored: no body part and no attachment. The property is then null
+	// rather than an empty multipart, which would claim a container that holds
+	// nothing.
+	if len(leaves) == 0 {
+		return nil
+	}
+
+	if len(leaves) == 1 {
+		return leaves[0]
+	}
+
+	// A multipart's partId is null by definition, and its own size is the bytes
+	// of its children: the framing this server dropped is not counted.
+	container := bodyPart("", "multipart/mixed", nil, totalSize(leaves), nil, nil, nil).object(bodyProperties)
+	container["subParts"] = leaves
+
+	return container
+}
+
+// bodyPartValue is one EmailBodyPart of RFC 8621 §4.1.4, in the Properties that
+// describe a stored part. The nullable Properties are `any` so a caller can hand
+// over null where this server holds nothing.
+type bodyPartValue struct {
+	partID      string
+	contentType string
+	charset     any
+	size        int
+	name        any
+	disposition any
+	cid         any
+}
+
+func bodyPart(partID, contentType string, charset any, size int, name, disposition, cid any) bodyPartValue {
+	return bodyPartValue{
+		partID:      partID,
+		contentType: contentType,
+		charset:     charset,
+		size:        size,
+		name:        name,
+		disposition: disposition,
+		cid:         cid,
+	}
+}
+
+// object renders the BodyPart, cut to the names "bodyProperties" asked for.
+// partId is always present, as the reference's bodyPart() does
+// (EmailMapper.php:452-490).
+func (p bodyPartValue) object(bodyProperties []string) map[string]any {
+	// partId is null if, and only if, the type is multipart/*, so a multipart
+	// container reports null here and a leaf reports its id.
+	var partID any
+	if !strings.HasPrefix(p.contentType, "multipart/") {
+		partID = p.partID
+	}
+
+	part := map[string]any{
+		"partId": partID,
+		// No blob endpoint answers for these parts; see bodyStructure.
+		"blobId":      nil,
+		"size":        p.size,
+		"type":        p.contentType,
+		"charset":     p.charset,
+		"name":        p.name,
+		"disposition": p.disposition,
+		"cid":         p.cid,
+		// The flattening at ingest dropped the per-part header fields.
+		"language": nil,
+		"location": nil,
+		"headers":  nil,
+	}
+
+	if bodyProperties == nil {
+		return part
+	}
+
+	filtered := map[string]any{"partId": partID}
+	for _, property := range bodyProperties {
+		if value, ok := part[property]; ok {
+			filtered[property] = value
+		}
+	}
+
+	return filtered
+}
+
+// totalSize adds up the parts of a container, which is the only size this
+// server can state for a multipart it no longer holds the framing of.
+func totalSize(parts []map[string]any) int {
+	total := 0
+	for _, part := range parts {
+		if size, ok := part["size"].(int); ok {
+			total += size
+		}
+	}
+
+	return total
+}
+
+// optionalText is a nullable text column as a string, or null.
+func optionalText(value *string) any {
+	if value == nil || *value == "" {
+		return nil
+	}
+
+	return *value
+}
+
+// optionalContentID is a part's Content-ID with the surrounding angle brackets
+// removed, or null (EmailMapper.php:437-448).
+func optionalContentID(value *string) any {
+	if value == nil {
+		return nil
+	}
+
+	trimmed := strings.Trim(*value, "<>")
+	if trimmed == "" {
+		return nil
+	}
+
+	return trimmed
 }
