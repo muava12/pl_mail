@@ -17,6 +17,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"sort"
 	"strconv"
 	"strings"
@@ -169,7 +170,7 @@ func (h *Handler) Handle(method string, args json.RawMessage) (any, error) {
 func (h *Handler) inboxTabGet(ctx context.Context, accountID int32) (any, error) {
 	tabs, err := h.Store.InboxTabs(ctx, accountID)
 	if err != nil {
-		return nil, &MethodError{Type: CodeServerFail, Description: err.Error(), cause: err}
+		return nil, serverFail("InboxTab/get", err)
 	}
 	list := make([]map[string]any, 0, len(tabs))
 	for i, t := range tabs {
@@ -203,7 +204,7 @@ func (h *Handler) inboxTabChanges(ctx context.Context, accountID int32, args jso
 
 	tabs, err := h.Store.InboxTabs(ctx, accountID)
 	if err != nil {
-		return nil, &MethodError{Type: CodeServerFail, Description: err.Error(), cause: err}
+		return nil, serverFail("InboxTab/changes", err)
 	}
 	current := "0"
 	if len(tabs) > 0 {
@@ -390,7 +391,7 @@ func (h *Handler) emailImport(ctx context.Context, accountID int32, args json.Ra
 			}
 		}
 		if err := h.Store.ThreadMessage(ctx, id); err != nil {
-			notCreated[tempID] = map[string]any{"type": CodeServerFail, "description": err.Error()}
+			notCreated[tempID] = errorObject(serverFail("Email/import", err))
 			continue
 		}
 		created[tempID] = map[string]any{
@@ -450,7 +451,8 @@ func (h *Handler) submissionSet(ctx context.Context, accountID int32, args json.
 			continue
 		}
 		if err := h.Store.MarkSubmission(ctx, accountID, int32(id), UndoWindow); err != nil {
-			notCreated[tempID] = map[string]any{"type": "invalidEmail", "description": err.Error()}
+			log.Printf("jmap: EmailSubmission/set: %v", err)
+			notCreated[tempID] = map[string]any{"type": "invalidEmail", "description": serverFailDescription}
 			continue
 		}
 		created[tempID] = map[string]any{"id": submissionID(int32(id)), "undoStatus": "pending"}
@@ -517,7 +519,7 @@ func parseSubmissionID(raw string) (int32, bool) {
 func (h *Handler) submissionGet(ctx context.Context, accountID int32) (any, error) {
 	subs, err := h.Store.Submissions(ctx, accountID)
 	if err != nil {
-		return nil, &MethodError{Type: CodeServerFail, Description: err.Error(), cause: err}
+		return nil, serverFail("EmailSubmission/get", err)
 	}
 	list := make([]map[string]any, 0, len(subs))
 	for _, sub := range subs {
@@ -573,7 +575,7 @@ func (h *Handler) searchSnippetGet(ctx context.Context, accountID int32, args js
 
 	snippets, err := h.Store.Snippets(ctx, accountID, ids, query)
 	if err != nil {
-		return nil, &MethodError{Type: CodeServerFail, Description: err.Error(), cause: err}
+		return nil, serverFail("SearchSnippet/get", err)
 	}
 
 	found := map[int32]bool{}
@@ -606,7 +608,7 @@ func (h *Handler) searchSnippetGet(ctx context.Context, accountID int32, args js
 func (h *Handler) identityGet(ctx context.Context, accountID int32) (any, error) {
 	identities, err := h.Store.Identities(ctx, accountID)
 	if err != nil {
-		return nil, &MethodError{Type: CodeServerFail, Description: err.Error(), cause: err}
+		return nil, serverFail("Identity/get", err)
 	}
 	list := make([]map[string]any, 0, len(identities))
 	for _, id := range identities {
@@ -658,7 +660,7 @@ func (h *Handler) identitySet(ctx context.Context, accountID int32, args json.Ra
 			name = &patch.Name
 		}
 		if err := h.Store.UpdateIdentity(ctx, accountID, name, patch.TextSignature); err != nil {
-			notUpdated[rawID] = map[string]any{"type": CodeServerFail, "description": err.Error()}
+			notUpdated[rawID] = errorObject(serverFail("Identity/set", err))
 			continue
 		}
 		updated[rawID] = map[string]any{}
@@ -880,15 +882,29 @@ func (h *Handler) applyKeywords(ctx context.Context, accountID, messageID int32,
 	return nil
 }
 
-// errorObject is a notUpdated entry for a message fault.
+// serverFailDescription is the sentence a client reads when nothing about the
+// failure is its business. One sentence, so a pool dial cannot name the host,
+// the port or the database it wanted.
+const serverFailDescription = "The server could not finish that. Try again."
+
+// serverFail logs the cause where an operator reads it and answers with the one
+// sentence above. The cause stays on the MethodError, which never goes on the
+// wire (see MethodError).
+func serverFail(what string, err error) *MethodError {
+	log.Printf("jmap: %s: %v", what, err)
+	return &MethodError{Type: CodeServerFail, Description: serverFailDescription, cause: err}
+}
+
+// errorObject is a notUpdated entry for a message fault. An error that carries
+// no sentence of its own gets the fixed one: the store's text names the host it
+// dialled, and a mail client has no use for that.
 func errorObject(err error) map[string]any {
-	body := map[string]any{"type": CodeServerFail, "description": err.Error()}
 	var methodErr *MethodError
 	if errors.As(err, &methodErr) {
-		body["type"] = methodErr.Type
-		body["description"] = methodErr.Description
+		return map[string]any{"type": methodErr.Type, "description": methodErr.Description}
 	}
-	return body
+	log.Printf("jmap: unexpected error: %v", err)
+	return map[string]any{"type": CodeServerFail, "description": serverFailDescription}
 }
 
 // mailboxGet answers Mailbox/get: the account's mailboxes with their stored
@@ -898,7 +914,7 @@ func errorObject(err error) map[string]any {
 func (h *Handler) mailboxGet(ctx context.Context, accountID int32) (any, error) {
 	boxes, err := h.Store.Mailboxes(ctx, accountID)
 	if err != nil {
-		return nil, &MethodError{Type: CodeServerFail, Description: err.Error(), cause: err}
+		return nil, serverFail("Mailbox/get", err)
 	}
 	parents := mailboxParents(boxes)
 	list := make([]map[string]any, 0, len(boxes))
@@ -964,7 +980,7 @@ func (h *Handler) emailChanges(ctx context.Context, accountID int32, args json.R
 
 	current, err := h.Store.EmailState(ctx, accountID)
 	if err != nil {
-		return nil, &MethodError{Type: CodeServerFail, Description: err.Error(), cause: err}
+		return nil, serverFail("Email/changes", err)
 	}
 	currentString := current
 
@@ -984,7 +1000,7 @@ func (h *Handler) emailChanges(ctx context.Context, accountID int32, args json.R
 	if req.SinceState == "" {
 		ids, err := h.Store.AllMessageIDs(ctx, accountID)
 		if err != nil {
-			return nil, &MethodError{Type: CodeServerFail, Description: err.Error(), cause: err}
+			return nil, serverFail("Email/changes", err)
 		}
 		base["created"] = ids
 		base["updated"] = []string{}
@@ -1052,8 +1068,10 @@ func isNull(raw json.RawMessage) bool {
 
 // unexpected turns a failure the client must not read into a serverFail. The
 // description names the method and nothing else: driver and SQL text stays in
-// cause.
+// cause, and the cause is logged here. It is serverFail with the method's name in
+// the sentence, which is what the reference answers.
 func unexpected(method string, err error) *MethodError {
+	log.Printf("jmap: %s: %v", method, err)
 	return &MethodError{
 		Type:        CodeServerFail,
 		Description: "The server could not answer " + method + ".",

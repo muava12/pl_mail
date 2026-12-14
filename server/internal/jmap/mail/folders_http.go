@@ -2,9 +2,10 @@ package mail
 
 import (
 	"encoding/json"
+	"errors"
+	"log"
 	"net/http"
 	"strconv"
-	"strings"
 )
 
 // The browser's folder surface: the tree with its counters, the three folder
@@ -66,14 +67,16 @@ func (f *Folders) guard(next func(http.ResponseWriter, *http.Request, int32)) ht
 }
 
 // writeFolderMethodError answers a method-level refusal with the sentence the
-// method carries, and anything else as one plain failure.
+// method carries. Anything else is one plain failure, for the reason
+// writeMethodError gives (draft_http.go:423).
 func writeFolderMethodError(w http.ResponseWriter, err error) {
-	description := err.Error()
-	if description == "" || strings.Contains(description, "could not answer") {
-		writeError(w, http.StatusServiceUnavailable, "The server could not change the folder.")
+	var methodErr *MethodError
+	if errors.As(err, &methodErr) && methodErr.Type != CodeServerFail {
+		writeError(w, http.StatusBadRequest, methodErr.Description)
 		return
 	}
-	writeError(w, http.StatusBadRequest, description)
+	log.Printf("jmap: folder: %v", err)
+	writeError(w, http.StatusServiceUnavailable, "The server could not change the folder.")
 }
 
 // list reads Mailbox/get for the account the session owns. It calls the method
