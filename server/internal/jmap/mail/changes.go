@@ -13,7 +13,7 @@ import (
 // answers "0" for every object type.
 //
 // Three answers are honest without a log, and they are the ones Email/changes
-// already gives (handler.go):
+// already gives (below):
 //
 //   - the client holds no state yet, so everything is new: "created" is every id
 //     the account has;
@@ -108,4 +108,47 @@ func (h *Handler) identityChanges(ctx context.Context, accountID int32, args jso
 		func(context.Context) ([]string, error) {
 			return []string{strconv.Itoa(int(accountID))}, nil
 		})
+}
+
+// emailChanges answers Email/changes. The port has no change log of its own yet:
+// the reference's jmap_change_log is written by its ingest, not ours. So the
+// honest answers are "nothing changed" and, for the empty state, "everything is
+// new"; any other old state asks the client to refetch instead of inventing a
+// delta it cannot compute (RFC 8620 §5.2 cannotCalculateChanges).
+func (h *Handler) emailChanges(ctx context.Context, accountID int32, args json.RawMessage) (any, error) {
+	var req struct {
+		SinceState string `json:"sinceState"`
+	}
+	_ = json.Unmarshal(args, &req)
+
+	current, err := h.Store.EmailState(ctx, accountID)
+	if err != nil {
+		return nil, serverFail("Email/changes", err)
+	}
+	currentString := current
+
+	base := map[string]any{
+		"accountId":      strconv.Itoa(int(accountID)),
+		"oldState":       req.SinceState,
+		"newState":       currentString,
+		"hasMoreChanges": false,
+	}
+
+	if req.SinceState == currentString {
+		base["created"] = []string{}
+		base["updated"] = []string{}
+		base["destroyed"] = []string{}
+		return base, nil
+	}
+	if req.SinceState == "" {
+		ids, err := h.Store.AllMessageIDs(ctx, accountID)
+		if err != nil {
+			return nil, serverFail("Email/changes", err)
+		}
+		base["created"] = ids
+		base["updated"] = []string{}
+		base["destroyed"] = []string{}
+		return base, nil
+	}
+	return nil, &MethodError{Type: "cannotCalculateChanges", Description: "This server cannot calculate changes from that state."}
 }
