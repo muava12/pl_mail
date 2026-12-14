@@ -396,6 +396,54 @@ func TestOperatorSavesTheDialectAndAnUnknownOneIsRefused(t *testing.T) {
 	}
 }
 
+func TestProbeOfAHostWithAMegabyteModelListListsIt(t *testing.T) {
+	// The screen path for the same bug: a list past the 1 MiB this package used
+	// to read has to come back as a list of models, not as "something that is not
+	// JSON" beside an empty dropdown (#143).
+	list, entries := bigModelList(1500 << 10)
+	if len(list) <= 1<<20 {
+		t.Fatalf("the fixture is %d bytes, want more than the 1 MiB that used to be read", len(list))
+	}
+
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(list))
+	}))
+	defer host.Close()
+
+	cfg := DefaultConfig()
+	cfg.Enabled = true
+	cfg.Provider = ProviderOpenAI
+	cfg.BaseURL = host.URL + "/v1"
+
+	repo := &fakeRepo{cfg: cfg, hash: "hash-1", operator: true}
+	mux := http.NewServeMux()
+	sessions := auth.NewSessions([32]byte{4: 11})
+	cookie := signedIn(t, sessions, "hash-1")
+	(&Handler{Repo: repo, Sessions: sessions, HTTP: &http.Client{}}).Register(mux)
+	probe := httptest.NewServer(mux)
+	defer probe.Close()
+
+	status, body := call(t, probe, cookie, http.MethodPost, "/api/settings/ai/test", nil)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	if reachable, _ := body["reachable"].(bool); !reachable {
+		t.Fatalf("reachable = false, want true (%v)", body)
+	}
+	models, _ := body["models"].([]any)
+	if len(models) != entries {
+		t.Errorf("models = %d, want all %d the host offered", len(models), entries)
+	}
+	if message, _ := body["message"].(string); !strings.Contains(message, "offers") {
+		t.Errorf("message = %q, want the sentence that counts the models", message)
+	}
+}
+
 func TestProbeOfAnOllamaHostListsItsModels(t *testing.T) {
 	fake := newFakeOllama(t)
 	repo := &fakeRepo{cfg: fake.configured(), hash: "hash-1", operator: true}

@@ -289,13 +289,17 @@ func embedLegacy(ctx context.Context, w Wire, model, text string) ([]float32, er
 // /api/tags, and the name field is "name" rather than the other dialect's "id".
 // A 404 here is not a separate answer the way it is for /models: /api/tags is
 // part of Ollama's API, so an address that answers 404 for it is not an Ollama.
+//
+// The same streamed reader and the same cap as the other dialect, because a
+// mirror in front of several Ollama hosts answers with a list just as long
+// (modellist.go). The timeout is the model list's own for the same reason.
 func (ollamaDialect) Models(ctx context.Context, w Wire) ([]string, error) {
 	url, err := w.endpoint("/api/tags")
 	if err != nil {
 		return nil, err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, modelsTimeout)
 	defer cancel()
 
 	resp, err := w.get(ctx, url)
@@ -304,28 +308,14 @@ func (ollamaDialect) Models(ctx context.Context, w Wire) ([]string, error) {
 	}
 	defer resp.Body.Close()
 
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return nil, &Error{Kind: KindUnreachable, Err: err}
-	}
 	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 		return nil, &Error{Kind: KindRefused, Status: resp.StatusCode, Detail: refusal(raw)}
 	}
 
-	var decoded struct {
-		Models []struct {
-			Name string `json:"name"`
-		} `json:"models"`
-	}
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		return nil, &Error{Kind: KindNotAnAPI, Err: err}
-	}
-
-	names := make([]string, 0, len(decoded.Models))
-	for _, entry := range decoded.Models {
-		if name := strings.TrimSpace(entry.Name); name != "" {
-			names = append(names, name)
-		}
+	names, err := modelList(resp.Body, "models", "name")
+	if err != nil {
+		return nil, modelListFailure(err)
 	}
 	sort.Strings(names)
 	return names, nil

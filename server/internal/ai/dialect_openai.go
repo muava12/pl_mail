@@ -256,13 +256,17 @@ func (openAIDialect) Embed(ctx context.Context, w Wire, model, text string) ([]f
 //
 // A 404 is its own answer rather than a failure: not every server implements the
 // list, and one that does not can still write perfectly well.
+//
+// The body is streamed under a cap of its own (see modellist.go), because this
+// is the one answer that arrives in megabytes, and it gets modelsTimeout rather
+// than the five-second probe.
 func (openAIDialect) Models(ctx context.Context, w Wire) ([]string, error) {
 	url, err := w.endpoint("/models")
 	if err != nil {
 		return nil, err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, modelsTimeout)
 	defer cancel()
 
 	resp, err := w.get(ctx, url)
@@ -271,33 +275,20 @@ func (openAIDialect) Models(ctx context.Context, w Wire) ([]string, error) {
 	}
 	defer resp.Body.Close()
 
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return nil, &Error{Kind: KindUnreachable, Err: err}
-	}
-
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotFound:
 		return nil, &Error{Kind: KindNoModelList, Status: resp.StatusCode}
 	default:
+		// A refusal is a short body of its own; nothing here decodes it as a
+		// list, so it is read to a small cap and quoted.
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 		return nil, &Error{Kind: KindRefused, Status: resp.StatusCode, Detail: refusal(raw)}
 	}
 
-	var decoded struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		return nil, &Error{Kind: KindNotAnAPI, Err: err}
-	}
-
-	names := make([]string, 0, len(decoded.Data))
-	for _, entry := range decoded.Data {
-		if name := strings.TrimSpace(entry.ID); name != "" {
-			names = append(names, name)
-		}
+	names, err := modelList(resp.Body, "data", "id")
+	if err != nil {
+		return nil, modelListFailure(err)
 	}
 	sort.Strings(names)
 	return names, nil
