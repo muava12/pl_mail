@@ -23,7 +23,7 @@ func TestSetPasswordReplacesTheOwnersPasswordAndEndsEveryCredential(t *testing.T
 	ctx := context.Background()
 	st := openScopeStore(t)
 	defer st.Close()
-	svc := auth.NewService(st.DB())
+	svc := auth.NewService(st)
 
 	u := newScopeUser(t, st, "set-password", true)
 
@@ -126,7 +126,7 @@ func TestSetPasswordRefusesAnAddressWithNoUser(t *testing.T) {
 	defer st.Close()
 
 	var out bytes.Buffer
-	err := runSetPassword(ctx, auth.NewService(st.DB()), "nobody@plmail.test",
+	err := runSetPassword(ctx, auth.NewService(st), "nobody@plmail.test",
 		strings.NewReader("temporary horse battery\n"), &out)
 	if !errors.Is(err, auth.ErrNoUser) {
 		t.Fatalf("set-password for an unknown address = %v, want ErrNoUser", err)
@@ -148,7 +148,7 @@ func TestSetPasswordNeedsAPasswordOnStdin(t *testing.T) {
 
 	u := newScopeUser(t, st, "set-password-empty", false)
 	var out bytes.Buffer
-	err := runSetPassword(ctx, auth.NewService(st.DB()), u.email, strings.NewReader(""), &out)
+	err := runSetPassword(ctx, auth.NewService(st), u.email, strings.NewReader(""), &out)
 	if err == nil || !strings.Contains(err.Error(), "no password on stdin") {
 		t.Fatalf("empty stdin = %v, want the no-password refusal", err)
 	}
@@ -171,7 +171,7 @@ func TestSetPasswordRefusesAShortPassword(t *testing.T) {
 
 	u := newScopeUser(t, st, "set-password-short", false)
 	var out bytes.Buffer
-	err := runSetPassword(ctx, auth.NewService(st.DB()), u.email, strings.NewReader("short\n"), &out)
+	err := runSetPassword(ctx, auth.NewService(st), u.email, strings.NewReader("short\n"), &out)
 	var bad *auth.BadInput
 	if !errors.As(err, &bad) {
 		t.Fatalf("short password = %v, want BadInput", err)

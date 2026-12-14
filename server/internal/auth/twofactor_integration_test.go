@@ -31,7 +31,7 @@ func enrolledUser(t *testing.T) (svc *Service, pool *pgxpool.Pool, userID int32,
 	ctx := context.Background()
 	pool = isolatedPool(t)
 	userID = seedUser(t, pool, fmt.Sprintf("totp-%d@plmail.test", time.Now().UnixNano()))
-	svc = NewService(pool)
+	svc = NewService(store.New(pool))
 
 	enrolment, err := svc.BeginTwoFactor(ctx, userID)
 	if err != nil {
@@ -167,7 +167,7 @@ func TestIntegrationAppPasswordBypassesSecondFactor(t *testing.T) {
 	}
 	defer st.Close()
 
-	svc := NewService(st.DB())
+	svc := NewService(st)
 	email := fmt.Sprintf("totp-app-pass-%d@plmail.test", time.Now().UnixNano())
 	userID := seedUser(t, st.DB(), email)
 	t.Cleanup(func() {
@@ -249,7 +249,7 @@ func TestIntegrationEnrolmentSealsSecretAndIssuesTenCodes(t *testing.T) {
 func TestIntegrationUnconfirmedEnrolmentDoesNotAskForACode(t *testing.T) {
 	ctx := context.Background()
 	pool := isolatedPool(t)
-	svc := NewService(pool)
+	svc := NewService(store.New(pool))
 	userID := seedUser(t, pool, fmt.Sprintf("totp-pending-%d@plmail.test", time.Now().UnixNano()))
 	email := emailOf(t, svc, userID)
 

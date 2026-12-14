@@ -55,8 +55,13 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 		pool.Close()
 		return nil, fmt.Errorf("ping: %w", err)
 	}
-	return &Store{pool: pool}, nil
+	return New(pool), nil
 }
+
+// New binds a pool the caller already opened. Open is the way the server gets one;
+// this is for a caller that holds its own pool, and for a test that points at a
+// schema of its own.
+func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
 func (s *Store) Close() { s.pool.Close() }
 

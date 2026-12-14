@@ -268,9 +268,10 @@ func TestPasswordChangeEndsEarlierSessions(t *testing.T) {
 }
 
 // The change writes the password and nothing else: the sealed columns are not part
-// of it, and a route cannot re-seal a secret it never read.
+// of it, and a route cannot re-seal a secret it never read. The statement lives in
+// internal/store (#172), so the file this test reads is the store's.
 func TestChangePasswordNamesOnlyThePassword(t *testing.T) {
-	source, err := readSource("password_change.go")
+	source, err := readSource("../store/auth_users.go")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -28,7 +28,7 @@ func TestAppPasswordMintsACredentialTheJMAPSurfaceAccepts(t *testing.T) {
 	// configures the client.
 	path := filepath.Join(t.TempDir(), "app_password")
 	var out bytes.Buffer
-	if err := runAppPassword(ctx, auth.NewService(st.DB()),
+	if err := runAppPassword(ctx, auth.NewService(st),
 		appPasswordOptions{email: u.email, name: "box-03 JMAP", writePath: path}, &out); err != nil {
 		t.Fatalf("app-password: %v", err)
 	}
@@ -111,7 +111,7 @@ func TestAppPasswordLeavesEarlierCredentialsAlone(t *testing.T) {
 	defer st.Close()
 
 	u := newScopeUser(t, st, "app-password-two", true)
-	svc := auth.NewService(st.DB())
+	svc := auth.NewService(st)
 
 	for range 2 {
 		var out bytes.Buffer

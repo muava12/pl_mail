@@ -45,7 +45,7 @@ func appPassword(args []string) {
 	}
 	defer st.Close()
 
-	if err := runAppPassword(ctx, auth.NewService(st.DB()), opts, os.Stdout); err != nil {
+	if err := runAppPassword(ctx, auth.NewService(st), opts, os.Stdout); err != nil {
 		log.Fatalf("app-password: %v", err)
 	}
 

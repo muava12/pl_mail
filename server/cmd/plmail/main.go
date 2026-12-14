@@ -276,7 +276,7 @@ func buildMux(ctx context.Context, addr string, ui *webui.Handler) (*http.ServeM
 		log.Printf("auth: sessions live in this process only; set APP_ENCRYPTION_KEY to keep them across a restart")
 	}
 	sessions := auth.NewSessions(sessionKey)
-	authService := auth.NewService(st.DB())
+	authService := auth.NewService(st)
 
 	// No account list is decided here. Every request reads the accounts its
 	// credential owns, so an account created after this process started answers

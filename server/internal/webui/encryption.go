@@ -19,13 +19,14 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/muava12/pl_mail/server/internal/auth"
 	"github.com/muava12/pl_mail/server/internal/mailcrypto"
 	"github.com/muava12/pl_mail/server/internal/store"
+	"github.com/muava12/pl_mail/server/internal/throttle"
 )
 
 // Crypto serves the Encryption screen's routes.
@@ -47,6 +48,9 @@ func (c *Crypto) Register(mux *http.ServeMux) {
 	if c.now == nil {
 		c.now = time.Now
 	}
+	// The gate's window is measured on the screen's clock, so a test can cross it
+	// without waiting for it.
+	unlockGate.Now = c.now
 	mux.HandleFunc("GET /api/crypto/keyring", c.readKeyring)
 	mux.HandleFunc("POST /api/crypto/keyring", c.createKeyring)
 	mux.HandleFunc("POST /api/crypto/keyring/unlock", c.unlockKeyring)
@@ -57,48 +61,32 @@ func (c *Crypto) Register(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/crypto/contacts/keys/{email}", c.removeContactKey)
 }
 
-// unlockThrottle is the screen's refusal for a passphrase that keeps being
-// wrong: the reference throttles an unlock like a sign-in, because a signed-in
-// screen is the whole threat, and guessing the passphrase on it is guessing
-// the keyring's root.
-type unlockThrottle struct {
-	mu       sync.Mutex
-	failures map[int32][]time.Time
-}
+// unlockGate is the screen's refusal for a passphrase that keeps being wrong: the
+// reference throttles an unlock like a sign-in, because a signed-in screen is the
+// whole threat, and guessing the passphrase on it is guessing the keyring's root.
+//
+// It is one process's table, so a screen that keeps guessing keeps meeting the same
+// wall: ten wrong passphrases in fifteen minutes is the refusal, and the window the
+// wall stands on. The sign-in route keeps its own table of the same shape
+// (internal/auth), keyed on the address rather than the person.
+var unlockGate = throttle.New(10, 15*time.Minute)
 
-var unlockThrottleInstance = &unlockThrottle{failures: map[int32][]time.Time{}}
-
-// unlockThrottle is one process's table, so a screen that keeps guessing keeps
-// meeting the same wall: ten wrong passphrases in fifteen minutes is the
-// refusal, and the window the wall stands on.
+// unlockBlocked reports whether this person has met the wall.
 func (c *Crypto) unlockBlocked(userID int32) bool {
-	throttle := unlockThrottleInstance
-	throttle.mu.Lock()
-	defer throttle.mu.Unlock()
-	now := c.now()
-	kept := throttle.failures[userID][:0]
-	for _, at := range throttle.failures[userID] {
-		if now.Sub(at) < 15*time.Minute {
-			kept = append(kept, at)
-		}
-	}
-	throttle.failures[userID] = kept
-	return len(kept) >= 10
+	_, blocked := unlockGate.Blocked(unlockKey(userID))
+	return blocked
 }
 
-// unlockBlocked records one more wrong passphrase, the throttle's other half:
-// a right one clears the row, because a person who got it right is not the one
-// the wall was built for.
+// unlockRecorded records one more wrong passphrase, the gate's other half: a right
+// one clears the row, because a person who got it right is not the one the wall was
+// built for.
 func (c *Crypto) unlockRecorded(userID int32, blocked bool) {
-	throttle := unlockThrottleInstance
-	throttle.mu.Lock()
-	defer throttle.mu.Unlock()
-	if blocked {
-		throttle.failures[userID] = append(throttle.failures[userID], c.now())
-		return
-	}
-	delete(throttle.failures, userID)
+	unlockGate.Record(unlockKey(userID), blocked)
 }
+
+// unlockKey is the person as the gate's key. A keyring belongs to one user and is
+// guessed at from anywhere, so the person is the whole key here.
+func unlockKey(userID int32) string { return strconv.Itoa(int(userID)) }
 
 // keyringView is one key of the keyring, the screen's shape: the public half,
 // open to anyone, and the state a person manages.

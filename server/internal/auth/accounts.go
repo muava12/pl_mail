@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"fmt"
 )
 
 // Account is one mail account a signed-in user owns. It is the unit a request is
@@ -20,22 +19,14 @@ type Account struct {
 // credential for a user who has no account yet must answer 401, not somebody
 // else's mail.
 func (s *Service) AccountsOf(ctx context.Context, userID int32) ([]Account, error) {
-	rows, err := s.db.Query(ctx, `
-		SELECT id, COALESCE(email, username) FROM account
-		WHERE usr_id = $1
-		ORDER BY is_primary DESC, id`, userID)
+	rows, err := s.src.AccountsByUser(ctx, userID)
 	if err != nil {
-		return nil, fmt.Errorf("list accounts of user %d: %w", userID, err)
+		return nil, err
 	}
-	defer rows.Close()
 
-	var out []Account
-	for rows.Next() {
-		var a Account
-		if err := rows.Scan(&a.ID, &a.Email); err != nil {
-			return nil, err
-		}
-		out = append(out, a)
+	out := make([]Account, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, Account{ID: row.ID, Email: row.Email})
 	}
-	return out, rows.Err()
+	return out, nil
 }

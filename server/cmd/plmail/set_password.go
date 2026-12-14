@@ -46,7 +46,7 @@ func setPassword(args []string) {
 	}
 	defer st.Close()
 
-	if err := runSetPassword(ctx, auth.NewService(st.DB()), email, os.Stdin, os.Stdout); err != nil {
+	if err := runSetPassword(ctx, auth.NewService(st), email, os.Stdin, os.Stdout); err != nil {
 		log.Fatalf("set-password: %v", err)
 	}
 }

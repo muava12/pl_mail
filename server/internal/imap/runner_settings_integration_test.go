@@ -92,7 +92,7 @@ func TestSaveStartsOnTheExistingClaim(t *testing.T) {
 	}
 
 	// The screen's save, as PUT /api/accounts/{id} runs it (#93).
-	svc := auth.NewService(s.DB())
+	svc := auth.NewService(s)
 	if _, err := svc.UpdateAccount(ctx, f.userID, f.account, auth.AccountInput{
 		Label: "Test", Email: f.email,
 		IMAPHost: "mail.example.test", IMAPPort: 993, IMAPUser: f.email, IMAPPass: "mail-password",
