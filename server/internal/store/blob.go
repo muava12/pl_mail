@@ -18,22 +18,13 @@ func (s *Store) SaveUploadedBlob(ctx context.Context, accountID int32, path, con
 	return id, nil
 }
 
-// UploadedBlob looks one up by id.
-func (s *Store) UploadedBlob(ctx context.Context, id int32) (path, contentType string, size int, err error) {
-	err = s.pool.QueryRow(ctx, `
-		SELECT path, content_type, size FROM uploaded_blob WHERE id = $1`, id).
-		Scan(&path, &contentType, &size)
-	if err != nil {
-		return "", "", 0, fmt.Errorf("uploaded blob %d: %w", id, err)
-	}
-	return path, contentType, size, nil
-}
-
-// UploadedBlobForAccount is UploadedBlob, but only for an upload on accountID.
+// UploadedBlobForAccount looks one up by id, but only for an upload on accountID.
 //
-// A download names its blob by id, and an id is a small integer, so the owner is
-// part of the query rather than a check afterwards: another account's upload is
-// reported as missing (pgx.ErrNoRows) and the route answers 404.
+// A download names its blob by id, and an id is a small integer, so the owner
+// belongs in the query rather than in a check afterwards: this is the only read
+// of an upload this package offers, and another account's upload comes back as
+// missing (pgx.ErrNoRows), which the route answers 404. There is no unscoped
+// lookup to reach for by accident.
 func (s *Store) UploadedBlobForAccount(ctx context.Context, id, accountID int32) (path, contentType string, size int, err error) {
 	err = s.pool.QueryRow(ctx, `
 		SELECT path, content_type, size FROM uploaded_blob
