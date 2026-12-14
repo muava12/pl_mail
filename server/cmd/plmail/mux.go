@@ -1,0 +1,359 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"os"
+
+	jmapserver "github.com/yno9/go-jmapserver"
+
+	"github.com/muava12/pl_mail/server/internal/admin"
+	"github.com/muava12/pl_mail/server/internal/ai"
+	"github.com/muava12/pl_mail/server/internal/attach"
+	"github.com/muava12/pl_mail/server/internal/auth"
+	"github.com/muava12/pl_mail/server/internal/blob"
+	"github.com/muava12/pl_mail/server/internal/calendar"
+	"github.com/muava12/pl_mail/server/internal/contacts"
+	"github.com/muava12/pl_mail/server/internal/enc"
+	"github.com/muava12/pl_mail/server/internal/imap"
+	mailjmap "github.com/muava12/pl_mail/server/internal/jmap/mail"
+	"github.com/muava12/pl_mail/server/internal/mailcrypto"
+	"github.com/muava12/pl_mail/server/internal/selftest"
+	"github.com/muava12/pl_mail/server/internal/sendqueue"
+	"github.com/muava12/pl_mail/server/internal/smtp"
+	"github.com/muava12/pl_mail/server/internal/store"
+	"github.com/muava12/pl_mail/server/internal/webui"
+)
+
+// The route wiring: one mux, the JMAP surface, the browser's session routes and the
+// operator's screen. buildMux builds it and its test drives it, so a route added here
+// is a route the test sees.
+
+// requireUsableKey refuses a key that is set and cannot work. A key that is not
+// set at all is a supported state, kept where internal/auth reads it: in-process
+// sessions and one warning.
+func requireUsableKey(raw string) error {
+	if _, err := enc.ParseKey(raw); err != nil && !errors.Is(err, enc.ErrNoKey) {
+		return err
+	}
+	return nil
+}
+
+// buildMux wires the JMAP surface a client needs before it can show a mailbox:
+// session discovery, app-password auth and the two Email methods the read slice
+// answers. The React shell and /healthz live on the same mux, so one port serves
+// both the client API and the web app.
+func buildMux(ctx context.Context, addr string, ui *webui.Handler) (*http.ServeMux, error) {
+	// A key that is present and cannot work is a process that fails every decrypt
+	// for as long as it runs, which reads as corrupt data. Refuse to start, and
+	// say which shape was found without printing any of it (issue #175).
+	if err := requireUsableKey(os.Getenv("APP_ENCRYPTION_KEY")); err != nil {
+		return nil, err
+	}
+
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+
+	// A hub turns on the library's /jmap/eventsource route. Without it a client
+	// has to poll; with it the app hears about a change once.
+	hub := jmapserver.NewHub()
+
+	// One blob directory for both halves of the same file: a part row holds the
+	// name the store wrote, and the routes read it back. Two stores with the same
+	// directory would also work, one is simpler to reason about.
+	blobs := &blob.Store{Dir: envOr("PLMAIL_BLOB_DIR", "var/uploads")}
+	st.Blobs = blobs
+
+	sessionKey, stable, err := auth.KeyFromEnv()
+	if err != nil {
+		st.Close()
+		return nil, err
+	}
+	if !stable {
+		log.Printf("auth: sessions live in this process only; set APP_ENCRYPTION_KEY to keep them across a restart")
+	}
+	sessions := auth.NewSessions(sessionKey)
+	authService := auth.NewService(st)
+
+	// No account list is decided here. Every request reads the accounts its
+	// credential owns, so an account created after this process started answers
+	// on the next call instead of 401 forever (issue #52). A server with no
+	// account yet says so once, loudly enough to find in the log, and then keeps
+	// answering 401 until first-run setup creates one.
+	if known, err := st.AccountsList(ctx); err != nil {
+		st.Close()
+		return nil, err
+	} else if len(known) == 0 {
+		log.Printf("jmap: no mail account exists yet; every JMAP request answers 401 until one is created")
+	}
+
+	// The mail and calendar handlers answer for the accounts one request proved
+	// it owns, so they are built per request rather than once at boot.
+	mail := &mailSurface{Store: st, Blobs: blobs, Notify: hub.Notify}
+	calendars := calendar.NewReader(st)
+	surface := &jmapSurface{
+		st:        st,
+		svc:       authService,
+		mail:      mail,
+		calendars: calendars,
+		hub:       hub,
+		addr:      addr,
+	}
+
+	// The queue drains behind the API: EmailSubmission/set records intent, this
+	// worker transmits it. Each pass is idempotent — an accepted row is never
+	// resent — so a crash costs a retry, not a duplicate. It reads attached files
+	// through the same blob store the upload route writes them to.
+	worker := &sendqueue.Worker{Store: st, Sender: smtp.Client{}, Blobs: blobs}
+	// The write path's crypto step: the keyring this process holds open, and the
+	// policies a send settles against before it reaches the transport. The cache
+	// is the one the Encryption screen's unlock writes to, so a send that signs
+	// and the screen that opens the keyring are the same open, in the same
+	// process, and a restart is a keyring that is shut again, which is the
+	// state the database has.
+	keyringCache := mailcrypto.NewKeyringCache()
+	worker.Seal = (&sendqueue.Sealer{Store: st, Keys: keyringCache}).SealForSend
+	go sendQueueLoop(ctx, sendQueueEvery, func(ctx context.Context) error {
+		_, err := worker.RunOnce(ctx)
+		return err
+	})
+
+	// The operator's window on this process: the send queue, the lines the logger
+	// just wrote, and how many push clients are connected now. The ring is in
+	// memory and nothing else, so a restart empties it; the logger keeps writing
+	// to stderr beside it, so nothing that reached the process log stops reaching
+	// it (issue #32).
+	logs := admin.NewRing(admin.DefaultLogCapacity)
+	log.SetOutput(io.MultiWriter(os.Stderr, logs))
+	push := admin.NewPush()
+
+	mux := http.NewServeMux()
+	// The whole JMAP surface sits behind one handler that proves the request's
+	// credential before it reads anything: session discovery, /jmap/api/, upload,
+	// download and the event stream. The push counter sits outside that handler
+	// because the event stream answers from the moment it is opened until the
+	// client goes, which is the interval an operator wants counted.
+	mux.Handle("/.well-known/jmap", surface)
+	mux.Handle("/jmap/", push.Middleware(surface))
+	// Attachment bytes. Registered on the same mux as the JMAP surface's
+	// method-less /jmap/download/ route and more specific than it, so Go's mux
+	// sends a GET here and the library's octet-stream answer stays for every
+	// other method.
+	attachments := &attach.Server{
+		Store: st,
+		Blobs: blobs,
+		Auth: func(ctx context.Context, username, token string) (int32, bool) {
+			return authenticate(ctx, st, authService, username, token)
+		},
+		// A body the reader draws names /mail/attachment/{id} for every cid image
+		// it carries, and the browser that draws it holds a session cookie. The
+		// account comes from that cookie, never from the path.
+		Session: func(r *http.Request) (int32, bool) {
+			user, ok := sessionUser(r, sessions, authService)
+			if !ok {
+				return 0, false
+			}
+			return viewAccount(r.Context(), authService, user)
+		},
+	}
+	attachments.Register(mux)
+	// The import that fills the inbox runs in this process, and it is the same
+	// sync.Importer the `plmail imap-import` subcommand runs over the client in
+	// internal/imap. Setup starts it (#75), and the two routes below are what the
+	// progress strip and its retry button read and call. Both resolve the mailbox
+	// from the session's own account, never from a parameter.
+	importer := &imap.Runner{Store: st}
+	importer.Register(mux, func(r *http.Request) (int32, bool) {
+		user, ok := sessionUser(r, sessions, authService)
+		if !ok {
+			return 0, false
+		}
+		return user.ID, true
+	})
+	// The browser signs in with a password and gets a sealed cookie; a mail
+	// client keeps using an app password on the JMAP surface above. Neither
+	// surface accepts the other's credential.
+	authHandler := auth.NewHandler(authService, sessions)
+	authHandler.Import = importer.StartForUser
+	authHandler.Register(mux)
+	// The shell paints the signed-in person's appearance from their user row, and
+	// these are the routes the settings screen saves it with.
+	ui.SetAppearance(st.DB(), sessions).Register(mux)
+	// The two screens #89 adds: the filters a person writes, and the vacation
+	// responder their correspondents get while they are away. Same session cookie
+	// as the appearance route, and the same rule that the account comes from the
+	// session and never from a parameter.
+	(&webui.MailSettings{Store: st, Sessions: sessions}).Register(mux)
+	// Settings → Integrations (#94): the OAuth client id, secret and redirect URI a
+	// provider needs before anyone can connect it, and the authorize/return pair
+	// that uses them. requestBaseURL is handed in rather than reimplemented, so the
+	// redirect URI the screen prints is built from the origin this server answers
+	// on, the same one the JMAP session document names.
+	(&webui.Integrations{Store: st, Sessions: sessions, BaseURL: requestBaseURL}).Register(mux)
+	// Settings → Encryption (#137): the keyring a person stands up and opens, the
+	// keys it holds, and the recipients' keys and policies the send path seals
+	// against. The same session cookie, the same rule that the person comes from
+	// the session, and the keyring cache the worker's seal step reads, so the
+	// screen's unlock and the send's signature are the one open this process holds.
+	(&webui.Crypto{Store: st, Sessions: sessions, Keys: keyringCache}).Register(mux)
+	// Settings → Profile (#159): the name, the picture and the saved handwritten
+	// signature. Same session cookie and the same rule that the person comes from
+	// it; the two files go in the one blob directory the store already writes to.
+	(&webui.Profile{Store: st.DB(), Pictures: blobs, Sessions: sessions}).Register(mux)
+	// Settings → Assistant (#38): the model endpoint, its token and the two feature
+	// switches, plus the summary and search-by-meaning routes the same card calls.
+	// The same session cookie as the settings routes above; the write route refuses
+	// everybody but the operator on its own, and the token is never read back.
+	(&ai.Handler{Repo: ai.Store{Src: st.DB()}, Sessions: sessions}).Register(mux)
+	// The composer writes a draft through the same Email/set and
+	// EmailSubmission/set the JMAP surface answers; this route is the browser's
+	// way in, and it takes the session cookie the JMAP surface refuses. The
+	// account comes from that session, so a signed-in person writes into the one
+	// account they own.
+	drafts := &mailjmap.Drafts{
+		// The routes name the account themselves, so the handler they call
+		// through carries no account list of its own.
+		Mail: mail.handler(nil),
+		// Attached files land in the same store the import and the JMAP upload
+		// route use, so a draft's attachment is one file with one row.
+		Blobs: blobs,
+		Account: func(r *http.Request) (int32, bool) {
+			user, ok := sessionUser(r, sessions, authService)
+			if !ok {
+				return 0, false
+			}
+			return viewAccount(r.Context(), authService, user)
+		},
+	}
+	drafts.Register(mux)
+	// Reply, forward, the identity's signature and the files a draft carries: the
+	// same browser surface, because it is the same window.
+	drafts.RegisterCompose(mux)
+	// The folder tree, its three writes and filing a message into a folder reach
+	// the browser the same way and for the same reason (#88): the routes call
+	// Mailbox/get, Mailbox/set and Email/set, and the account comes from the
+	// session cookie rather than from a parameter.
+	folders := &mailjmap.Folders{
+		Mail: drafts.Mail,
+		Account: func(r *http.Request) (int32, bool) {
+			user, ok := sessionUser(r, sessions, authService)
+			if !ok {
+				return 0, false
+			}
+			return viewAccount(r.Context(), authService, user)
+		},
+	}
+	folders.Register(mux)
+	// The month view reads its month in one request, from the same frozen tables
+	// the JMAP methods read. It is a read-only view route, not a second API: the
+	// browser holds no app password, so the JMAP surface cannot be its source.
+	// Both view routes read one person's mail, so both demand that person's
+	// session cookie and both answer only the accounts that person owns.
+	guard := requireSession(sessions, authService)
+	mux.HandleFunc("GET /api/calendar/events", guard(func(w http.ResponseWriter, r *http.Request, user auth.User) {
+		account, ok := viewAccount(r.Context(), authService, user)
+		if !ok {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "no account to read a calendar for"})
+			return
+		}
+		handleCalendarMonth(calendars, account)(w, r)
+	}))
+	// The mail list's search box reads its rows here, for the reason the month
+	// view does: it runs Email/query then SearchSnippet/get inside this process.
+	mux.HandleFunc("GET /api/mail/search", guard(func(w http.ResponseWriter, r *http.Request, user auth.User) {
+		accounts, err := authService.AccountsOf(r.Context(), user.ID)
+		if err != nil || len(accounts) == 0 {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "no account to read mail for"})
+			return
+		}
+		handleMailSearch(mail.handler(accounts), accounts[0].ID)(w, r)
+	}))
+	// The inbox list and the thread view read their rows here, for the reason the
+	// search box does: they run Mailbox/get, Email/query and Email/get inside this
+	// process, so the browser never needs an app password. Both name the account
+	// the session owns, never another person's.
+	mux.HandleFunc("GET /api/mail/list", guard(func(w http.ResponseWriter, r *http.Request, user auth.User) {
+		accounts, err := authService.AccountsOf(r.Context(), user.ID)
+		if err != nil || len(accounts) == 0 {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "no account to read mail for"})
+			return
+		}
+		handleMailList(mail.handler(accounts), st, accounts[0].ID)(w, r)
+	}))
+	mux.HandleFunc("GET /api/mail/thread", guard(func(w http.ResponseWriter, r *http.Request, user auth.User) {
+		accounts, err := authService.AccountsOf(r.Context(), user.ID)
+		if err != nil || len(accounts) == 0 {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "no account to read mail for"})
+			return
+		}
+		handleMailThread(mail.handler(accounts), st, accounts[0].ID)(w, r)
+	}))
+	// The composer's address autocomplete reads the contact tables the CardDAV
+	// importer wrote, for the reason the search box is a route of its own: the
+	// browser holds no app password, so the JMAP surface cannot be its source.
+	// The query is scoped to the signed-in person, never to the default account.
+	mux.HandleFunc("GET /api/contacts/autocomplete", guard(func(w http.ResponseWriter, r *http.Request, user auth.User) {
+		handleContactAutocomplete(contacts.NewReader(st), user)(w, r)
+	}))
+	// The operator screen reads what the whole instance is doing, so it asks a
+	// second question after the session: does this user carry ROLE_ADMIN? The
+	// answer comes from the "user".roles column through internal/admin, and the
+	// routes answer 401 without a session and 403 with one that is not an operator.
+	// The self test's queue numbers come from the same query the queue screen
+	// reads, so the two screens cannot disagree about what is waiting (#95).
+	selfTest := func(ctx context.Context) selftest.Report {
+		return selftest.Run(ctx, selftest.Options{
+			Source: st.DB(),
+			Push:   push.Open,
+			// The file the deployment hands its JMAP clients. It is read from the
+			// environment the box sets, so the row compares the file a client points
+			// at with the api_token rows this process authenticates against (#181).
+			AppPasswordFile: os.Getenv("PLMAIL_APP_PASSWORD_FILE"),
+			Queue: func(ctx context.Context) (selftest.Queue, error) {
+				queue, err := st.LoadQueue(ctx, admin.RecentLimit)
+				if err != nil {
+					return selftest.Queue{}, err
+				}
+				return selftest.Queue{
+					Pending:              queue.Pending,
+					OldestPendingSeconds: queue.OldestPendingSeconds,
+				}, nil
+			},
+		})
+	}
+	(&admin.Handler{Source: st, Sessions: sessions, Logs: logs, Push: push, SelfTest: selfTest}).Register(mux)
+	registerWebRoutes(mux, ui)
+	return mux, nil
+}
+
+// registerWebRoutes puts the health check, the built assets and the React shell on
+// the mux. buildMux and its test both call it, so the test drives the routes the
+// binary serves.
+func registerWebRoutes(mux *http.ServeMux, ui *webui.Handler) {
+	mux.HandleFunc("GET /healthz", handleHealthz)
+	mux.Handle("GET /assets/", http.StripPrefix("/assets/", ui.Assets()))
+	// The icons and the web manifest, before the shell: a browser asks for all of
+	// them on its own, and the catch-all below answers HTML to anything it does
+	// not recognise, which a browser then draws as a broken tab.
+	ui.RegisterBrand(mux)
+	// Not "GET /": the JMAP surface registers a method-less "/jmap/" prefix, and
+	// Go's mux refuses a route that is more specific in method yet more general in
+	// path. A method-less catch-all defers the method check to the handler.
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.NotFound(w, r)
+			return
+		}
+		ui.Shell(w, r)
+	})
+}
+
+func handleHealthz(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write([]byte("ok"))
+}
