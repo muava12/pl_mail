@@ -118,24 +118,35 @@ func (s *Store) MailboxIDsByMessage(ctx context.Context, accountID int32, messag
 	return byMessage, rows.Err()
 }
 
-// emailStateQuery is StateManager::stateFor() for Emails: the highest sequence
-// recorded for this account and object type, or 0 when nothing ever was
+// objectStateQuery is StateManager::stateFor(): the highest sequence recorded
+// for this account and object type, or 0 when nothing ever was
 // (src/Repository/Jmap/ChangeLog/ChangeLogRepository.php:32-48).
-const emailStateQuery = `
+const objectStateQuery = `
 	SELECT COALESCE(MAX(sequence), 0)
 	  FROM jmap_change_log
-	 WHERE account_id = $1 AND object_type = 'Email'`
+	 WHERE account_id = $1 AND object_type = $2`
 
-// EmailState is the opaque state token an Email/get or Email/query response
-// carries in "state" and "queryState". Two calls that saw no change return the
-// same token.
-func (s *Store) EmailState(ctx context.Context, accountID int32) (string, error) {
+// ObjectState is the opaque state token a response carries in "state" and
+// "queryState", for one JMAP object type: "Email", "Thread", "Mailbox",
+// "EmailSubmission" or "Identity". Two calls that saw no change return the same
+// token.
+//
+// The Go server writes no rows to jmap_change_log yet, so the answer is "0"
+// until something does. Every /changes method built on it therefore reports the
+// empty state as "everything is new" and any other state as
+// cannotCalculateChanges rather than inventing a delta (handler.go, changes.go).
+func (s *Store) ObjectState(ctx context.Context, accountID int32, objectType string) (string, error) {
 	var sequence int64
-	if err := s.pool.QueryRow(ctx, emailStateQuery, accountID).Scan(&sequence); err != nil {
+	if err := s.pool.QueryRow(ctx, objectStateQuery, accountID, objectType).Scan(&sequence); err != nil {
 		return "", err
 	}
 
 	return strconv.FormatInt(sequence, 10), nil
+}
+
+// EmailState is ObjectState for Emails.
+func (s *Store) EmailState(ctx context.Context, accountID int32) (string, error) {
+	return s.ObjectState(ctx, accountID, "Email")
 }
 
 // MessageBody is the stored body of one message, as the read view draws it.

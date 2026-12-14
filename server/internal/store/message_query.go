@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Email/query over the frozen schema.
@@ -16,7 +17,7 @@ import (
 // and the SQL that produces it:
 //
 //   - src/Jmap/Query/EmailFilterCompiler.php:42-126 (filter tree to a predicate),
-//     :577-587 (the "text" condition, the one condition this slice covers)
+//     :127-173 (one condition to a predicate, the nine conditions ported here)
 //   - src/Jmap/Query/EmailQueryRunner.php:26-37 (sort whitelist), :84-124 (order
 //     by, including the m.id DESC tiebreaker)
 //   - src/Repository/Mail/Message/MessageJmapRepository.php:52-127 (window,
@@ -298,10 +299,22 @@ func filterCondition(node map[string]json.RawMessage, p *placeholders) (string, 
 	return "(" + strings.Join(parts, " AND ") + ")", nil
 }
 
-// filterProperty compiles one condition. Only "text" is ported in this slice;
-// every other condition is refused rather than dropped, because a filter that
-// is quietly ignored returns too many Emails and a client cannot tell
+// filterProperty compiles one condition, or refuses it. A condition the port
+// cannot honour is refused rather than dropped, because a filter that is
+// quietly ignored returns too many Emails and a client cannot tell
 // (EmailFilterCompiler.php:127-173).
+//
+// Every column named here is one the frozen schema has:
+//
+//   - inMailbox reads message_location, the table this port files a message
+//     into, with message.mailbox_id as the arrival fallback for a row the
+//     importer wrote without a location (folder_membership.go:14-22). PHP
+//     reads message_label there instead, and the two agree because
+//     LabelChangePropagator keeps them in step.
+//   - hasKeyword reads the two keyword columns and the flags mirror, the same
+//     split Email/set writes (EmailFilterCompiler.php:509-551).
+//   - from, to, subject and body are ILIKE, as in the reference
+//     (EmailFilterCompiler.php:592-606, :725-734).
 func filterProperty(property string, value json.RawMessage, p *placeholders) (string, error) {
 	switch property {
 	case "text":
@@ -315,12 +328,187 @@ func filterProperty(property string, value json.RawMessage, p *placeholders) (st
 		}
 
 		return "m.search_vector @@ websearch_to_tsquery('english', " + p.bind(text) + ")", nil
+	case "inMailbox":
+		mailboxID, ok := intish(value)
+		if !ok {
+			return "", &QueryError{Code: CodeInvalidArguments, Message: `"inMailbox" must be a Mailbox id.`}
+		}
+
+		name := p.bind(mailboxID)
+		return fmt.Sprintf(`((EXISTS (SELECT 1 FROM message_location ml WHERE ml.message_id = m.id AND ml.mailbox_id = %[1]s)) OR (m.mailbox_id = %[1]s AND NOT EXISTS (SELECT 1 FROM message_location ml2 WHERE ml2.message_id = m.id)))`, name), nil
+	case "hasKeyword":
+		return keywordSQL("hasKeyword", value, true, p)
+	case "notKeyword":
+		return keywordSQL("notKeyword", value, false, p)
+	case "before":
+		return dateBoundSQL("before", "<", value, p)
+	case "after":
+		return dateBoundSQL("after", ">=", value, p)
+	case "minSize":
+		return sizeBoundSQL("minSize", ">=", value, p)
+	case "maxSize":
+		return sizeBoundSQL("maxSize", "<", value, p)
+	case "from":
+		// The sender's address or the name they chose: a client searching for
+		// "alice" means both (EmailFilterCompiler.php:592-606).
+		return likeSQL("Text", value, p, "m.from_address", "m.from_name")
+	case "subject":
+		return likeSQL("Text", value, p, "m.subject")
+	case "body":
+		// Both: an HTML-only message's words are in body_html_text (#477).
+		return likeSQL("Text", value, p, "m.body_text", "m.body_html_text")
+	case "to":
+		return likeSQL("Address", value, p, "m.to_addresses::text")
+	case "cc":
+		return likeSQL("Address", value, p, "m.cc_addresses::text")
+	case "bcc":
+		return likeSQL("Address", value, p, "m.bcc_addresses::text")
 	default:
 		return "", &QueryError{
 			Code:    CodeUnsupportedFilter,
 			Message: `Filter condition "` + property + `" is not supported.`,
 		}
 	}
+}
+
+// keywordColumns are the keywords the frozen schema gives a timestamp of their
+// own (EmailFilterCompiler.php:32-35).
+var keywordColumns = map[string]string{
+	"$seen":    "m.seen_at",
+	"$flagged": "m.starred_at",
+}
+
+// keywordFlags are the keywords the flags mirror holds, spelled as the IMAP
+// server sends them (src/Domain/Enum/Mail/MessageFlag.php). Each value is a
+// JSON array of one flag, which is what the containment test binds.
+var keywordFlags = map[string]string{
+	"$draft":    `["\\Draft"]`,
+	"$answered": `["\\Answered"]`,
+}
+
+// keywordSQL compiles hasKeyword and notKeyword. A keyword the port cannot
+// answer is unsupportedFilter: the client asked for a condition this server has
+// no column for, which is not the same as a bad value.
+func keywordSQL(property string, value json.RawMessage, present bool, p *placeholders) (string, error) {
+	var keyword string
+	if isNullish(value) || json.Unmarshal(value, &keyword) != nil || keyword == "" {
+		return "", &QueryError{Code: CodeInvalidArguments, Message: `"` + property + `" must be a non-empty string.`}
+	}
+
+	if column, ok := keywordColumns[keyword]; ok {
+		if present {
+			return column + " IS NOT NULL", nil
+		}
+		return column + " IS NULL", nil
+	}
+
+	flags, ok := keywordFlags[keyword]
+	if !ok {
+		return "", &QueryError{Code: CodeUnsupportedFilter, Message: `Keyword "` + keyword + `" is not supported.`}
+	}
+
+	// Bound as text rather than built into the statement: the keyword comes
+	// from the client, and the cast is what makes it a jsonb containment.
+	containment := "m.flags::jsonb @> " + p.bind(flags) + "::jsonb"
+	if present {
+		return containment, nil
+	}
+	return "NOT " + containment, nil
+}
+
+// dateBoundSQL compiles before and after over received_at, which is the column
+// the reference compares (EmailFilterCompiler.php:478-493). A UTCDate is
+// RFC 3339, and a bare date is the same thing at midnight.
+func dateBoundSQL(property, comparison string, value json.RawMessage, p *placeholders) (string, error) {
+	var text string
+	if isNullish(value) || json.Unmarshal(value, &text) != nil {
+		return "", &QueryError{Code: CodeInvalidArguments, Message: `Date filters must be UTCDate strings.`}
+	}
+
+	when, ok := parseUTCDate(text)
+	if !ok {
+		return "", &QueryError{Code: CodeInvalidArguments, Message: `"` + text + `" is not a valid UTCDate.`}
+	}
+
+	return "m.received_at " + comparison + " " + p.bind(when), nil
+}
+
+// dateLayouts are the UTCDate spellings this port accepts: the RFC 8621 form
+// with and without fractional seconds, and a bare date, which is what a client
+// sends for "before today".
+var dateLayouts = []string{time.RFC3339, "2006-01-02T15:04:05.999999999Z07:00", "2006-01-02"}
+
+// parseUTCDate reads a UTCDate and normalises it to UTC.
+func parseUTCDate(text string) (time.Time, bool) {
+	for _, layout := range dateLayouts {
+		if parsed, err := time.Parse(layout, text); err == nil {
+			return parsed.UTC(), true
+		}
+	}
+	return time.Time{}, false
+}
+
+// sizeBoundSQL compiles minSize and maxSize. The value must be an integer
+// literal, as PHP's is_int() requires (EmailFilterCompiler.php:498-507).
+func sizeBoundSQL(property, comparison string, value json.RawMessage, p *placeholders) (string, error) {
+	var size int
+	if isNullish(value) || json.Unmarshal(value, &size) != nil {
+		return "", &QueryError{Code: CodeInvalidArguments, Message: `Size filters must be integers.`}
+	}
+
+	return "m.size " + comparison + " " + p.bind(size), nil
+}
+
+// likeSQL compiles a case-insensitive contains over one or more columns, which
+// is what the reference does for every text condition. The needle is escaped so
+// a client searching for "50%" does not match every row.
+func likeSQL(kind string, value json.RawMessage, p *placeholders, columns ...string) (string, error) {
+	var text string
+	if isNullish(value) || json.Unmarshal(value, &text) != nil || text == "" {
+		return "", &QueryError{Code: CodeInvalidArguments, Message: kind + " filters must be non-empty strings."}
+	}
+
+	name := p.bind("%" + escapeLike(text) + "%")
+	parts := make([]string, 0, len(columns))
+	for _, column := range columns {
+		parts = append(parts, column+" ILIKE "+name)
+	}
+
+	return "(" + strings.Join(parts, " OR ") + ")", nil
+}
+
+// escapeLike makes a search term literal: the three characters LIKE reads as
+// wildcards are escaped with the default escape character, the backslash
+// (EmailFilterCompiler.php:736-739).
+func escapeLike(value string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(value)
+}
+
+// intish reads a JMAP id, which a client sends as a string, and a JSON integer,
+// which a hand-written request may send instead (EmailFilterCompiler.php:741-752).
+func intish(raw json.RawMessage) (int32, bool) {
+	if isNullish(raw) {
+		return 0, false
+	}
+
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		number, err := strconv.ParseInt(text, 10, 32)
+		if err != nil {
+			return 0, false
+		}
+		return int32(number), true
+	}
+
+	var number json.Number
+	if json.Unmarshal(raw, &number) != nil {
+		return 0, false
+	}
+	value, err := strconv.ParseInt(number.String(), 10, 32)
+	if err != nil {
+		return 0, false
+	}
+	return int32(value), true
 }
 
 // sortable maps a JMAP sort property to its SQL expression
