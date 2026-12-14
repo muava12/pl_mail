@@ -3,34 +3,26 @@
 #
 # Usage: server/scripts/resume-check.sh
 #
-# Starts the disposable database, applies the frozen schema, creates a mailbox,
-# runs `plmail import` and kills it with SIGKILL in the middle of a page, then
-# runs it again. The ledger must show a partial floor after the kill and a clean
-# zero after the resume, and every message must be stored.
+# Starts a database that belongs to this run (lib-stack.sh: own compose project,
+# own port and its own schema), creates a mailbox, runs `plmail import` and
+# kills it with SIGKILL in the middle of a page, then runs it again. The ledger
+# must show a partial floor after the kill and a clean zero after the resume,
+# and every message must be stored. The shared playground stack on 54329 is
+# never touched (#55, #66).
 set -euo pipefail
 
-cd "$(dirname "$0")/../.."
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$ROOT"
 
-COMPOSE=(docker compose -f compose.go-port.yaml)
-DSN="postgres://app:app@127.0.0.1:54329/app?sslmode=disable"
+# shellcheck source=server/scripts/lib-stack.sh
+source "$ROOT/server/scripts/lib-stack.sh"
+
 BIN="$(mktemp -d)/plmail"
 MESSAGES=20
 PAGE=5
 
-wait_for_db() {
-  # pg_isready can answer before the server accepts queries; retry a real query.
-  for _ in $(seq 1 60); do
-    if "${COMPOSE[@]}" exec -T db psql -U app -d app -tAc 'SELECT 1' >/dev/null 2>&1; then
-      return 0
-    fi
-    sleep 1
-  done
-  printf 'database did not accept queries in 60s\n' >&2
-  return 1
-}
-
 cleanup() {
-  "${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
+  stack_stop
   rm -rf "$(dirname "$BIN")"
 }
 trap cleanup EXIT
@@ -38,11 +30,9 @@ trap cleanup EXIT
 psql_db() { "${COMPOSE[@]}" exec -T db psql -U app -d app -tAc "$1" | tr -d '[:space:]'; }
 
 printf '== starting db ==\n'
-"${COMPOSE[@]}" up -d db
-wait_for_db
-
-printf '== applying frozen schema ==\n'
-"${COMPOSE[@]}" exec -T db psql -U app -d app -v ON_ERROR_STOP=1 -q < server/db/schema.sql > /dev/null
+stack_start "$ROOT"
+DSN="$STACK_DSN"
+printf '   compose project %s on port %s, %s tables\n' "$STACK_PROJECT" "$STACK_PORT" "${STACK_TABLES:-0}"
 
 printf '== creating mailbox ==\n'
 "${COMPOSE[@]}" exec -T db psql -U app -d app -q -v ON_ERROR_STOP=1 <<'SQL' > /dev/null

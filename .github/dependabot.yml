@@ -39,6 +39,37 @@ updates:
                   - '@playwright/*'
                   - 'playwright'
 
+    # The Go server is the half of this repository that ships as a binary: it
+    # parses IMAP, MIME and JMAP, so its module cache is as much an attack
+    # surface as composer's. Nothing watched it until now.
+    #
+    # Grouped and weekly for the same reason as composer: minor and patch
+    # updates arrive as one pull request that is worth reading, and majors get
+    # one of their own.
+    - package-ecosystem: gomod
+      directory: /server
+      schedule:
+          interval: weekly
+      open-pull-requests-limit: 3
+      groups:
+          minor-and-patch:
+              update-types:
+                  - minor
+                  - patch
+
+    # The React port's own tree (web/), separate from the root package.json that
+    # builds the PHP app's assets.
+    - package-ecosystem: npm
+      directory: /web
+      schedule:
+          interval: weekly
+      open-pull-requests-limit: 3
+      groups:
+          minor-and-patch:
+              update-types:
+                  - minor
+                  - patch
+
     # The build publishes the image users actually run, so a stale or
     # vulnerable action here reaches further than a stale library.
     - package-ecosystem: github-actions

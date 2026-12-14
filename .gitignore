@@ -70,6 +70,13 @@ todo.md
 # Go port worktrees
 .worktrees/
 
+# The operator's real environment file for deploy/compose.yaml. deploy/README.md
+# tells them to write the host's DATABASE_URL into it, so the name has to be
+# ignored: a committed one would carry a real DSN, and a tracked file that every
+# deploy rewrites turns `git status` dirty on every host. The committed shape is
+# deploy/.env.example, which holds empty values.
+/deploy/.env
+
 # Go port: React build output and deps are generated, not committed.
 web/node_modules/
 web/dist/

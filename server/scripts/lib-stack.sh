@@ -13,6 +13,9 @@
 #   stack_start "$ROOT"      # sets COMPOSE, STACK_PROJECT, STACK_PORT, STACK_DSN
 #   stack_psql 'SELECT 1'    # one query against this run's database
 #   trap stack_stop EXIT     # removes this run's container and volume only
+#
+# A caller that builds the schema itself takes stack_open and stack_wait
+# instead of stack_start, and gets an empty database.
 
 # stack_free_port asks the kernel for a port nobody holds. There is a small
 # window before compose binds it; stack_start retries on a fresh port when it
@@ -38,7 +41,11 @@ stack_project() {
   printf '%s' "$name"
 }
 
-stack_start() {
+# stack_open gives this run a compose project and a host port of its own, and
+# starts `db` on it. It applies no schema: a caller that migrates the database
+# itself (make-schema.sh) needs it empty. Sets COMPOSE, STACK_PROJECT,
+# STACK_FILE, STACK_PORT and STACK_DSN.
+stack_open() {
   local root="$1"
   STACK_PROJECT="$(stack_project "${PLMAIL_STACK_PROJECT:-plmail-check-$$-$(date +%s%N)}")" || return 1
   STACK_FILE="$root/compose.go-port.yaml"
@@ -58,17 +65,27 @@ stack_start() {
     fi
   done
   STACK_DSN="postgres://app:app@127.0.0.1:${STACK_PORT}/app?sslmode=disable"
+}
 
+# stack_wait returns once this run's database accepts a real query.
+stack_wait() {
   local _
   for _ in $(seq 1 90); do
     if "${COMPOSE[@]}" exec -T db psql -U app -d app -tAc 'SELECT 1' >/dev/null 2>&1; then
-      stack_apply_schema "$root"
       return 0
     fi
     sleep 1
   done
   printf 'database on port %s did not accept queries in 90s\n' "$STACK_PORT" >&2
   return 1
+}
+
+# stack_start is a database of this run's own, with the frozen DDL in place.
+stack_start() {
+  local root="$1"
+  stack_open "$root" || return 1
+  stack_wait || return 1
+  stack_apply_schema "$root"
 }
 
 # stack_apply_schema loads the frozen DDL into a database that has none. The Go
