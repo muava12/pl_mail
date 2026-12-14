@@ -106,6 +106,14 @@ func LoadLocation(name string) *time.Location {
 	return loc
 }
 
+// WallStart is the wall clock the stored instant reads as in the event's own zone.
+//
+// The columns hold the INSTANT and the zone beside it, which is what the reference
+// stores (CalendarEvent.php:41-45): 09:00 in Berlin is 07:00 in the column, and the
+// zone is what turns it back. An event with no zone is floating and reads as UTC,
+// which is the same rule an all-day event's midnight follows.
+func (e Event) WallStart() time.Time { return e.StartsAt.In(e.Zone()) }
+
 // Instant reads a wall clock in the event's zone.
 func (e Event) Instant(wall time.Time) time.Time {
 	return time.Date(wall.Year(), wall.Month(), wall.Day(), wall.Hour(), wall.Minute(), wall.Second(), 0, e.Zone())
@@ -164,13 +172,18 @@ func (e Event) JSCalendar() map[string]any {
 		obj["privacy"] = e.Privacy
 	}
 
+	// The wire carries the wall clock the zone belongs to, never the instant: a
+	// client that read 07:00 with a Europe/Berlin beside it would draw the meeting
+	// two hours early.
+	wall := e.WallStart()
+
 	if e.AllDay {
-		obj["start"] = e.StartsAt.Format(dateFormat)
+		obj["start"] = wall.Format(dateFormat)
 		obj["showWithoutTime"] = true
 		obj["duration"] = formatDuration(e.Duration(), true)
 		delete(obj, "timeZone")
 	} else {
-		obj["start"] = e.StartsAt.Format(localFormat)
+		obj["start"] = wall.Format(localFormat)
 		obj["duration"] = formatDuration(e.Duration(), false)
 		if e.TimeZone != "" {
 			obj["timeZone"] = e.TimeZone

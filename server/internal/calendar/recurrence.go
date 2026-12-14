@@ -63,16 +63,21 @@ func Expand(e Event, from, to time.Time) []Occurrence {
 		length = 0
 	}
 
+	// The columns hold the instant; every time this function produces is a wall
+	// clock in the event's zone, which is what a recurrence rule steps through and
+	// what the month draws (Event.WallStart).
+	wallStart := e.WallStart()
+
 	if !e.Recurring || len(e.Rules) == 0 {
-		end := e.StartsAt.Add(length)
-		if !overlaps(e.Instant(e.StartsAt), e.Instant(end), from, to) {
+		end := wallStart.Add(length)
+		if !overlaps(e.Instant(wallStart), e.Instant(end), from, to) {
 			return nil
 		}
 		return []Occurrence{{
 			EventID:      e.ID,
 			CalendarID:   e.CalendarID,
-			RecurrenceID: e.StartsAt,
-			Start:        e.StartsAt,
+			RecurrenceID: wallStart,
+			Start:        wallStart,
 			End:          end,
 		}}
 	}
@@ -96,7 +101,7 @@ func Expand(e Event, from, to time.Time) []Occurrence {
 			}
 		}
 
-		rule.each(e.StartsAt, ruleStop, func(wall time.Time) bool {
+		rule.each(wallStart, ruleStop, func(wall time.Time) bool {
 			id := wall.Format(localFormat)
 			if seen[id] {
 				return true
@@ -169,8 +174,10 @@ func SortOccurrences(occ []Occurrence) {
 // expansion.
 //
 // The frozen table holds what a rule cannot express: one instance moved, or one
-// instance cancelled. A row is matched by recurrence_id, which is the same wall
-// clock the expansion generated, so a match is an identity, not a guess.
+// instance cancelled. A row's recurrence_id is an INSTANT, like every timestamp in
+// this family (RecurrenceMaterialiser.php:289-290 stores it in UTC), so it is read
+// back in the event's zone and matched against the wall clock the expansion
+// generated: same instant, so the match is an identity and not a guess.
 // A row the expansion did not reach is kept only when it is an override that
 // still lands inside the window: an instance moved out of the rule's own shape is
 // still on the user's month.
@@ -180,23 +187,25 @@ func ApplyRows(occ []Occurrence, rows []Occurrence, e Event, from, to time.Time)
 		index[item.RecurrenceID.Format(localFormat)] = i
 	}
 
+	zone := e.Zone()
 	for _, row := range rows {
-		key := row.RecurrenceID.Format(localFormat)
+		key := row.RecurrenceID.In(zone).Format(localFormat)
 		if i, ok := index[key]; ok {
 			occ[i].Cancelled = row.Cancelled
 			occ[i].IsOverride = row.IsOverride
 			if row.IsOverride {
-				occ[i].Start = row.Start
-				occ[i].End = row.End
+				occ[i].Start = row.Start.In(zone)
+				occ[i].End = row.End.In(zone)
 			}
 			continue
 		}
 		if !row.IsOverride || row.Cancelled {
 			continue
 		}
-		if !overlaps(e.Instant(row.Start), e.Instant(row.End), from, to) {
+		if !overlaps(row.Start, row.End, from, to) {
 			continue
 		}
+		row.Start, row.End = row.Start.In(zone), row.End.In(zone)
 		occ = append(occ, row)
 	}
 

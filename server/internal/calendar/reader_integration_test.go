@@ -215,7 +215,10 @@ func TestStoredOccurrenceRowsOverrideTheExpansion(t *testing.T) {
 	userID, _, calendarID := fixture(t, pool)
 	reader := NewReader(st)
 
-	start := time.Date(2026, time.March, 2, 9, 0, 0, 0, time.UTC)
+	// The column holds the instant and the zone beside it: 09:00 in Berlin on
+	// 2 March is 08:00 UTC. The override rows hold instants for the same reason
+	// (RecurrenceMaterialiser.php:289-290 stores the recurrence id in UTC).
+	start := time.Date(2026, time.March, 2, 8, 0, 0, 0, time.UTC)
 	series := insertEvent(t, pool, userID, calendarID, seedEvent{
 		uid: "exceptions@plmail.test", title: "Review",
 		start: start, end: start.Add(time.Hour), zone: "Europe/Berlin",
@@ -254,7 +257,8 @@ func TestStoredOccurrenceRowsOverrideTheExpansion(t *testing.T) {
 	if len(instances) != 2 {
 		t.Fatalf("%d instances, want 2: %+v", len(instances), instances)
 	}
-	// The row stores wall clock, so the moved instance reads 11:00 in its zone.
+	// The row stores instants, so the moved instance reads 11:00 in its zone (10:00
+	// UTC, +1 for CET).
 	if got := instances[1].Occurrence.Start.Format(localFormat); got != "2026-03-09T11:00:00" {
 		t.Errorf("the moved instance starts at %s, want the override's 11:00", got)
 	}

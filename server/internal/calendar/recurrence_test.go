@@ -265,7 +265,9 @@ func TestApplyRowsAddsMovedInstanceOnlyInsideWindow(t *testing.T) {
 // The wall clock stays put across a DST change: a 09:00 weekly standup is 09:00 in
 // March and 09:00 in April, even though the zone's offset changes in between.
 func TestExpandHoldsWallClockAcrossDST(t *testing.T) {
-	start := time.Date(2026, time.March, 23, 9, 0, 0, 0, time.UTC)
+	// The column holds the instant, so a 09:00 Berlin start on 23 March (CET) is
+	// 08:00 in UTC. The zone beside it is what makes it 09:00 on the wire.
+	start := time.Date(2026, time.March, 23, 8, 0, 0, 0, time.UTC)
 	e := event(start, time.Hour, RecurrenceRule{Frequency: "weekly", Count: 3})
 	e.TimeZone = "Europe/Berlin"
 
