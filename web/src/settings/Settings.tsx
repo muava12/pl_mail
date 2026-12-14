@@ -24,6 +24,7 @@ import { Navigate, useLocation } from 'react-router-dom'
 import { AppPasswords } from '../ui/AppPasswords'
 import { Icons } from '../ui/icons'
 import { Accounts } from './Accounts'
+import { Aliases } from './Aliases'
 import { Ai } from './Ai'
 import { Appearance } from './Appearance'
 import { ComingSoon } from './ComingSoon'
@@ -45,6 +46,7 @@ import './settings.css'
 const LIVE: Record<string, () => React.ReactNode> = {
   profile: Profile,
   accounts: Accounts,
+  aliases: Aliases,
   ai: Ai,
   filters: Filters,
   vacation: Vacation,

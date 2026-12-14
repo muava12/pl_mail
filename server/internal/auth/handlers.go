@@ -44,6 +44,12 @@ type Console interface {
 	UpdateAccount(ctx context.Context, userID, id int32, in AccountInput) (AccountSettings, error)
 	DeleteAccount(ctx context.Context, userID, id int32) error
 	CheckAccount(ctx context.Context, userID, accountID int32, in AccountInput) (CheckResult, error)
+	// The list's own controls (#206): its order, the account new mail is sent
+	// from, the row menus, and the addresses the Aliases subpage lists.
+	ReorderAccounts(ctx context.Context, userID int32, ids []int32) error
+	SetPrimaryAccount(ctx context.Context, userID, id int32) (AccountSettings, error)
+	SavePreferences(ctx context.Context, userID, id int32, in AccountPreferences) (AccountSettings, error)
+	Aliases(ctx context.Context, userID int32) ([]Alias, error)
 }
 
 // Handler serves the browser's auth and app-password routes. The JMAP surface
@@ -110,6 +116,13 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/accounts/{id}", h.updateAccount)
 	mux.HandleFunc("DELETE /api/accounts/{id}", h.deleteAccount)
 	mux.HandleFunc("POST /api/accounts/check", h.checkAccount)
+	// The list's own controls (#206): the order it was dragged into, the account
+	// new mail is sent from, the row menus (colour, interval, services), and the
+	// addresses the Aliases subpage lists.
+	mux.HandleFunc("POST /api/accounts/reorder", h.reorderAccounts)
+	mux.HandleFunc("POST /api/accounts/{id}/primary", h.setPrimaryAccount)
+	mux.HandleFunc("PUT /api/accounts/{id}/preferences", h.saveAccountPreferences)
+	mux.HandleFunc("GET /api/accounts/aliases", h.listAliases)
 }
 
 // --- payloads ---
@@ -148,17 +161,42 @@ type accountServerPayload struct {
 // accountPayload is one row of the list. `primary` says which account the rest of
 // the app reads as the person's own.
 type accountPayload struct {
-	ID      int32                `json:"id"`
-	Label   string               `json:"label"`
-	Email   string               `json:"email"`
-	Primary bool                 `json:"primary"`
-	IMAP    accountServerPayload `json:"imap"`
-	SMTP    accountServerPayload `json:"smtp"`
+	ID          int32                `json:"id"`
+	Label       string               `json:"label"`
+	Nickname    string               `json:"nickname,omitempty"`
+	Email       string               `json:"email"`
+	Primary     bool                 `json:"primary"`
+	SortOrder   int                  `json:"sortOrder"`
+	AuthType    string               `json:"authType"`
+	OAuthName   string               `json:"oauthProvider,omitempty"`
+	Protocol    string               `json:"protocol"`
+	ColorIndex  int                  `json:"colorIndex"`
+	CustomColor string               `json:"customColor,omitempty"`
+	Interval    int                  `json:"syncIntervalMinutes"`
+	Services    accountFlagsPayload  `json:"services"`
+	IMAP        accountServerPayload `json:"imap"`
+	SMTP        accountServerPayload `json:"smtp"`
+}
+
+// accountFlagsPayload is what the account is switched on for, in the words the
+// row's services menu and its status dot read.
+type accountFlagsPayload struct {
+	Receive  bool `json:"receive"`
+	Send     bool `json:"send"`
+	Calendar bool `json:"calendar"`
+	Contacts bool `json:"contacts"`
+	Tasks    bool `json:"tasks"`
 }
 
 func toAccountPayload(a AccountSettings) accountPayload {
 	return accountPayload{
-		ID: a.ID, Label: a.Label, Email: a.Email, Primary: a.IsPrimary,
+		ID: a.ID, Label: a.Label, Nickname: a.Nickname, Email: a.Email, Primary: a.IsPrimary,
+		SortOrder: a.SortOrder, AuthType: a.AuthType, OAuthName: a.OAuthName, Protocol: a.Protocol,
+		ColorIndex: a.ColorIndex, CustomColor: a.CustomColor, Interval: a.Interval,
+		Services: accountFlagsPayload{
+			Receive: a.Flags.Receive, Send: a.Flags.Send, Calendar: a.Flags.Calendar,
+			Contacts: a.Flags.Contacts, Tasks: a.Flags.Tasks,
+		},
 		IMAP: accountServerPayload(a.IMAP),
 		SMTP: accountServerPayload(a.SMTP),
 	}
@@ -710,6 +748,126 @@ func (h *Handler) checkAccount(w http.ResponseWriter, r *http.Request) {
 		IMAP: checkOutcomePayload(result.IMAP),
 		SMTP: checkOutcomePayload(result.SMTP),
 	})
+}
+
+// reorderAccounts is the list's drag, and the two buttons that do the same thing
+// from a keyboard (#206). The body is the accounts in the order they now read;
+// nothing else about them changes.
+func (h *Handler) reorderAccounts(w http.ResponseWriter, r *http.Request) {
+	user, ok := h.requireUser(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		IDs []int32 `json:"ids"`
+	}
+	if !h.decode(w, r, &body) {
+		return
+	}
+	if err := h.svc.ReorderAccounts(r.Context(), user.ID, body.IDs); err != nil {
+		h.accountError(w, "reorder accounts", err)
+		return
+	}
+	h.listAccounts(w, r)
+}
+
+// setPrimaryAccount makes one account the one new mail is sent from (#206). The
+// badge follows this flag and never the position in the list, which is the bug the
+// reference's own comment describes: dragging a row used to change the From
+// address.
+func (h *Handler) setPrimaryAccount(w http.ResponseWriter, r *http.Request) {
+	user, ok := h.requireUser(w, r)
+	if !ok {
+		return
+	}
+	id, ok := h.accountID(w, r)
+	if !ok {
+		return
+	}
+	account, err := h.svc.SetPrimaryAccount(r.Context(), user.ID, id)
+	if err != nil {
+		h.accountError(w, "set the primary account", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"account": toAccountPayload(account)})
+}
+
+// accountPreferencesForm is the row menus' body (#206): the colour menu, the
+// interval menu, the services menu, or several at once. Every field is a pointer,
+// so a menu that was not used is a field that was not sent.
+type accountPreferencesForm struct {
+	ColorIndex  *int    `json:"colorIndex"`
+	CustomColor *string `json:"customColor"`
+	Interval    *int    `json:"syncIntervalMinutes"`
+	Services    *struct {
+		Receive  bool `json:"receive"`
+		Send     bool `json:"send"`
+		Calendar bool `json:"calendar"`
+		Contacts bool `json:"contacts"`
+		Tasks    bool `json:"tasks"`
+	} `json:"services"`
+}
+
+// saveAccountPreferences writes the row menus. It answers the account as it now
+// reads, so the row repaints from one answer rather than from what it hoped.
+func (h *Handler) saveAccountPreferences(w http.ResponseWriter, r *http.Request) {
+	user, ok := h.requireUser(w, r)
+	if !ok {
+		return
+	}
+	id, ok := h.accountID(w, r)
+	if !ok {
+		return
+	}
+	var body accountPreferencesForm
+	if !h.decode(w, r, &body) {
+		return
+	}
+	in := AccountPreferences{ColorIndex: body.ColorIndex, CustomColor: body.CustomColor, Interval: body.Interval}
+	if body.Services != nil {
+		in.Flags = &AccountFlags{
+			Receive: body.Services.Receive, Send: body.Services.Send, Calendar: body.Services.Calendar,
+			Contacts: body.Services.Contacts, Tasks: body.Services.Tasks,
+		}
+	}
+	account, err := h.svc.SavePreferences(r.Context(), user.ID, id, in)
+	if err != nil {
+		h.accountError(w, "save the account's preferences", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"account": toAccountPayload(account)})
+}
+
+// aliasPayload is one row of the Aliases subpage.
+type aliasPayload struct {
+	ID        int32  `json:"id"`
+	AccountID int32  `json:"accountId"`
+	Address   string `json:"address"`
+	Name      string `json:"name,omitempty"`
+	Status    string `json:"status"`
+}
+
+// listAliases is the Aliases subpage under Mail accounts (#206): every address the
+// person's accounts answer as. The reference's page also adds, enables and removes
+// them; this server has the read, so the page lists and says what it cannot do yet.
+func (h *Handler) listAliases(w http.ResponseWriter, r *http.Request) {
+	user, ok := h.requireUser(w, r)
+	if !ok {
+		return
+	}
+	aliases, err := h.svc.Aliases(r.Context(), user.ID)
+	if err != nil {
+		h.serverError(w, "list the aliases", err)
+		return
+	}
+	out := make([]aliasPayload, 0, len(aliases))
+	for _, alias := range aliases {
+		out = append(out, aliasPayload{
+			ID: alias.ID, AccountID: alias.AccountID, Address: alias.Address,
+			Name: alias.Name, Status: alias.Status,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"aliases": out})
 }
 
 // accountID reads the {id} of an account route. The path value is a number or the

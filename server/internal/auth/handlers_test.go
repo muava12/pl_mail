@@ -32,6 +32,14 @@ type fakeConsole struct {
 	removes    int
 	lastInput  *AccountInput
 
+	// The list's own controls (#206): the order a drag wrote, the account made
+	// primary, and the menus' last body.
+	reordered     []int32
+	primaryID     int32
+	preferences   *AccountPreferences
+	preferencesID int32
+	aliases       []Alias
+
 	// twoFactorCode is the code the fake accepts. Empty means the account has no
 	// second factor; set, and every login needs that code.
 	twoFactorCode string
@@ -236,6 +244,29 @@ func (f *fakeConsole) CheckAccount(_ context.Context, _ int32, id int32, in Acco
 		return *f.check, nil
 	}
 	return CheckResult{IMAP: CheckOutcome{OK: true}, SMTP: CheckOutcome{OK: true}}, nil
+}
+
+// The list's own controls (#206). The fake answers what the route needs to keep
+// its shape: an order written, a primary flag moved, and the addresses the
+// Aliases subpage reads.
+func (f *fakeConsole) ReorderAccounts(_ context.Context, _ int32, ids []int32) error {
+	f.reordered = ids
+	return nil
+}
+
+func (f *fakeConsole) SetPrimaryAccount(_ context.Context, _ int32, id int32) (AccountSettings, error) {
+	f.primaryID = id
+	return AccountSettings{ID: id, IsPrimary: true, Flags: AccountFlags{Send: true}}, nil
+}
+
+func (f *fakeConsole) SavePreferences(_ context.Context, _ int32, id int32, in AccountPreferences) (AccountSettings, error) {
+	f.preferences = &in
+	f.preferencesID = id
+	return AccountSettings{ID: id}, nil
+}
+
+func (f *fakeConsole) Aliases(_ context.Context, _ int32) ([]Alias, error) {
+	return f.aliases, nil
 }
 
 func testHandler(t *testing.T) (*Handler, *fakeConsole) {

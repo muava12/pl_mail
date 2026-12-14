@@ -15,6 +15,7 @@ import test from 'node:test'
 
 import {
   ACCOUNT_MESSAGES,
+  EMPTY_FIELD_MESSAGE,
   CUSTOM,
   CUSTOM_NAME,
   PRESETS,
@@ -26,6 +27,7 @@ import {
   presetGroups,
   tlsForSubmissionPort,
   tlsLabel,
+  screenIssues,
   validateAccount,
 } from './accounts.ts'
 
@@ -39,6 +41,7 @@ function blankAccount() {
   return {
     label: '',
     email: '',
+    incomingProtocol: 'imap',
     imapHost: '',
     imapPort: 993,
     imapEncryption: 'ssl',
@@ -49,6 +52,14 @@ function blankAccount() {
     smtpEncryption: 'starttls',
     smtpUsername: '',
     smtpPassword: '',
+    receiving: true,
+    sending: true,
+    calendar: true,
+    contacts: true,
+    tasks: false,
+    labelsAsKeywords: 'local',
+    gmailCollectedBy: 0,
+    separateSending: false,
   }
 }
 
@@ -113,10 +124,10 @@ test('the named providers are all there, once each, with their own servers', () 
   assert.equal(presetFor('yahoo').smtp.tls, 'ssl')
 })
 
-// The dropdown is Custom first, then the providers grouped, which is the shape the
-// reference's ChoiceType is read out as.
-test('the dropdown offers Custom and then every provider exactly once', () => {
-  assert.equal(CUSTOM_NAME, 'Custom')
+// The dropdown opens on the reference's own placeholder, then the providers
+// grouped, which is the shape the reference's ChoiceType is read out as (#206).
+test('the dropdown offers the placeholder and then every provider exactly once', () => {
+  assert.equal(CUSTOM_NAME, 'Choose a provider…')
   assert.equal(presetFor(CUSTOM), null, 'Custom is not a row in the table')
 
   const offered = presetGroups().flatMap((group) => group.presets.map((preset) => preset.key))
@@ -167,6 +178,8 @@ test('every refusal is the sentence the Go route answers', () => {
     smtpPort: 'The outgoing port must be a number between 1 and 65535.',
     imapEncryption: 'The incoming TLS mode must be SSL/TLS, STARTTLS or None.',
     smtpEncryption: 'The outgoing TLS mode must be SSL/TLS, STARTTLS or None.',
+    incomingProtocol:
+      'This server reads incoming mail over IMAP only. POP3 and JMAP accounts are not supported yet.',
   }
   assert.deepEqual(ACCOUNT_MESSAGES, expected)
 
@@ -209,4 +222,29 @@ test('a transport is named in the words of the dropdown', () => {
   assert.equal(tlsLabel('starttls'), 'STARTTLS')
   assert.equal(tlsLabel('none'), 'None')
   assert.equal(tlsLabel(''), 'SSL / TLS')
+})
+
+
+// What the screen shows under a refused field (#206). A field left empty gets the
+// browser's own sentence, which is what the reference's form shows because its
+// inputs carry `required`; a value the route refuses keeps the route's words.
+test('an empty field gets the browser sentence, a wrong value the route sentence', () => {
+  const empty = screenIssues(blankAccount())
+  assert.equal(EMPTY_FIELD_MESSAGE, 'Please fill out this field.')
+  assert.deepEqual(empty, {
+    email: EMPTY_FIELD_MESSAGE,
+    imapHost: EMPTY_FIELD_MESSAGE,
+    imapUsername: EMPTY_FIELD_MESSAGE,
+    smtpHost: EMPTY_FIELD_MESSAGE,
+  })
+
+  const wrong = screenIssues({
+    ...blankAccount(),
+    email: 'owner@example.test',
+    imapHost: 'mail.inbox.lt',
+    imapUsername: 'owner@inbox.lt',
+    smtpHost: 'mail.inbox.lt',
+    smtpPort: 70000,
+  })
+  assert.deepEqual(wrong, { smtpPort: ACCOUNT_MESSAGES.smtpPort })
 })

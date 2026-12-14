@@ -86,6 +86,21 @@ export type AccountServer = {
   hasPassword: boolean
 }
 
+/** What an account is switched on for (#575, #628). */
+/**
+ * One row of the accounts list as the screen reads it. `AccountForm` is the form;
+ * this is the row, and the alias page names an account with the same shape.
+ */
+export type AccountSettings = MailAccount
+
+export type AccountServices = {
+  receive: boolean
+  send: boolean
+  calendar: boolean
+  contacts: boolean
+  tasks: boolean
+}
+
 /**
  * One mail account. `primary` marks the one the rest of the app reads: the inbox,
  * the importer and the calendar all name that row.
@@ -93,8 +108,17 @@ export type AccountServer = {
 export type MailAccount = {
   id: number
   label: string
+  nickname?: string
   email: string
   primary: boolean
+  sortOrder: number
+  authType: string
+  oauthProvider?: string
+  protocol: string
+  colorIndex: number
+  customColor?: string
+  syncIntervalMinutes: number
+  services: AccountServices
   imap: AccountServer
   smtp: AccountServer
 }
@@ -107,6 +131,8 @@ export type MailAccount = {
 export type AccountForm = {
   label: string
   email: string
+  /** Which protocol the incoming half speaks. This server reads IMAP. */
+  incomingProtocol: string
   imapHost: string
   imapPort: number
   /** The transport the incoming half asks for; the server keeps what it is sent. */
@@ -118,6 +144,17 @@ export type AccountForm = {
   smtpEncryption: string
   smtpUsername: string
   smtpPassword: string
+  /** The two switches over each half (#628), and the services beside the mail. */
+  receiving: boolean
+  sending: boolean
+  calendar: boolean
+  contacts: boolean
+  tasks: boolean
+  /** Where labels live, and which account collects a Gmail address. */
+  labelsAsKeywords: string
+  gmailCollectedBy: number
+  /** Whether this person asked for a separate sign-in for sending (#660). */
+  separateSending: boolean
 }
 
 /** A form with the ports and transports every provider answers on. */
@@ -125,6 +162,7 @@ export function blankAccount(): AccountForm {
   return {
     label: '',
     email: '',
+    incomingProtocol: 'imap',
     imapHost: '',
     imapPort: 993,
     imapEncryption: 'ssl',
@@ -135,6 +173,14 @@ export function blankAccount(): AccountForm {
     smtpEncryption: 'starttls',
     smtpUsername: '',
     smtpPassword: '',
+    receiving: true,
+    sending: true,
+    calendar: true,
+    contacts: true,
+    tasks: false,
+    labelsAsKeywords: 'local',
+    gmailCollectedBy: 0,
+    separateSending: false,
   }
 }
 
@@ -143,6 +189,7 @@ export function formOf(account: MailAccount): AccountForm {
   return {
     label: account.label,
     email: account.email,
+    incomingProtocol: account.protocol === '' ? 'imap' : account.protocol,
     imapHost: account.imap.host,
     imapPort: account.imap.port,
     imapEncryption: account.imap.encryption === '' ? 'ssl' : account.imap.encryption,
@@ -153,6 +200,16 @@ export function formOf(account: MailAccount): AccountForm {
     smtpEncryption: account.smtp.encryption === '' ? 'starttls' : account.smtp.encryption,
     smtpUsername: account.smtp.username,
     smtpPassword: '',
+    receiving: account.services.receive,
+    sending: account.services.send,
+    calendar: account.services.calendar,
+    contacts: account.services.contacts,
+    tasks: account.services.tasks,
+    labelsAsKeywords: 'local',
+    gmailCollectedBy: 0,
+    // The fields are shown already when the account has a username of its own:
+    // that is what the reference's expander would have revealed.
+    separateSending: account.smtp.username !== '' && account.smtp.username !== account.imap.username,
   }
 }
 
@@ -186,6 +243,37 @@ export const accountsApi = {
   remove: (id: number) => call<null>(`/api/accounts/${id}`, { method: 'DELETE' }),
 
   check: (id: number, form: AccountForm) => send<CheckResult>('/api/accounts/check', 'POST', { ...form, id }),
+
+  /** The order a drag or the two chevrons wrote (#206). The answer is the list. */
+  reorder: (ids: number[]) => send<{ accounts: MailAccount[] }>('/api/accounts/reorder', 'POST', { ids }),
+
+  /** Make one account the one new mail is sent from. */
+  primary: (id: number) =>
+    send<{ account: MailAccount }>(`/api/accounts/${id}/primary`, 'POST', {}),
+
+  /**
+   * The row's menus: the colour, the check interval, and the services. Only what
+   * the menu touched is sent, so one menu never resets another.
+   */
+  preferences: (
+    id: number,
+    body: { colorIndex?: number; customColor?: string; syncIntervalMinutes?: number; services?: AccountServices },
+  ) => send<{ account: MailAccount }>(`/api/accounts/${id}/preferences`, 'PUT', body),
+
+  /** The Aliases subpage: every address this person's accounts answer as. */
+  aliases: () => call<{ aliases: Alias[] }>('/api/accounts/aliases'),
+}
+
+/**
+ * One address on the Aliases subpage (#206). The reference's page also adds,
+ * disables and removes them; this server has the read.
+ */
+export type Alias = {
+  id: number
+  accountId: number
+  address: string
+  name?: string
+  status: string
 }
 
 /**

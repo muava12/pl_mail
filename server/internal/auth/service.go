@@ -45,6 +45,10 @@ type Source interface {
 	UpdateAccount(ctx context.Context, userID, id int32, in store.AccountWrite) (bool, error)
 	DeleteAccount(ctx context.Context, userID, id int32) error
 	AccountSecrets(ctx context.Context, userID, id int32) (sealedIMAP, sealedSMTP *string, err error)
+	ReorderAccounts(ctx context.Context, userID int32, ids []int32) error
+	SetPrimaryAccount(ctx context.Context, userID, id int32) error
+	SaveAccountPreferences(ctx context.Context, userID, id int32, in store.AccountPreferences) (bool, error)
+	SettingsAliases(ctx context.Context, userID int32) ([]store.AliasRow, error)
 
 	// The second factor on the user row.
 	TwoFactorState(ctx context.Context, userID int32) (store.TwoFactorRow, error)

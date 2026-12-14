@@ -175,9 +175,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     slug: 'aliases',
     area: 'mail_accounts',
     label: 'Aliases',
-    status: 'coming-soon',
-    summary: 'Another address that lands here, and the one you send from.',
-    ticket: 122,
+    status: 'live',
   },
   {
     slug: 'health',

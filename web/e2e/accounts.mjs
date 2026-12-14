@@ -85,28 +85,35 @@ check('OAuth hides the password fields', (await page.locator('[name="imapHost"]'
 const oauthText = (await page.locator('#account-panel-oauth').innerText()).replace(/\s+/g, ' ').trim()
 check('OAuth names Google and Microsoft', oauthText.includes('Google') && oauthText.includes('Microsoft'), oauthText.slice(0, 120))
 
-// No client id and secret are saved on this stack, so Connect must be off with the
-// reason beside it rather than a button that fails at Google.
-const googleRow = page.locator('.account-oauth-row').filter({ hasText: 'Google' }).first()
-const googleText = (await googleRow.innerText()).replace(/\s+/g, ' ').trim()
+check('the OAuth tab says no password is stored', oauthText.includes('no password stored'), oauthText.slice(0, 120))
 check(
-  'Google is unconfigured and says why',
-  googleText.includes('first'),
-  googleText.slice(0, 140),
+  'the OAuth tab asks what the account is for',
+  oauthText.toLowerCase().includes('use this account for') &&
+    ['Receive mail', 'Send mail', 'Calendar', 'Contacts'].every((service) => oauthText.includes(service)),
+  oauthText.slice(0, 160),
 )
-const microsoftText = (
-  await page.locator('.account-oauth-row').filter({ hasText: 'Microsoft' }).first().innerText()
+
+// No client id and secret are saved on this stack, so Continue must be off with the
+// reason beside it rather than a button that fails at Google.
+const googleButton = page.getByRole('button', { name: 'Continue with Google' }).first()
+check('Google offers the reference\'s Continue button, off', (await googleButton.count()) === 1 && (await googleButton.isDisabled()))
+check('Google is unconfigured and says why', oauthText.includes('first'), oauthText.slice(0, 160))
+const microsoftButton = page.getByRole('button', { name: 'Continue with Microsoft' }).first()
+check(
+  'Microsoft says this server has no flow for it',
+  (await microsoftButton.count()) === 1 && oauthText.includes('not a provider'),
+  oauthText.slice(0, 160),
 )
-  .replace(/\s+/g, ' ')
-  .trim()
-check('Microsoft says this server has no flow for it', microsoftText.includes('not a provider'), microsoftText.slice(0, 140))
 
 await page.locator('#account-tab-password').click()
 await page.waitForSelector('[name="imapHost"]', { timeout: 10000 })
-check('the password half comes back', (await page.locator('[name="imapHost"]').count()) === 1)
+check('the IMAP / SMTP half comes back', (await page.locator('[name="imapHost"]').count()) === 1)
 
 // ── The preset fills the servers and never the password ────────────────────
 await page.locator('[name="imapPassword"]').fill('typed-incoming-secret')
+// The sending secret is behind the offer of a second sign-in (#206): the reference
+// folds it away until somebody asks for it.
+await page.getByRole('button', { name: 'Use a different username or password for sending' }).click()
 await page.locator('[name="smtpPassword"]').fill('typed-outgoing-secret')
 await page.locator('[name="preset"]').selectOption('inbox-lt')
 
@@ -155,14 +162,12 @@ check('the passwords stayed typed through the second preset', (await value('imap
 await page.getByRole('button', { name: 'Save' }).click()
 await page.waitForSelector('.account-field-error', { timeout: 10000 })
 const refusals = (await page.locator('.account-field-error').allInnerTexts()).map((text) => text.trim())
+// The reference's form shows the browser's own sentence over an empty required
+// field, so this one says the same words under it (#206).
 check(
   'Save names the missing address',
-  refusals.some((text) => text.startsWith('Enter the email address of the account')),
+  refusals.length > 0 && refusals.every((text) => text === 'Please fill out this field.'),
   refusals.join(' | ').slice(0, 200),
-)
-check(
-  'Save names the missing incoming username',
-  refusals.some((text) => text.startsWith('Enter the username the incoming mail server knows you by.')),
 )
 check('the refused save added no account', (await page.locator('.account-row').count()) === before)
 

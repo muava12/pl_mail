@@ -2349,17 +2349,343 @@ button.cal-event:hover {
   list-style: none;
 }
 
+/* One row of the list, drawn like the reference's (#206): the order controls, the
+   status dot, what the account is, the sign-in badge, and the icons. */
 .account-row {
   display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 8px 12px;
-  align-items: start;
-  padding: 10px 12px;
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+  grid-template-areas: 'order status who type icons';
+  gap: 4px 10px;
+  align-items: center;
+  padding: 8px 10px;
   border: 1px solid var(--line, #ddd7cc);
   border-radius: 10px;
 }
 
+.account-order {
+  grid-area: order;
+  display: grid;
+  justify-items: center;
+  gap: 0;
+}
+
+.account-order-move {
+  width: 20px;
+  height: 14px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  font-size: 9px;
+  color: var(--ink-faint, #9a9285);
+  background: none;
+  border: 0;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.account-order-move:hover:not(:disabled) {
+  color: var(--ink, #2c2822);
+  background: var(--hover, rgba(0, 0, 0, 0.05));
+}
+
+.account-order-move:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+.account-drag-handle {
+  width: 20px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--ink-faint, #9a9285);
+  cursor: grab;
+}
+
+.account-status {
+  grid-area: status;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--ink-faint, #b9b2a5);
+}
+
+.account-status[data-on='true'] {
+  background: #3fae6a;
+}
+
+.account-type {
+  grid-area: type;
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--ink-muted, #6b6459);
+  background: var(--sunken, rgba(0, 0, 0, 0.04));
+  border-radius: 999px;
+}
+
+.account-type[data-password='false'] {
+  color: var(--accent, #7d6b4f);
+  background: var(--accent-soft, rgba(125, 107, 79, 0.12));
+}
+
+.account-icons {
+  grid-area: icons;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+.account-icon-action {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  font-size: 13px;
+  color: var(--ink-faint, #9a9285);
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.account-icon-action:hover:not(:disabled) {
+  color: var(--ink, #2c2822);
+  background: var(--hover, rgba(0, 0, 0, 0.05));
+}
+
+.account-icon-danger:hover:not(:disabled) {
+  color: #a3341f;
+  background: rgba(163, 52, 31, 0.08);
+}
+
+.account-make-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-muted, #6b6459);
+  background: none;
+  border: 1px solid var(--line, #ddd7cc);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.account-make-primary:hover:not(:disabled) {
+  color: var(--accent, #7d6b4f);
+  border-color: var(--accent, #7d6b4f);
+}
+
+.account-menu {
+  position: relative;
+}
+
+.account-menu-body {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 4px);
+  z-index: 30;
+  display: grid;
+  gap: 6px;
+  min-width: 180px;
+  padding: 8px;
+  background: var(--surface, #fff);
+  border: 1px solid var(--line, #ddd7cc);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+}
+
+.account-menu-heading {
+  margin: 0;
+  font-size: 11px;
+  color: var(--ink-faint, #9a9285);
+  white-space: nowrap;
+}
+
+.account-menu-field {
+  display: grid;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--ink-muted, #6b6459);
+}
+
+.account-menu-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.account-swatches {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.account-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--accent, #7d6b4f);
+}
+
+.account-swatch-button {
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.account-swatch-button[data-index='0'] {
+  background: #e07a5f;
+}
+
+.account-swatch-button[data-index='1'] {
+  background: #3fae6a;
+}
+
+.account-swatch-button[data-index='2'] {
+  background: #3d7dd8;
+}
+
+.account-swatch-button[data-index='3'] {
+  background: #8b5cf6;
+}
+
+.account-swatch-button[data-index='4'] {
+  background: #d9a521;
+}
+
+.account-swatch-button[data-index='5'] {
+  background: #d4568b;
+}
+
+.account-swatch-button[data-index='6'] {
+  background: #2f9e9e;
+}
+
+.account-swatch-button[data-index='7'] {
+  background: #7d8b3a;
+}
+
+.account-swatch-button[aria-pressed='true'] {
+  outline: 2px solid var(--ink, #2c2822);
+  outline-offset: 2px;
+}
+
+.account-intervals {
+  display: flex;
+  gap: 4px;
+}
+
+.account-intervals > button {
+  min-width: 32px;
+  height: 28px;
+  font-size: 12px;
+  color: var(--ink, #2c2822);
+  background: none;
+  border: 1px solid var(--line, #ddd7cc);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.account-intervals > button[aria-pressed='true'] {
+  color: var(--surface, #fff);
+  background: var(--accent, #7d6b4f);
+  border-color: var(--accent, #7d6b4f);
+}
+
+.account-order-hint {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--ink-faint, #9a9285);
+}
+
+.account-aliases-link {
+  display: inline-block;
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--accent, #7d6b4f);
+}
+
+.account-panel {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid var(--line, #ddd7cc);
+  border-radius: 10px;
+}
+
+.account-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.account-folders {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.account-folders > li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.account-folder-count {
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-faint, #9a9285);
+}
+
+.alias-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.alias-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line, #ddd7cc);
+  border-radius: 8px;
+}
+
+.alias-address {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.alias-name,
+.alias-account,
+.alias-status {
+  font-size: 12px;
+  color: var(--ink-muted, #6b6459);
+}
+
 .account-who {
+  grid-area: who;
   display: grid;
   gap: 2px;
   min-width: 0;
@@ -2373,15 +2699,15 @@ button.cal-event:hover {
   font-weight: 600;
 }
 
+/* The Primary badge reads as the reference's does: its own words, in the
+   account's accent, not a shout in capitals. */
 .account-badge {
-  padding: 1px 6px;
+  padding: 0 7px;
   font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--ink-muted, #6b6459);
-  border: 1px solid var(--line, #ddd7cc);
-  border-radius: 6px;
+  color: var(--accent, #7d6b4f);
+  background: var(--accent-soft, rgba(125, 107, 79, 0.12));
+  border-radius: 999px;
 }
 
 .account-address,
@@ -2399,6 +2725,7 @@ button.cal-event:hover {
 
 .account-row > .account-confirm {
   grid-column: 1 / -1;
+  grid-row: 2;
 }
 
 .account-confirm {
@@ -2474,6 +2801,128 @@ button.cal-event:hover {
   border-radius: 8px;
 }
 
+/* The form's body scrolls and its footer does not (#206): the reference pins
+   Cancel and Save to the window's bottom, because a form of this length would
+   otherwise hide the two buttons a person came to press. */
+.account-form-body {
+  display: grid;
+  gap: 12px;
+  max-height: min(62vh, 720px);
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.account-form-footer {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 0 2px;
+  background: var(--surface, #fff);
+  border-top: 1px solid var(--line, #ddd7cc);
+}
+
+.account-form-footer-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.account-required {
+  margin-left: 2px;
+  color: #a3341f;
+}
+
+.account-help {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-muted, #6b6459);
+}
+
+.account-half-legend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.account-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-muted, #6b6459);
+  text-transform: none;
+  letter-spacing: 0;
+  cursor: pointer;
+}
+
+.account-choice-legend {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* A segmented control: the reference's radios, drawn as one row of choices. */
+.account-segmented {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--sunken, rgba(0, 0, 0, 0.04));
+  border-radius: 8px;
+}
+
+.account-segment {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-muted, #6b6459);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.account-segment input {
+  margin: 0;
+}
+
+.account-segment[data-picked='true'] {
+  color: var(--ink, #2c2822);
+  background: var(--surface, #fff);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.account-segment-off {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.account-offer {
+  justify-self: start;
+  padding: 0;
+  font-size: 12px;
+  color: var(--ink-muted, #6b6459);
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.account-separate {
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+  background: var(--sunken, rgba(0, 0, 0, 0.03));
+  border-radius: 8px;
+}
+
 /* The sentence under the field it is about: a refused save names what to fix. */
 .account-field-error {
   margin: -4px 0 0;
@@ -2485,6 +2934,41 @@ button.cal-event:hover {
 .account-oauth {
   display: grid;
   gap: 12px;
+}
+
+/* The banner above the OAuth half (#206): the one sentence that says why this tab
+   asks for no password. */
+.account-banner {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--accent, #7d6b4f);
+  background: var(--accent-soft, rgba(125, 107, 79, 0.12));
+  border-radius: 8px;
+}
+
+.account-service {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.account-service-note {
+  font-size: 11px;
+  color: var(--ink-faint, #9a9285);
+}
+
+.account-continue {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 200px;
+  height: 34px;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 8px;
 }
 
 .account-oauth-list {
