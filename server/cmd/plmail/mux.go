@@ -21,11 +21,12 @@ import (
 	"github.com/muava12/pl_mail/server/internal/imap"
 	jmapcalendar "github.com/muava12/pl_mail/server/internal/jmap/calendar"
 	mailjmap "github.com/muava12/pl_mail/server/internal/jmap/mail"
-	"github.com/muava12/pl_mail/server/internal/mailcrypto"
+	mailcrypto "github.com/muava12/pl_mail/server/internal/mailcrypto"
 	"github.com/muava12/pl_mail/server/internal/selftest"
 	"github.com/muava12/pl_mail/server/internal/sendqueue"
 	"github.com/muava12/pl_mail/server/internal/smtp"
 	"github.com/muava12/pl_mail/server/internal/store"
+	mailsync "github.com/muava12/pl_mail/server/internal/sync"
 	"github.com/muava12/pl_mail/server/internal/webui"
 )
 
@@ -119,9 +120,36 @@ func buildMux(ctx context.Context, addr string, ui *webui.Handler) (*http.ServeM
 	// state the database has.
 	keyringCache := mailcrypto.NewKeyringCache()
 	worker.Seal = (&sendqueue.Sealer{Store: st, Keys: keyringCache}).SealForSend
+
+	// The import that fills the inbox runs in this process, and it is the same
+	// sync.Importer the `plmail imap-import` subcommand runs over the client in
+	// internal/imap. Setup starts it (#75), and the routes further down are what
+	// the progress strip and its retry button read and call. Both resolve the
+	// mailbox from the session's own account, never from a parameter.
+	//
+	// It is built here rather than beside its routes because the write-back needs
+	// it: the IMAP provider is this runner's own connection (#225).
+	importer := &imap.Runner{Store: st}
+
+	// The write-back carries what a person changed here to whichever server the
+	// account speaks (#141, #225). One writer serves the tick below and the
+	// screen's button, so the claim that keeps two passes off one account at once
+	// and the sentence of the last refusal are one set rather than two.
+	writeback := &mailsync.Writer{
+		Accounts: st,
+		Claims:   mailsync.NewClaims(),
+		Dial:     writebackDial(st, importer),
+	}
+	importer.Writer = writeback
+
+	// Both queues ride one tick: the send queue that turns a recorded send into a
+	// message on the wire, and the write-back that carries a read, a star or a
+	// move outward. One goroutine and one interval, so a process that stops
+	// draining either half is one thing to look at and not two.
 	go sendQueueLoop(ctx, sendQueueEvery, func(ctx context.Context) error {
-		_, err := worker.RunOnce(ctx)
-		return err
+		_, sendErr := worker.RunOnce(ctx)
+		_, writeErr := writeback.Sweep(ctx)
+		return errors.Join(sendErr, writeErr)
 	})
 
 	// The operator's window on this process: the send queue, the lines the logger
@@ -163,12 +191,8 @@ func buildMux(ctx context.Context, addr string, ui *webui.Handler) (*http.ServeM
 		},
 	}
 	attachments.Register(mux)
-	// The import that fills the inbox runs in this process, and it is the same
-	// sync.Importer the `plmail imap-import` subcommand runs over the client in
-	// internal/imap. Setup starts it (#75), and the two routes below are what the
-	// progress strip and its retry button read and call. Both resolve the mailbox
-	// from the session's own account, never from a parameter.
-	importer := &imap.Runner{Store: st}
+	// The import that fills the inbox is the importer built above, whose routes
+	// are the progress strip and its retry button.
 	importer.Register(mux, func(r *http.Request) (int32, bool) {
 		user, ok := sessionUser(r, sessions, authService)
 		if !ok {

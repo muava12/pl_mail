@@ -54,6 +54,80 @@ func (s *Store) MarkMovePending(ctx context.Context, accountID, messageID int32)
 	return nil
 }
 
+// The write-back path an account has, as the sweep names them. They are also what
+// cmd/plmail's dial switches on, so the list lives here rather than as string
+// literals on both sides of the call.
+const (
+	ProviderImap  = "imap"
+	ProviderGmail = "gmail"
+	ProviderGraph = "graph"
+	ProviderJmap  = "jmap"
+)
+
+// WritebackProvider answers which write-back path an account has, and "" for one
+// that has none (#225).
+//
+// The protocol column alone cannot answer it. The reference models a Gmail and a
+// Microsoft account as OAuth2 accounts, so incoming_protocol keeps saying 'imap'
+// for a Gmail account that has no IMAP host at all — reading the protocol column
+// alone would aim its changes at a socket it does not have. The pair of columns
+// that really records the provider is auth_type and oauth_provider, and that is
+// what this reads first.
+//
+// An empty answer is not a failure: POP3 can neither flag nor move a message, so
+// an account that speaks it has nothing to carry and the sweep must skip it
+// rather than retry a pass that cannot settle a marker.
+func (s *Store) WritebackProvider(ctx context.Context, accountID int32) (string, error) {
+	var authType, oauthProvider, protocol string
+	err := s.pool.QueryRow(ctx, `
+		SELECT COALESCE(auth_type, ''), COALESCE(oauth_provider, ''), COALESCE(incoming_protocol, '')
+		FROM account WHERE id = $1`, accountID).Scan(&authType, &oauthProvider, &protocol)
+	if err != nil {
+		return "", fmt.Errorf("read the write-back provider of account %d: %w", accountID, err)
+	}
+	switch {
+	case authType == "oauth2" && oauthProvider == "google":
+		return ProviderGmail, nil
+	case authType == "oauth2" && oauthProvider == "microsoft":
+		return ProviderGraph, nil
+	case protocol == "jmap":
+		return ProviderJmap, nil
+	case protocol == "imap":
+		return ProviderImap, nil
+	}
+	return "", nil
+}
+
+// AccountsWithPendingWriteback lists the accounts a sweep has work for (#225).
+//
+// It reads the two markers rather than a protocol list, so the sweep visits the
+// accounts that really owe something and not every account in the install: a
+// mailbox nobody has touched costs no dial. A vanished message is left out for the
+// same reason the pending queries leave it out — a pass cannot clear a marker on a
+// message it does not see, so counting it here would keep the account in the sweep
+// forever.
+func (s *Store) AccountsWithPendingWriteback(ctx context.Context) ([]int32, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT DISTINCT account_id FROM message
+		WHERE (flags_touched_at IS NOT NULL OR labels_touched_at IS NOT NULL)
+		  AND vanished_at IS NULL
+		ORDER BY account_id`)
+	if err != nil {
+		return nil, fmt.Errorf("list accounts with pending write-back: %w", err)
+	}
+	defer rows.Close()
+
+	var out []int32
+	for rows.Next() {
+		var id int32
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // PendingWriteback counts the local changes of one account the provider has not
 // confirmed. It is what the screen shows, so it must count the same two markers
 // the two pending queries read.

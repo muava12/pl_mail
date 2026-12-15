@@ -72,6 +72,13 @@ type Refusal struct {
 	Err       error
 }
 
+// Sentence is the refusal as a person reads it: which change, which message,
+// where it sits, and the provider's own words. One place, because the screen and
+// the sweep's log must not describe the same refusal two ways (#225).
+func (r Refusal) Sentence() string {
+	return fmt.Sprintf("%s of message %d in %s: %v", r.Operation, r.MessageID, r.Mailbox, r.Err)
+}
+
 // Result is what one pass did. Flags and Moves count what the server accepted.
 type Result struct {
 	Flags    int
