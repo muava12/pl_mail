@@ -30,18 +30,23 @@ import (
 // a protocol this install can carry a change over. FULL is what the settings form
 // stores.
 //
-// Three shapes qualify (#225): an IMAP account with a known host; a Gmail or
-// Microsoft account, which the reference records as an OAuth2 account rather than
-// as a protocol, so the protocol column still says 'imap' and only the pair
-// auth_type/oauth_provider tells it apart. A JMAP account is not marked yet: no
-// pass here can carry one, and a marker nothing drains would be a count on the
-// screen that never reaches zero.
+// Two shapes qualify (#225): an IMAP account with a known host, and a Gmail
+// account — which the reference records as an OAuth2 account rather than as a
+// protocol, so the protocol column still says 'imap' and only the pair
+// auth_type/oauth_provider tells it apart.
+//
+// A Microsoft or JMAP account is not named here yet, and that is the rule rather
+// than an omission. #225 asks for one provider at a time, and a marker is a
+// promise that a pass will carry it: `WritebackProvider` answers 'graph' for a
+// Microsoft account, `cmd/plmail`'s dial answers ErrNoProvider for it, so a marker
+// there would be counted on the screen by PendingWriteback and cleared by nothing.
+// The condition lands in the change that gives Microsoft a pass to drain it.
 const pendingMarkerQuery = `
 	FROM account a
 	WHERE a.id = m.account_id AND m.id = $2 AND m.account_id = $1
 	  AND (
 	    (a.incoming_protocol = 'imap' AND a.imap_host IS NOT NULL AND a.imap_host <> '')
-	    OR (a.auth_type = 'oauth2' AND a.oauth_provider IN ('google', 'microsoft'))
+	    OR (a.auth_type = 'oauth2' AND a.oauth_provider = 'google')
 	  )`
 
 // MarkFlagsPending records that this message's read or starred state changed
