@@ -28,8 +28,10 @@ import (
 // next write possible. A fake target would assert all of that into existence.
 
 // startMemServerWithTrash runs an in-process IMAP server holding n plain
-// messages in INBOX and an empty Trash, so a move has somewhere to go.
-func startMemServerWithTrash(t *testing.T, n int) string {
+// messages in INBOX and an empty Trash, so a move has somewhere to go. Extra
+// folders are created after the Trash, for a test that needs a second
+// destination.
+func startMemServerWithTrash(t *testing.T, n int, extra ...string) string {
 	t.Helper()
 
 	user := imapmemserver.NewUser("writeback@plmail.test", "secret")
@@ -38,6 +40,11 @@ func startMemServerWithTrash(t *testing.T, n int) string {
 	}
 	if err := user.Create("Trash", nil); err != nil {
 		t.Fatalf("create Trash: %v", err)
+	}
+	for _, folder := range extra {
+		if err := user.Create(folder, nil); err != nil {
+			t.Fatalf("create %s: %v", folder, err)
+		}
 	}
 	for i := 0; i < n; i++ {
 		body := fmt.Sprintf("Subject: message %d\r\n\r\nbody of message %d\r\n", i+1, i+1)
