@@ -30,6 +30,23 @@ func openTestStore(t *testing.T) *Store {
 	return s
 }
 
+// openIsolatedStore is openTestStore on a schema of the test's own holding
+// empty copies of the named tables (testdb.SchemaDSN), for a test that counts a
+// whole table. The database under test is shared with every other package of
+// the run, so an exact count over all of it is a count somebody else can change
+// (#235); the copy starts empty and only this test writes to it. Name every
+// table the code under test reads or writes: a query that reaches a table the
+// copy does not hold reads the shared one, and the count is back to being racy.
+func openIsolatedStore(t *testing.T, tables ...string) *Store {
+	t.Helper()
+	s, err := Open(context.Background(), testdb.SchemaDSN(t, tables...))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(s.Close)
+	return s
+}
+
 // fixtureSeq keeps two fixtures in one process apart, so a run cannot collide
 // with itself. The timestamp keeps separate runs apart, so a run cannot collide
 // with one that leaked rows before this fix.

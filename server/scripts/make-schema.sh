@@ -42,7 +42,19 @@ echo '== applying 248 migrations with the reference image =='
 
 echo '== dumping schema =='
 mkdir -p "$(dirname "$OUT")"
-"${COMPOSE[@]}" exec -T db pg_dump -U app -d app --schema-only --no-owner --no-privileges > "$OUT"
+# pg_dump 18 opens the dump with `\restrict <token>` and closes it with
+# `\unrestrict <token>`, and the token is random in every dump. Written as it
+# comes out, a regeneration dirties two lines of schema.sql and nothing else, and
+# the next person commits a diff that says nothing (#167). The two lines are
+# psql's own: psql reads them and the wire protocol does not (the Go loader drops
+# them, internal/testdb/schema.go). Pinning the token keeps the dump identical
+# between two runs; the file stays loadable by psql, which reads any token it was
+# given back.
+pin_dump_token() {
+  sed -E 's#^\\(un)?restrict .*$#\\\1restrict plmail-schema-dump#'
+}
+"${COMPOSE[@]}" exec -T db pg_dump -U app -d app --schema-only --no-owner --no-privileges \
+  | pin_dump_token > "$OUT"
 
 tables="$(grep -c '^CREATE TABLE' "$OUT" || true)"
 indexes="$(grep -c '^CREATE .*INDEX' "$OUT" || true)"
