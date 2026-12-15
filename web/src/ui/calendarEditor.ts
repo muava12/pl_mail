@@ -16,6 +16,8 @@ import type { MonthOccurrence } from './calendarLayout'
 export type EditorDraft = {
   /** The event being edited, or null for a new one. */
   id: string | null
+  /** The calendar the event is filed on. */
+  calendarId: string
   title: string
   /** "YYYY-MM-DDTHH:MM", the wall clock of the event's own zone. */
   start: string
@@ -47,13 +49,29 @@ export const ALERT_OFFSETS = ['PT0S', '-PT5M', '-PT10M', '-PT30M', '-PT1H', '-P1
 /** One occurrence as a JSCalendar object, as far as this editor reads it. */
 type JSCalendarEvent = Record<string, unknown>
 
-/** A draft for a new event on one day: a one-hour slot at 09:00. */
-export function newDraft(day: string, zone: string): EditorDraft {
+/** A draft for a new event on one day at 09:00, one hour long. */
+export function newDraft(day: string, zone: string, calendarId = ''): EditorDraft {
+  return newDraftAt(`${day}T09:00`, `${day}T10:00`, zone, calendarId)
+}
+
+/**
+ * A draft for a new event that starts and ends where a gesture said it does.
+ *
+ * The click on an empty slot and the month's own day click land here, so the two
+ * ways into the editor cannot disagree about the rest of the draft.
+ */
+export function newDraftAt(
+  start: string,
+  end: string,
+  zone: string,
+  calendarId = '',
+): EditorDraft {
   return {
     id: null,
+    calendarId,
     title: '',
-    start: `${day}T09:00`,
-    end: `${day}T10:00`,
+    start,
+    end,
     allDay: false,
     timeZone: zone,
     location: '',
@@ -75,6 +93,7 @@ export function draftFromEvent(event: JSCalendarEvent): EditorDraft {
   const alerts = alertObjects(event.alerts)
   return {
     id: event.id == null ? null : String(event.id),
+    calendarId: firstCalendar(event.calendarIds),
     title: String(event.title ?? ''),
     start: startAt,
     end: endAt,
@@ -98,10 +117,8 @@ export function draftFromOccurrence(occurrence: MonthOccurrence, zone: string): 
     ? `${occurrence.endDate}T00:00`
     : localDateTime(occurrence.end, zone)
   return {
-    ...newDraft(occurrence.startDate, occurrence.timeZone || zone),
+    ...newDraftAt(start, end, occurrence.timeZone || zone, occurrence.calendarId),
     title: occurrence.title,
-    start,
-    end,
     allDay: occurrence.allDay,
   }
 }
@@ -114,8 +131,9 @@ export function draftFromOccurrence(occurrence: MonthOccurrence, zone: string): 
  * repeating", which is a different decision about a rule the user never saw.
  */
 export function payloadFromDraft(draft: EditorDraft, calendarId: string): Record<string, unknown> {
+  const target = draft.calendarId !== '' ? draft.calendarId : calendarId
   const payload: Record<string, unknown> = {
-    calendarIds: { [calendarId]: true },
+    calendarIds: { [target]: true },
     title: draft.title.trim(),
     description: draft.description,
     locations: draft.location
@@ -180,6 +198,57 @@ export function alertChoices(
     choices.push({ key, label: key, checked: true })
   }
   return choices
+}
+
+/** One refusal, and the field it belongs beside. */
+export type Problem = { field: string; message: string }
+
+/**
+ * The form after a save the server refused: the problems it named, and the draft
+ * the person typed, unchanged.
+ *
+ * It returns the draft it was given on purpose. A failed save that emptied the
+ * form, or came back holding the stored values instead of the typed ones, is the
+ * failure #112 exists to prevent: the person loses what they wrote at the moment
+ * the server had something to say about it.
+ */
+export function applyFailure(
+  draft: EditorDraft,
+  body: unknown,
+  fallback: string,
+): { draft: EditorDraft; problems: Problem[] } {
+  return { draft, problems: problemsOf(body, fallback) }
+}
+
+/** The problems a refusal carries, against the fields they name. */
+export function problemsOf(body: unknown, fallback: string): Problem[] {
+  if (body === null || typeof body !== 'object') return [{ field: '', message: fallback }]
+  const payload = body as { error?: unknown; properties?: unknown }
+  const message = typeof payload.error === 'string' && payload.error !== '' ? payload.error : fallback
+  const names = Array.isArray(payload.properties)
+    ? payload.properties.filter((name): name is string => typeof name === 'string')
+    : []
+  if (names.length === 0) return [{ field: '', message }]
+  return names.map((name) => ({ field: fieldFor(name), message }))
+}
+
+/** The form field a JSCalendar property is drawn as. */
+function fieldFor(property: string): string {
+  switch (property) {
+    case 'title':
+      return 'title'
+    case 'start':
+    case 'duration':
+      return 'start'
+    case 'end':
+      return 'end'
+    case 'timeZone':
+      return 'timeZone'
+    case 'calendarIds':
+      return 'calendar'
+    default:
+      return ''
+  }
 }
 
 /** The two-step delete: a press asks, and only a second press deletes. */
@@ -317,6 +386,13 @@ function localDateTime(iso: string, zone: string): string {
 
 function pad(value: number): string {
   return String(value).padStart(2, '0')
+}
+
+/** The first calendar a stored event is filed on, as a string id. */
+function firstCalendar(raw: unknown): string {
+  if (raw == null || typeof raw !== 'object') return ''
+  const ids = Object.keys(raw as Record<string, unknown>)
+  return ids[0] ?? ''
 }
 
 /** The name of the one location a stored event carries. */
