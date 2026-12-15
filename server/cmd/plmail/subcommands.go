@@ -15,7 +15,9 @@ import (
 
 // The subcommands that read or repair one mailbox on the server: the readiness
 // check, the sweep that marks vanished messages, one uid removed, and the read state
-// re-read. The three that dial IMAP take the same three variables.
+// re-read. The three that dial IMAP take the same three variables. backfillSigner is
+// the one repair here that is not about one mailbox: it rewrites a column of
+// message rows that no longer matches how the writer spells it (#214).
 
 func dbping() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -163,4 +165,24 @@ func refreshFlags(args []string) {
 		log.Printf("refresh-flags: counters: %v", err)
 	}
 	log.Printf("refresh-flags done: %d messages, %d seen on the server", len(uids), seen)
+}
+
+// backfillSigner spells the stored signer values that kept a fingerprint's raw
+// bytes in hex, and prints how many rows it rewrote (#214). It touches nothing
+// but message.signer and rewrites nothing when it is run again, so an operator
+// who is unsure whether it has run may simply run it twice.
+func backfillSigner() {
+	ctx := context.Background()
+
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		log.Fatalf("backfill-signer: %v", err)
+	}
+	defer st.Close()
+
+	changed, err := st.BackfillSignerHex(ctx)
+	if err != nil {
+		log.Fatalf("backfill-signer: %v", err)
+	}
+	log.Printf("backfill-signer done: %d rows rewritten to hex", changed)
 }
