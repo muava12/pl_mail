@@ -552,3 +552,57 @@ func TestSetAnswersTheAccountAndStates(t *testing.T) {
 		t.Errorf("answer = %+v, want the empty maps a client iterates", answer)
 	}
 }
+
+// One event through the whole method: the create that makes it, the patch that
+// follows, and the delete that ends it. Each answer names the id the request
+// named, which is what a client has to hold on to between the three calls.
+func TestSetRoundTripCreatePatchDestroy(t *testing.T) {
+	h, reader, writer := newSetHandler(t)
+
+	created, err := runSet(t, h, `{"accountId":"7","create":{"c1":{
+		"@type":"Event","calendarIds":{"3":true},"title":"Kickoff",
+		"start":"2026-06-09T09:00:00","duration":"PT30M","timeZone":"Europe/Berlin"
+	}}}`)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if len(writer.created) != 1 {
+		t.Fatalf("%d rows written, want 1", len(writer.created))
+	}
+	id, ok := created.Created["c1"]["id"].(string)
+	if !ok || id == "" {
+		t.Fatalf("created = %+v, want an id the client can patch", created.Created)
+	}
+
+	// The row the create wrote, as the read path would publish it.
+	reader.events = []cal.Event{storedEvent(9, 3, writer.created[0].UID, nil)}
+
+	patched, err := runSet(t, h, `{"accountId":"7","update":{"9":{"title":"Kickoff Q3","duration":"PT1H"}}}`)
+	if err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if refusal, refused := patched.NotUpdated["9"]; refused {
+		t.Fatalf("update refused: %+v", refusal)
+	}
+	if len(writer.updated) != 1 || writer.updated[0].Title != "Kickoff Q3" {
+		t.Fatalf("writes = %+v, want the patch's title", writer.updated)
+	}
+	if length := writer.updated[0].EndsAt.Sub(writer.updated[0].StartsAt); length != time.Hour {
+		t.Errorf("duration = %s, want the patch's hour", length)
+	}
+	// What the patch did not name still comes from the row.
+	if writer.updated[0].StartsAt.Unix() != writer.created[0].StartsAt.Unix() {
+		t.Errorf("start = %s, want the stored one", writer.updated[0].StartsAt)
+	}
+
+	destroyed, err := runSet(t, h, `{"accountId":"7","destroy":["9"]}`)
+	if err != nil {
+		t.Fatalf("destroy: %v", err)
+	}
+	if len(destroyed.Destroyed) != 1 || destroyed.Destroyed[0] != "9" {
+		t.Fatalf("destroyed = %v, want [9]", destroyed.Destroyed)
+	}
+	if len(writer.deleted) != 1 || writer.deleted[0] != [2]int32{5, 9} {
+		t.Errorf("deletes = %+v, want 9 removed for user 5", writer.deleted)
+	}
+}
