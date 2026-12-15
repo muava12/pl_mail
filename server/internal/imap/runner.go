@@ -88,13 +88,16 @@ type Runner struct {
 	// fake and needs no mail server.
 	DialWrite func(addr, user, password, mailbox string) (sync.Target, io.Closer, error)
 
+	// Writer is the write-back this process runs (#225). cmd/plmail builds one and
+	// hands it here, so the tick and the button share one claim and one set of
+	// refusal sentences; a Runner a test builds without one gets a writer of its own
+	// that speaks IMAP over DialWrite, so no test needs a scheduler.
+	Writer *sync.Writer
+
 	mu   stdsync.Mutex
 	runs map[int32]*run
-	// refused holds the server's sentence for the last refused write, per account.
-	// It is memory and not a column because a refusal is an answer about a moment:
-	// the next pass that succeeds replaces it, and the markers on the rows are the
-	// durable half.
-	refused map[int32]string
+	// ownWriter is the one built here when Writer was not handed in.
+	ownWriter *sync.Writer
 }
 
 // run is the in-memory half of one mailbox's import.
@@ -148,46 +151,27 @@ type WritebackResult struct {
 //
 // It runs on the request's own goroutine with a bound rather than in the
 // background: a person pressed "send again" and wants the answer, and the pass
-// is a handful of STORE and MOVE commands, not an import.
+// is a handful of STORE and MOVE commands, not an import. The bound is the
+// write-back's own, so a press and a tick wait the same time for a sleeping
+// server.
 func (r *Runner) PushForUser(ctx context.Context, userID int32) (WritebackResult, error) {
 	accountID, _, _, err := r.accountOf(ctx, userID)
 	if err != nil {
 		return WritebackResult{}, err
 	}
-	creds, err := r.credentials(ctx, accountID)
-	if err != nil {
-		return WritebackResult{}, err
-	}
-	target, closer, err := r.dialWrite(creds)
-	if err != nil {
-		return WritebackResult{}, err
-	}
-	defer func() { _ = closer.Close() }()
-
-	push := &sync.Pusher{Store: r.Store, Target: target}
-	result, err := push.Run(ctx, accountID)
+	result, err := r.writer().Run(ctx, accountID)
 	if err != nil {
 		// A failure that is not the provider refusing one message leaves every
 		// marker set, so the next press tries again; the screen gets the sentence.
+		// A pass already in flight answers ErrBusy, which says the same thing a
+		// person needs to know: nothing was carried by this press.
 		return WritebackResult{}, err
 	}
 
 	refused := make([]string, 0, len(result.Refusals))
 	for _, refusal := range result.Refusals {
-		refused = append(refused, fmt.Sprintf("%s of message %d in %s: %v",
-			refusal.Operation, refusal.MessageID, refusal.Mailbox, refusal.Err))
+		refused = append(refused, refusal.Sentence())
 	}
-
-	r.mu.Lock()
-	if r.refused == nil {
-		r.refused = map[int32]string{}
-	}
-	if len(refused) == 0 {
-		delete(r.refused, accountID)
-	} else {
-		r.refused[accountID] = refused[0]
-	}
-	r.mu.Unlock()
 
 	pending, err := r.Store.PendingWriteback(ctx, accountID)
 	if err != nil {
@@ -201,6 +185,45 @@ func (r *Runner) PushForUser(ctx context.Context, userID int32) (WritebackResult
 	}, nil
 }
 
+// Push carries one account's pending changes over the stored IMAP connection, so
+// a scheduler can drive this package without knowing what IMAP is (#225).
+//
+// The connection is opened and closed inside the pass: the sweep holds one
+// connection per account per tick, and an account it skips costs no socket.
+func (r *Runner) Push(ctx context.Context, accountID int32) (sync.Result, error) {
+	creds, err := r.credentials(ctx, accountID)
+	if err != nil {
+		return sync.Result{}, err
+	}
+	target, closer, err := r.dialWrite(creds)
+	if err != nil {
+		return sync.Result{}, err
+	}
+	defer func() { _ = closer.Close() }()
+
+	push := &sync.Pusher{Store: r.Store, Target: target}
+	return push.Run(ctx, accountID)
+}
+
+// writer answers the write-back the sweep and the button share.
+func (r *Runner) writer() *sync.Writer {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.Writer != nil {
+		return r.Writer
+	}
+	if r.ownWriter == nil {
+		r.ownWriter = &sync.Writer{
+			Accounts: r.Store,
+			Claims:   sync.NewClaims(),
+			Dial: func(context.Context, int32) (sync.Provider, sync.Closer, error) {
+				return r, nil, nil
+			},
+		}
+	}
+	return r.ownWriter
+}
+
 // pendingWriteback answers how many local changes the server has not confirmed,
 // and the sentence of the last refusal this process saw.
 func (r *Runner) pendingWriteback(ctx context.Context, accountID int32) (int, string, error) {
@@ -208,10 +231,7 @@ func (r *Runner) pendingWriteback(ctx context.Context, accountID int32) (int, st
 	if err != nil {
 		return 0, "", err
 	}
-	r.mu.Lock()
-	refused := r.refused[accountID]
-	r.mu.Unlock()
-	return pending, refused, nil
+	return pending, r.writer().Refused(accountID), nil
 }
 
 // accountOf is the signed-in person's primary account, its address, and its INBOX

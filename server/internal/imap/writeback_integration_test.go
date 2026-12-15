@@ -394,11 +394,14 @@ func TestWritebackReportsAProviderRefusal(t *testing.T) {
 	}
 }
 
-// TestWritebackIsNotMarkedForAnAccountWithNoImapHost: the two markers mean "the
-// IMAP write-back owes this". A Gmail or Graph account shares the columns in the
-// reference, but nothing here writes to those providers, so a marker there would
-// be a count that never reaches zero and a person told about work no pass can do.
-func TestWritebackIsNotMarkedForAnAccountWithNoImapHost(t *testing.T) {
+// TestWritebackIsNotMarkedForAnAccountWithNoPass: a marker means "a pass can
+// carry this". POP3 can neither flag nor move a message, so a marker there would be
+// a count that never reaches zero and a person told about work no pass can do.
+//
+// A Gmail or Microsoft account is marked since #225, which is why this test no
+// longer proves the guard by putting one here: that case lives in
+// internal/gmail, beside the pass that drains it.
+func TestWritebackIsNotMarkedForAnAccountWithNoPass(t *testing.T) {
 	addr := startMemServerWithTrash(t, 2)
 	ctx := context.Background()
 
@@ -410,11 +413,11 @@ func TestWritebackIsNotMarkedForAnAccountWithNoImapHost(t *testing.T) {
 
 	accountID, inboxID, _, _ := readFixture(t, addr, s)
 
-	// The account becomes a Gmail one: same row, other provider.
+	// The account becomes a POP3 one: same row, a protocol with no write-back path.
 	if _, err := s.DB().Exec(ctx, `
-		UPDATE account SET incoming_protocol = 'gmail', imap_host = NULL WHERE id = $1`,
+		UPDATE account SET incoming_protocol = 'pop3', imap_host = NULL WHERE id = $1`,
 		accountID); err != nil {
-		t.Fatalf("make the account a Gmail one: %v", err)
+		t.Fatalf("make the account a POP3 one: %v", err)
 	}
 
 	id := messageIDByUID(t, s, inboxID, 1)
@@ -433,6 +436,67 @@ func TestWritebackIsNotMarkedForAnAccountWithNoImapHost(t *testing.T) {
 		t.Fatalf("pending: %v", err)
 	}
 	if pending != 0 {
-		t.Fatalf("pending for a Gmail account = %d, want 0", pending)
+		t.Fatalf("pending for a POP3 account = %d, want 0", pending)
+	}
+}
+
+// TestTheSweepCarriesAnImapAccount: since #225 the button is a convenience and the
+// tick is the mechanism, so a change has to reach the server without anybody
+// pressing anything. The sweep finds the account through its markers and runs this
+// package's own pass over a connection the pass dials itself.
+func TestTheSweepCarriesAnImapAccount(t *testing.T) {
+	addr := startMemServerWithTrash(t, 2)
+	ctx := context.Background()
+
+	s, err := store.Open(ctx, testdb.DSN(t))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer s.Close()
+
+	accountID, inboxID, _, client := readFixture(t, addr, s)
+
+	id := messageIDByUID(t, s, inboxID, 1)
+	if _, err := s.SetSeen(ctx, accountID, id, true); err != nil {
+		t.Fatalf("set seen: %v", err)
+	}
+	if err := s.MarkFlagsPending(ctx, accountID, id); err != nil {
+		t.Fatalf("mark flags pending: %v", err)
+	}
+
+	// The pass dials from the account row, not from the client readFixture already
+	// holds, so the row has to name the in-process server's own login.
+	if _, err := s.DB().Exec(ctx, `
+		UPDATE account SET username = 'writeback@plmail.test', password = 'secret' WHERE id = $1`,
+		accountID); err != nil {
+		t.Fatalf("point the account at the in-process server: %v", err)
+	}
+
+	runner := &Runner{Store: s}
+	writer := &sync.Writer{
+		Accounts: s,
+		Claims:   sync.NewClaims(),
+		Dial: func(context.Context, int32) (sync.Provider, sync.Closer, error) {
+			return runner, nil, nil
+		},
+	}
+
+	result, err := writer.Sweep(ctx)
+	if err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if result.Flags < 1 {
+		t.Fatalf("the sweep carried %d flags, want at least this test's one: %+v", result.Flags, result)
+	}
+
+	fetched, err := client.Fetch(ctx, 1)
+	if err != nil {
+		t.Fatalf("fetch after the sweep: %v", err)
+	}
+	if !hasFlag(fetched.Flags, `\Seen`) {
+		t.Fatalf("server flags after the sweep = %v, want \\Seen", fetched.Flags)
+	}
+	if pending, err := s.PendingWriteback(ctx, accountID); err != nil || pending != 0 {
+		t.Fatalf("pending after the sweep = %d, err %v, want 0", pending, err)
 	}
 }
