@@ -74,6 +74,13 @@ func main() {
 		return
 	}
 
+	// `plmail writeback` carries one account's local changes to its IMAP server:
+	// the read, starred, moved and trashed messages the person changed here (#141).
+	if len(os.Args) > 1 && os.Args[1] == "writeback" {
+		writeback(os.Args[2:])
+		return
+	}
+
 	// `plmail backfill-signer` spells the signer values the old writer kept as a
 	// fingerprint's raw bytes in hex, so they read beside every other fingerprint
 	// in the app. Running it again rewrites nothing (#214).

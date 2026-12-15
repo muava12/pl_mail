@@ -205,6 +205,22 @@ export type ImportState = {
   remaining: number
   stored: number
   error?: string
+  /**
+   * How many changes made here the mail server has not confirmed: a read, a
+   * star, a move or a trash still waiting for the write-back (#141). Zero means
+   * the server agrees with what the screen shows.
+   */
+  unsynced: number
+  /** The server's own sentence for the last refused change, empty when none. */
+  writeback?: string
+}
+
+/** What one write-back pass carried, and what is still waiting on the server. */
+export type WritebackResult = {
+  pushed: number
+  moves: number
+  unsynced: number
+  refused?: string[]
 }
 
 /** The ledger as the progress strip and the settings screen read it. */
@@ -215,4 +231,12 @@ export function readImport(): Promise<ImportState> {
 /** The retry button: the same call setup makes, and it resumes from the ledger. */
 export function startImport(): Promise<ImportState> {
   return send<ImportState>('/api/mail/import', 'POST', {})
+}
+
+/**
+ * Sends the changes the mail server has not confirmed. Idempotent: the server
+ * asserts the state local truth describes, so pressing it twice is one outcome.
+ */
+export function sendChanges(): Promise<WritebackResult> {
+  return send<WritebackResult>('/api/mail/writeback', 'POST', {})
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/muava12/pl_mail/server/internal/imap"
 	"github.com/muava12/pl_mail/server/internal/store"
+	"github.com/muava12/pl_mail/server/internal/sync"
 )
 
 // The subcommands that read or repair one mailbox on the server: the readiness
@@ -82,6 +83,46 @@ func sweepMailbox(args []string) {
 		log.Fatalf("sweep: %v", err)
 	}
 	log.Printf("sweep done: on server %d, vanished now %d", len(uids), marked)
+}
+
+// writeback carries one account's local changes to its IMAP server (#141): the
+// read, starred, moved and trashed messages the person changed here. It is the
+// same pass the settings screen starts from POST /api/mail/writeback, so a box
+// whose screen does not work can still be caught up from a shell.
+func writeback(args []string) {
+	fs := flag.NewFlagSet("writeback", flag.ExitOnError)
+	host := fs.String("host", envOr("IMAP_HOST", ""), "IMAP host")
+	port := fs.String("port", envOr("IMAP_PORT", "993"), "IMAP port")
+	mailboxName := fs.String("mailbox", envOr("IMAP_MAILBOX", "INBOX"), "mailbox to select first")
+	accountID := fs.Int("account-id", 0, "row id in the account table")
+	_ = fs.Parse(args)
+
+	user := os.Getenv("IMAP_USER")
+	password := os.Getenv("IMAP_PASSWORD")
+	if *host == "" || user == "" || password == "" || *accountID == 0 {
+		log.Fatal("writeback: set IMAP_HOST, IMAP_USER, IMAP_PASSWORD and pass -account-id")
+	}
+
+	ctx := context.Background()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		log.Fatalf("writeback: %v", err)
+	}
+	defer st.Close()
+
+	client, err := imap.DialTLS(net.JoinHostPort(*host, *port), user, password, *mailboxName)
+	if err != nil {
+		log.Fatalf("writeback: %v", err)
+	}
+	defer client.Close()
+
+	push := &sync.Pusher{Store: st, Target: client}
+	result, err := push.Run(ctx, int32(*accountID))
+	if err != nil {
+		log.Fatalf("writeback: %v", err)
+	}
+	log.Printf("writeback done: %d flags, %d moves, %d refused",
+		result.Flags, result.Moves, len(result.Refusals))
 }
 
 func deleteUID(args []string) {

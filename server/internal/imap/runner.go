@@ -25,6 +25,7 @@ import (
 	"net"
 	"net/http"
 	stdsync "sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -61,6 +62,14 @@ type State struct {
 	Remaining int    `json:"remaining"`
 	Stored    int    `json:"stored"`
 	Error     string `json:"error,omitempty"`
+	// Unsynced is how many changes made here the mail server has not confirmed:
+	// a read, a star, a move or a trash that the write-back still has to carry
+	// (#141). It is read from the two markers on the message row, not from memory,
+	// so it survives a restart and reaches zero only when the server agrees.
+	Unsynced int `json:"unsynced"`
+	// Writeback is the server's own sentence for the last refused change, empty
+	// when nothing was refused. It is what the screen shows beside the count.
+	Writeback string `json:"writeback,omitempty"`
 }
 
 // Dialer opens one authenticated source. DialTLS is the default; a test answers
@@ -74,8 +83,18 @@ type Runner struct {
 	Dial     Dialer
 	PageSize int
 
+	// DialWrite opens the connection the write-back speaks on. A Client is both a
+	// Source and a Target, so the production dialer is dialStored; a test gives a
+	// fake and needs no mail server.
+	DialWrite func(addr, user, password, mailbox string) (sync.Target, io.Closer, error)
+
 	mu   stdsync.Mutex
 	runs map[int32]*run
+	// refused holds the server's sentence for the last refused write, per account.
+	// It is memory and not a column because a refusal is an answer about a moment:
+	// the next pass that succeeds replaces it, and the markers on the rows are the
+	// durable half.
+	refused map[int32]string
 }
 
 // run is the in-memory half of one mailbox's import.
@@ -103,7 +122,7 @@ func (r *Runner) StartForUser(ctx context.Context, userID int32) error {
 
 // StateForUser answers what the screen draws for the signed-in person.
 func (r *Runner) StateForUser(ctx context.Context, userID int32) (State, error) {
-	_, email, mailboxID, err := r.accountOf(ctx, userID)
+	accountID, email, mailboxID, err := r.accountOf(ctx, userID)
 	if err != nil {
 		return State{}, err
 	}
@@ -112,7 +131,87 @@ func (r *Runner) StateForUser(ctx context.Context, userID int32) (State, error) 
 		// not an error. The screen offers the button that creates the row.
 		return State{Account: email, State: StateIdle}, nil
 	}
-	return r.state(ctx, mailboxID, email)
+	return r.state(ctx, accountID, mailboxID, email)
+}
+
+// WritebackResult is what one write-back pass did, and what is still waiting.
+// `Unsynced` is read after the pass, so the screen does not have to work it out.
+type WritebackResult struct {
+	Pushed   int      `json:"pushed"`
+	Moves    int      `json:"moves"`
+	Unsynced int      `json:"unsynced"`
+	Refused  []string `json:"refused,omitempty"`
+}
+
+// PushForUser carries the signed-in person's local changes to their mail server
+// and answers what happened (#141).
+//
+// It runs on the request's own goroutine with a bound rather than in the
+// background: a person pressed "send again" and wants the answer, and the pass
+// is a handful of STORE and MOVE commands, not an import.
+func (r *Runner) PushForUser(ctx context.Context, userID int32) (WritebackResult, error) {
+	accountID, _, _, err := r.accountOf(ctx, userID)
+	if err != nil {
+		return WritebackResult{}, err
+	}
+	creds, err := r.credentials(ctx, accountID)
+	if err != nil {
+		return WritebackResult{}, err
+	}
+	target, closer, err := r.dialWrite(creds)
+	if err != nil {
+		return WritebackResult{}, err
+	}
+	defer func() { _ = closer.Close() }()
+
+	push := &sync.Pusher{Store: r.Store, Target: target}
+	result, err := push.Run(ctx, accountID)
+	if err != nil {
+		// A failure that is not the provider refusing one message leaves every
+		// marker set, so the next press tries again; the screen gets the sentence.
+		return WritebackResult{}, err
+	}
+
+	refused := make([]string, 0, len(result.Refusals))
+	for _, refusal := range result.Refusals {
+		refused = append(refused, fmt.Sprintf("%s of message %d in %s: %v",
+			refusal.Operation, refusal.MessageID, refusal.Mailbox, refusal.Err))
+	}
+
+	r.mu.Lock()
+	if r.refused == nil {
+		r.refused = map[int32]string{}
+	}
+	if len(refused) == 0 {
+		delete(r.refused, accountID)
+	} else {
+		r.refused[accountID] = refused[0]
+	}
+	r.mu.Unlock()
+
+	pending, err := r.Store.PendingWriteback(ctx, accountID)
+	if err != nil {
+		return WritebackResult{}, err
+	}
+	return WritebackResult{
+		Pushed:   result.Flags,
+		Moves:    result.Moves,
+		Unsynced: pending,
+		Refused:  refused,
+	}, nil
+}
+
+// pendingWriteback answers how many local changes the server has not confirmed,
+// and the sentence of the last refusal this process saw.
+func (r *Runner) pendingWriteback(ctx context.Context, accountID int32) (int, string, error) {
+	pending, err := r.Store.PendingWriteback(ctx, accountID)
+	if err != nil {
+		return 0, "", err
+	}
+	r.mu.Lock()
+	refused := r.refused[accountID]
+	r.mu.Unlock()
+	return pending, refused, nil
 }
 
 // accountOf is the signed-in person's primary account, its address, and its INBOX
@@ -177,6 +276,56 @@ func (r *Runner) Register(mux *http.ServeMux, userOf func(*http.Request) (int32,
 		}
 		writeJSON(w, http.StatusOK, state)
 	})
+
+	// What the write-back still owes the server, and the provider's own sentence
+	// for the last refusal (#141). The screen reads it beside the import, so a
+	// change that did not reach the server is visible instead of silent.
+	mux.HandleFunc("GET /api/mail/writeback", func(w http.ResponseWriter, req *http.Request) {
+		userID, ok := signedIn(w, req, userOf)
+		if !ok {
+			return
+		}
+		wstate, err := r.StateForUser(req.Context(), userID)
+		if err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, WritebackResult{Unsynced: wstate.Unsynced, Refused: refusalList(wstate.Writeback)})
+	})
+
+	// The button that tries the changes again. Idempotent: it asserts the state
+	// local truth describes, so pressing it twice is one outcome.
+	mux.HandleFunc("POST /api/mail/writeback", func(w http.ResponseWriter, req *http.Request) {
+		userID, ok := signedIn(w, req, userOf)
+		if !ok {
+			return
+		}
+		// A dial to a server that is asleep must not hold the request forever; the
+		// markers stay set either way, which is what makes the bound safe.
+		ctx, cancel := context.WithTimeout(req.Context(), writebackTimeout)
+		defer cancel()
+
+		result, err := r.PushForUser(ctx, userID)
+		if err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+	})
+}
+
+// writebackTimeout bounds one pass. A mailbox server answers these commands in
+// milliseconds; a NAS that is asleep answers nothing, and the person gets the
+// retry button back rather than a spinner.
+const writebackTimeout = 30 * time.Second
+
+// refusalList turns the remembered sentence into the list the JSON carries, so a
+// client reads one shape from both routes.
+func refusalList(sentence string) []string {
+	if sentence == "" {
+		return nil
+	}
+	return []string{sentence}
 }
 
 // signedIn answers the session's user id, and writes the 401 itself so neither
@@ -248,7 +397,7 @@ func (r *Runner) finish(mailboxID int32, err error) {
 
 // state reads the ledger and merges it with what this process knows: the error of
 // a run that failed. The ledger is the progress; the memory is only the failure.
-func (r *Runner) state(ctx context.Context, mailboxID int32, account string) (State, error) {
+func (r *Runner) state(ctx context.Context, accountID, mailboxID int32, account string) (State, error) {
 	ledger, err := r.Store.Ledger(ctx, mailboxID)
 	if err != nil {
 		return State{}, err
@@ -263,6 +412,11 @@ func (r *Runner) state(ctx context.Context, mailboxID int32, account string) (St
 	r.mu.Unlock()
 
 	out := State{Account: account, Total: int(ledger.ImportTotal), Remaining: int(ledger.ImportRemaining), Stored: stored}
+	unsynced, refused, err := r.pendingWriteback(ctx, accountID)
+	if err != nil {
+		return State{}, err
+	}
+	out.Unsynced, out.Writeback = unsynced, refused
 	out.Pages = pages(out.Total, out.Remaining, r.pageSize())
 	switch {
 	case cur != nil && cur.state == StateFailed:
@@ -360,6 +514,32 @@ func dialStored(encryption string) Dialer {
 		}
 		return client, client, nil
 	}
+}
+
+// dialWrite opens the connection the write-back speaks on. It is the same dial as
+// the import, narrowed: a Client that cannot carry a write is refused here rather
+// than a nil Target reaching the pass.
+func (r *Runner) dialWrite(c credentials) (sync.Target, io.Closer, error) {
+	dial := r.DialWrite
+	if dial == nil {
+		stored := dialStored(c.encryption)
+		dial = func(addr, user, password, mailbox string) (sync.Target, io.Closer, error) {
+			source, closer, err := stored(addr, user, password, mailbox)
+			if err != nil {
+				return nil, nil, err
+			}
+			target, ok := source.(sync.Target)
+			if !ok {
+				_ = closer.Close()
+				return nil, nil, fmt.Errorf("%s: this connection cannot carry a write", user)
+			}
+			return target, closer, nil
+		}
+	}
+	if c.host == "" {
+		return nil, nil, fmt.Errorf("%s has no IMAP host: set one before sending changes", c.user)
+	}
+	return dial(net.JoinHostPort(c.host, fmt.Sprintf("%d", c.port)), c.user, c.password, c.mailbox)
 }
 
 // pageSize is the page the CLI runs with, so a resumable run and a hand-run one

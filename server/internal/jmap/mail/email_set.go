@@ -112,6 +112,13 @@ func (h *Handler) emailSet(ctx context.Context, accountID int32, args json.RawMe
 				}
 				continue
 			}
+			// Marked for the provider after the local write, never before: a marker
+			// with no move behind it would aim a MOVE at a folder the message
+			// never entered (#141).
+			if err := h.Store.MarkMovePending(ctx, accountID, id); err != nil {
+				notUpdated[rawID] = errorObject(unexpected("Email/set", err))
+				continue
+			}
 		}
 
 		if opErr := h.applyKeywords(ctx, accountID, id, ops); opErr != nil {
@@ -198,6 +205,12 @@ func (h *Handler) destroyMessages(ctx context.Context, accountID int32, ids []st
 			notDestroyed[rawID] = errorObject(unexpected("Email/set", err))
 			continue
 		}
+		// Destroy is a move to the account's Trash, and the server's copy has to
+		// follow it. The marker is the whole instruction.
+		if err := h.Store.MarkMovePending(ctx, accountID, id); err != nil {
+			notDestroyed[rawID] = errorObject(unexpected("Email/set", err))
+			continue
+		}
 		*destroyed = append(*destroyed, rawID)
 	}
 }
@@ -274,6 +287,15 @@ func (h *Handler) applyKeywords(ctx context.Context, accountID, messageID int32,
 			}
 		case "$draft":
 			if err := h.Store.SetDraft(ctx, accountID, messageID, op.on); err != nil {
+				return unexpected("Email/set", err)
+			}
+		}
+		// A keyword change is a local change until the provider confirms it. The
+		// marker is set once per write, after the branch, so a keyword added here
+		// later cannot quietly skip the write-back. $draft is left out: a draft is
+		// this port's own row and has no server copy to mark.
+		if op.name != "$draft" {
+			if err := h.Store.MarkFlagsPending(ctx, accountID, messageID); err != nil {
 				return unexpected("Email/set", err)
 			}
 		}
