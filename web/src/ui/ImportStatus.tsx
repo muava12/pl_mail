@@ -13,7 +13,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError } from '../auth/api'
-import { readImport, startImport, type ImportState } from '../mail/api'
+import { readImport, sendChanges, startImport, type ImportState } from '../mail/api'
 
 export function ImportStatus() {
   const [state, setState] = useState<ImportState | null>(null)
@@ -53,6 +53,38 @@ export function ImportStatus() {
     } finally {
       setBusy(false)
     }
+  }
+
+  async function resend() {
+    setBusy(true)
+    try {
+      await sendChanges()
+      // Whether the server took them or refused again, the count and the
+      // sentence come from the same read, so one load is the whole answer.
+      await load()
+    } catch (cause) {
+      setFailure(cause instanceof ApiError ? cause.message : 'The changes could not be sent.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // A change the mail server has not taken outlives the import, so this is
+  // checked before the strip's own "nothing to say" return: the person is looking
+  // at mail that is filed here and not there (#141).
+  if (state !== null && state.unsynced > 0) {
+    return (
+      <div className="import-strip" role="status">
+        <p className="import-text">
+          <strong>{state.account}</strong> has {state.unsynced}{' '}
+          {state.unsynced === 1 ? 'change' : 'changes'} the mail server has not taken yet.
+          {state.writeback ? ` The server said: ${state.writeback}` : ''}
+        </p>
+        <button className="btn-primary import-btn" type="button" disabled={busy} onClick={() => void resend()}>
+          {busy ? 'Sending…' : 'Send again'}
+        </button>
+      </div>
+    )
   }
 
   // Nothing to say once the ledger has closed: the inbox itself is the answer.

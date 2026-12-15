@@ -159,10 +159,14 @@ func (c *Client) Fetch(_ context.Context, uid uint32) (sync.Fetched, error) {
 	var set goimap.UIDSet
 	set.AddNum(goimap.UID(uid))
 
+	// Peek on purpose: a BODY[] without it sets \Seen on the server, so importing
+	// a mailbox would mark every message in it read for every other client. The
+	// read state this port stores has to come from the flags the server reports,
+	// not from the act of reading.
 	cmd := c.c.Fetch(set, &goimap.FetchOptions{
 		UID:         true,
 		Flags:       true,
-		BodySection: []*goimap.FetchItemBodySection{{}},
+		BodySection: []*goimap.FetchItemBodySection{{Peek: true}},
 	})
 
 	var raw []byte
@@ -214,4 +218,109 @@ func (c *Client) DeleteUID(_ context.Context, uid uint32) error {
 		return fmt.Errorf("expunge after uid %d: %w", uid, err)
 	}
 	return nil
+}
+
+// ---- The outbound direction (#141) --------------------------------------
+//
+// Everything above reads. These four writes are what carries a change made here
+// to the server, and they are the only places this package speaks a command that
+// alters mail. sync.Pusher is their one caller, so the retry and the refusal
+// rule live there rather than here: a transport reports what the server said and
+// lets the caller decide what it means.
+
+// Select points the connection at another folder. A no-op when it is already
+// selected, because SEARCH, FETCH and STORE are only valid in the selected
+// state and reselecting the same folder costs a round trip for nothing.
+func (c *Client) Select(mailbox string) error {
+	if mailbox == "" {
+		mailbox = "INBOX"
+	}
+	if c.mailbox == mailbox {
+		return nil
+	}
+	if _, err := c.c.Select(mailbox, nil).Wait(); err != nil {
+		return fmt.Errorf("select %s: %w", mailbox, err)
+	}
+	c.mailbox = mailbox
+	return nil
+}
+
+// StoreFlags makes the server's flags for one message match what local state
+// says: add is what the message must carry and remove is what it must not.
+//
+// It asserts instead of comparing, and that is what makes it idempotent: adding
+// \Seen to a message that already carries it is a no-op for the server, so a
+// pass that crashed before recording its success can run again and converge.
+// SILENT is deliberate: the answer is not read back because a STORE either
+// succeeded or answered NO, and NO is the refusal the caller shows.
+func (c *Client) StoreFlags(uid uint32, add, remove []string) error {
+	var set goimap.UIDSet
+	set.AddNum(goimap.UID(uid))
+
+	if len(add) > 0 {
+		if err := c.c.Store(set, &goimap.StoreFlags{
+			Op:     goimap.StoreFlagsAdd,
+			Silent: true,
+			Flags:  asFlags(add),
+		}, nil).Close(); err != nil {
+			return fmt.Errorf("add %v to uid %d in %s: %w", add, uid, c.mailbox, err)
+		}
+	}
+	if len(remove) > 0 {
+		if err := c.c.Store(set, &goimap.StoreFlags{
+			Op:     goimap.StoreFlagsDel,
+			Silent: true,
+			Flags:  asFlags(remove),
+		}, nil).Close(); err != nil {
+			return fmt.Errorf("remove %v from uid %d in %s: %w", remove, uid, c.mailbox, err)
+		}
+	}
+	return nil
+}
+
+// Move takes one message out of the selected folder and puts it in destination,
+// and answers the UID it holds there.
+//
+// The UID is not the one it had: RFC 6851 lets a server keep it and the
+// in-memory server used by the tests does not, so the number is read from the
+// COPYUID response rather than assumed. A server without UIDPLUS answers
+// nothing, and there the copy is the highest UID the destination holds — it was
+// just appended, so nothing later can be above it. That fallback is stated
+// rather than hidden because it is an assumption about a server, and a wrong
+// UID here means the next write lands on somebody else's message.
+func (c *Client) Move(uid uint32, destination string) (uint32, error) {
+	var set goimap.UIDSet
+	set.AddNum(goimap.UID(uid))
+
+	data, err := c.c.Move(set, destination).Wait()
+	if err != nil {
+		return 0, fmt.Errorf("move uid %d from %s to %s: %w", uid, c.mailbox, destination, err)
+	}
+	if data != nil && data.DestUIDs != nil {
+		if uids, err := expand(data.DestUIDs); err == nil && len(uids) == 1 {
+			return uint32(uids[0]), nil
+		}
+	}
+
+	// No COPYUID: the copy sits in the destination under the number the server
+	// assigned it, which is the highest one there.
+	if err := c.Select(destination); err != nil {
+		return 0, err
+	}
+	top, err := c.HighestUID(context.Background())
+	if err != nil || top == 0 {
+		return 0, fmt.Errorf("move uid %d to %s: the server named no uid and %s answers none: %w",
+			uid, destination, destination, err)
+	}
+	return top, nil
+}
+
+// asFlags turns the wire names the schema stores into the type the library
+// sends. The names are already the protocol's own (\Seen, \Flagged).
+func asFlags(names []string) []goimap.Flag {
+	out := make([]goimap.Flag, 0, len(names))
+	for _, name := range names {
+		out = append(out, goimap.Flag(name))
+	}
+	return out
 }

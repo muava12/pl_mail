@@ -382,10 +382,21 @@ func (e *Engine) act(ctx context.Context, messageID int32, action Action) error 
 			mailboxID = resolved
 		}
 		_, err := e.store.MoveMessage(ctx, e.account, messageID, mailboxID)
-		return err
+		if err != nil {
+			return err
+		}
+		// The filing is local, and the provider has to learn about it (#141). The
+		// marker is what the write-back pass reads; without it a filter that
+		// files a message leaves it in the server's INBOX until something else
+		// moves it.
+		return e.store.MarkMovePending(ctx, e.account, messageID)
 	case ActionMarkRead:
-		_, err := e.store.SetSeen(ctx, e.account, messageID, true)
-		return err
+		if _, err := e.store.SetSeen(ctx, e.account, messageID, true); err != nil {
+			return err
+		}
+		// Read here is read everywhere: the reference propagates \Seen for a rule
+		// that marks mail read, and so does this.
+		return e.store.MarkFlagsPending(ctx, e.account, messageID)
 	case ActionApplyLabel:
 		return e.store.AddMessageLabel(ctx, e.account, messageID, action.LabelID)
 	case ActionTrash:
@@ -399,7 +410,10 @@ func (e *Engine) act(ctx context.Context, messageID int32, action Action) error 
 			return err
 		}
 		_, err = e.store.MoveMessage(ctx, e.account, messageID, mailboxID)
-		return err
+		if err != nil {
+			return err
+		}
+		return e.store.MarkMovePending(ctx, e.account, messageID)
 	default:
 		return fmt.Errorf("%w: %q", ErrBadRule, action.Type)
 	}
