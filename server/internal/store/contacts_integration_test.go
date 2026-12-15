@@ -250,3 +250,56 @@ func TestContactSuggestionsAnswerTheOwnersLiveContacts(t *testing.T) {
 		t.Fatalf("suggest for a trashed contact = %+v, %v; want none", found, err)
 	}
 }
+
+// TestImportContactsStoresBytesPostgresRefuses is #191: a card or a book arrives
+// with a NUL byte in its text, Postgres refuses 0x00 in a text column, and the
+// whole import stopped at that row. The byte becomes U+FFFD, the character the
+// message path has used since #45, and the card is stored.
+func TestImportContactsStoresBytesPostgresRefuses(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	userID, accountID := fixtureContactOwner(t, s)
+
+	book := ContactBook{
+		Owner: userID, RemoteID: "http://carddav.test/nul/", Name: "Book\x00 One", AccountID: &accountID,
+	}
+	card := oneCard("nul", "Ada\x00 Lovelace", "http://carddav.test/nul/ada.vcf",
+		"BEGIN:VCARD\nVERSION:4.0\nUID:nul\nFN:Ada\x00 Lovelace\nEND:VCARD\n",
+		ContactEmail{Address: "ada\x00@analytical.example", Label: "work", Primary: true})
+	card.Company = "Analytical\x00 Engines"
+
+	if _, err := s.ImportContacts(ctx, book, []ContactCard{card}); err != nil {
+		t.Fatalf("import a card holding a NUL byte: %v", err)
+	}
+
+	var name, company, address, bookName string
+	if err := s.pool.QueryRow(ctx, `
+		SELECT c.display_name, coalesce(c.company, ''), e.email, b.name
+		FROM contacts_contact c
+		JOIN address_book b ON b.id = c.address_book_id
+		JOIN contacts_contact_email e ON e.contact_id = c.id
+		WHERE c.usr_id = $1 AND c.uid = 'nul'`, userID).Scan(&name, &company, &address, &bookName); err != nil {
+		t.Fatalf("read the card back: %v", err)
+	}
+
+	for _, got := range []struct{ column, value, want string }{
+		{"display_name", name, "Ada\uFFFD Lovelace"},
+		{"company", company, "Analytical\uFFFD Engines"},
+		{"contacts_contact_email.email", address, "ada\uFFFD@analytical.example"},
+		{"address_book.name", bookName, "Book\uFFFD One"},
+	} {
+		if got.value != got.want {
+			t.Errorf("%s = %q, want %q", got.column, got.value, got.want)
+		}
+	}
+
+	// The bytes are the card's own, so a second import still writes nothing: the
+	// guard changes what is stored, not what makes two imports the same.
+	again, err := s.ImportContacts(ctx, book, []ContactCard{card})
+	if err != nil {
+		t.Fatalf("second import of the same card: %v", err)
+	}
+	if again.Unchanged != 1 {
+		t.Fatalf("second import = %+v, want the one card unchanged", again)
+	}
+}

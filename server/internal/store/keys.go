@@ -36,6 +36,7 @@ const keysForAddressQuery = `
 // No row is not an error: a sender plMail has no key for is the ordinary case,
 // and it is what a signature check reports as an unknown key.
 func (s *Store) KeysForAddress(ctx context.Context, accountID int32, email string) ([]mailcrypto.Key, error) {
+	email = normalizeAddress(email)
 	if email == "" {
 		return nil, nil
 	}

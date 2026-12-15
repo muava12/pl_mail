@@ -105,6 +105,10 @@ const (
 
 // ImportContacts writes the cards into the book and reports what changed.
 //
+// Every text value in the book and in its cards arrives from a CardDAV server,
+// so it is made storable once, here, before the first row is written: one NUL
+// byte in a display name stopped a whole import at that card (#191).
+//
 // The whole import is one transaction: the book row, its cards, their addresses,
 // the book's sync stamp and the duplicate report. A card the schema refuses
 // therefore fails the import rather than being skipped: Postgres refuses every
@@ -112,6 +116,8 @@ const (
 // answer either. The caller decides what a card is at all (internal/contacts
 // refuses the one with no UID before this runs).
 func (s *Store) ImportContacts(ctx context.Context, book ContactBook, cards []ContactCard) (ContactImportResult, error) {
+	book, cards = normalizeBook(book), normalizeCards(cards)
+
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return ContactImportResult{}, fmt.Errorf("contacts: begin: %w", err)
@@ -165,9 +171,7 @@ func ensureContactBook(ctx context.Context, tx pgx.Tx, book ContactBook) (int32,
 	if name == "" {
 		name = book.RemoteID
 	}
-	if len(name) > 120 {
-		name = name[:120] // the column is varchar(120)
-	}
+	name = truncateText(name, 120) // the column is varchar(120)
 
 	var id int32
 	err := tx.QueryRow(ctx, `
@@ -381,4 +385,56 @@ func nullText(s string) *string {
 		return nil
 	}
 	return &s
+}
+
+// normalizeBook returns the book with the text a column can hold. The name is
+// what address_book.name shows and the column is varchar(120), so it is cut
+// first and its characters are not split.
+func normalizeBook(book ContactBook) ContactBook {
+	book.RemoteID = sqlText(book.RemoteID)
+	book.Name = truncateText(sqlText(book.Name), 120)
+	return book
+}
+
+// normalizeCards returns the cards with the text a column can hold, in a slice
+// of its own: the caller's cards are not this package's to rewrite.
+func normalizeCards(cards []ContactCard) []ContactCard {
+	out := make([]ContactCard, len(cards))
+	for i, card := range cards {
+		out[i] = normalizeCard(card)
+	}
+	return out
+}
+
+// normalizeCard returns one card, column for column, with every value made
+// storable. The raw vCard bytes go through the same guard as the projections of
+// them: both are text, and the idempotency rule compares like with like.
+func normalizeCard(card ContactCard) ContactCard {
+	card.UID = sqlText(card.UID)
+	card.DisplayName = sqlText(card.DisplayName)
+	card.GivenName = sqlText(card.GivenName)
+	card.FamilyName = sqlText(card.FamilyName)
+	card.MiddleName = sqlText(card.MiddleName)
+	card.NamePrefix = sqlText(card.NamePrefix)
+	card.NameSuffix = sqlText(card.NameSuffix)
+	card.Nickname = sqlText(card.Nickname)
+	card.Company = sqlText(card.Company)
+	card.Department = sqlText(card.Department)
+	card.JobTitle = sqlText(card.JobTitle)
+	card.Href = sqlText(card.Href)
+	card.ETag = sqlText(card.ETag)
+	card.Raw = sqlText(card.Raw)
+
+	if card.Emails != nil {
+		emails := make([]ContactEmail, len(card.Emails))
+		for i, email := range card.Emails {
+			// The address keeps the case the card gives it: lower case is what the
+			// duplicate report compares, not what the import stores.
+			email.Address = sqlText(email.Address)
+			email.Label = sqlText(email.Label)
+			emails[i] = email
+		}
+		card.Emails = emails
+	}
+	return card
 }
