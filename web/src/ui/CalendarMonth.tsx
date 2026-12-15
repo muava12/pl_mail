@@ -125,7 +125,7 @@ export function CalendarMonth({ initial }: Props) {
       setError('There is no calendar to write on yet.')
       return
     }
-    setEditor(newDraft(day, zone))
+    setEditor(newDraft(day, zone, targetCalendar.id))
   }
 
   /** A chip clicked: the event as the server publishes it, then the editor. */
@@ -287,6 +287,7 @@ export function CalendarMonth({ initial }: Props) {
         <CalendarEditor
           draft={editor}
           calendarId={targetCalendar?.id ?? ''}
+          calendars={payload?.calendars ?? []}
           onClose={() => setEditor(null)}
           onChanged={() => load()}
         />

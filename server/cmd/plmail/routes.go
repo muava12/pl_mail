@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -64,8 +66,9 @@ type monthCalendar struct {
 	Visible bool   `json:"visible"`
 }
 
-// handleCalendarMonth answers GET /api/calendar/events?month=YYYY-MM&tz=Zone with
-// /one month of occurrences, expanded from the events' rules.
+// handleCalendarMonth answers GET /api/calendar/events with the occurrences of a
+// window: ?month=YYYY-MM for the month grid, or ?from=YYYY-MM-DD&to=YYYY-MM-DD
+// (both ends drawn) for the week grid. Every rule is expanded server-side.
 //
 // It exists because the browser holds no app password: the JMAP surface is for
 // clients that authenticate, and this view route reads the same frozen tables
@@ -76,11 +79,7 @@ func handleCalendarMonth(reader *calendar.Reader, accountID int32) http.HandlerF
 		zone := r.URL.Query().Get("tz")
 		viewer := calendar.LoadLocation(zone)
 
-		month := r.URL.Query().Get("month")
-		if month == "" {
-			month = time.Now().In(viewer).Format("2006-01")
-		}
-		window, err := calendar.ParseMonth(month, zone)
+		window, err := viewWindow(r.URL.Query(), viewer)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
@@ -158,10 +157,26 @@ func handleCalendarMonth(reader *calendar.Reader, accountID int32) http.HandlerF
 		}
 
 		writeJSON(w, http.StatusOK, map[string]any{
-			"month":       window.From.Format("2006-01"),
+			"month":       window.From.In(viewer).Format("2006-01"),
 			"window":      map[string]string{"from": window.From.UTC().Format(time.RFC3339), "to": window.To.UTC().Format(time.RFC3339)},
 			"calendars":   list,
 			"occurrences": occurrences,
 		})
 	}
+}
+
+// viewWindow is the window a calendar view asked for: a month, or the run of days
+// a week grid holds. `from`/`to` win, because a week is not a calendar month.
+func viewWindow(query url.Values, viewer *time.Location) (calendar.Window, error) {
+	if from, to := query.Get("from"), query.Get("to"); from != "" || to != "" {
+		if from == "" || to == "" {
+			return calendar.Window{}, fmt.Errorf("calendar: from and to go together")
+		}
+		return calendar.ParseSpan(from, to, query.Get("tz"))
+	}
+	month := query.Get("month")
+	if month == "" {
+		month = time.Now().In(viewer).Format("2006-01")
+	}
+	return calendar.ParseMonth(month, query.Get("tz"))
 }

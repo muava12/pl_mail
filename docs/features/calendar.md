@@ -143,12 +143,11 @@ Three things about the grid are worth knowing:
   changed in the editor.
 - **It opens scrolled to the working day** rather than to midnight, which costs one scroll to reach
   the night instead of one scroll to reach everything.
-- **Double-clicking empty space creates an event there**, starting at the quarter hour under the
-  pointer. A *single* click deliberately does not, and that is the whole reason it is a double: a
-  single click on the background has to be told apart from the end of a drag on every release, and
-  getting that wrong opens a dialog every time you finish moving a meeting. Each day heading keeps
-  its own **+** button, which is the same thing for a keyboard — a double-click is not a gesture a
-  keyboard has.
+- **Clicking an empty slot creates an event there**: a 30 minute event that starts at the quarter
+  hour under the pointer, and the title is focused, so the click is a create rather than a browse.
+  A press that then travels is a drag, and a press that does not is a click: the tell is the
+  travel, not the number of clicks. The toolbar keeps its **+** button, which is the same thing for
+  a keyboard, and each block opens the editor with Enter.
 
 A seven-day week is tight below about 640 pixels — each column ends up around fifty pixels and a
 block says its colour and little else. The paths a phone actually takes into the calendar avoid it:
@@ -241,17 +240,17 @@ off it, leaving the series and every other instance untouched.
 
 On the time grid, an event block can be dragged to another time or another day, and resized by its
 bottom edge. Changes snap to fifteen minutes. Nothing is written while you drag — the preview is
-drawn in the browser and thrown away, and the change is submitted as an ordinary form when you let
-go, so the grid you end up looking at is the one the server drew. A request that fails cannot leave
-a block sitting somewhere the database disagrees with.
+drawn in the browser and thrown away, and the change is submitted once, when you let go, so the
+grid you end up looking at is the one the server drew. A request that fails cannot leave a block
+sitting somewhere the database disagrees with.
 
-The keyboard does the same work: focus a block, then hold **Alt** and use the arrow keys to move it,
-**Alt+Shift** to change how long it lasts, **Enter** to save and **Escape** to put it back. Every
-change is announced, so a screen reader hears where the block went.
+When a drag or a resize has landed, an **Undo** bar says what it did, and the bar's button puts the
+block back on the times it had. Dragging a repeating occurrence moves every occurrence of the
+series: the exceptions that would move one of them are not decided yet.
 
-A repeating event asks the same this-one-or-all question a drag would otherwise answer silently, in a
-dialog, before anything is submitted. An event on a calendar that does not accept changes cannot be
-dragged at all, and says so.
+A save the server refuses says why: the reason is drawn beside the field it is about, and the values
+you typed are still the ones the form holds, so a refusal is something to read and answer, not a
+revert to discover.
 
 ## One event on several calendars
 

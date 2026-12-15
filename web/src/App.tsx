@@ -5,7 +5,7 @@ import { Admin } from './admin/Admin'
 import { SelfTest } from './admin/SelfTest'
 import { ComposeProvider, useCompose } from './compose/Composer'
 import { DraftsList } from './drafts/DraftsList'
-import { CalendarMonth } from './ui/CalendarMonth'
+import { CalendarScreen } from './ui/CalendarScreen'
 import { CalendarPane } from './ui/CalendarPane'
 import { ClockChip } from './ui/Clock'
 import { Icons } from './ui/icons'
@@ -172,7 +172,7 @@ function ShellBody({ query, onQueryChange }: { query: string; onQueryChange: (va
             <Route path="/drafts" element={<DraftsList />} />
             <Route path="/threads" element={<MailList empty="No threads yet." query={query} />} />
             <Route path="/threads/:id" element={<ThreadRoute />} />
-            <Route path="/calendar" element={<CalendarMonth />} />
+            <Route path="/calendar" element={<CalendarScreen />} />
             <Route path="/settings" element={<Settings />} />
             {/* Every page of the settings tree, one route (#123). The tree itself
                 decides what a slug means, and an address it does not have is sent

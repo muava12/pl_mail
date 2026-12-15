@@ -3,12 +3,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Icons } from './icons'
 import {
   alertChoices,
+  applyFailure,
   deleteStep,
   payloadFromDraft,
   validateDraft,
   REPEATS,
   type DeleteState,
   type EditorDraft,
+  type Problem,
   type RepeatChoice,
 } from './calendarEditor'
 import { FieldLabel } from './FieldLabel'
@@ -58,17 +60,16 @@ const REPEAT_LABELS: Record<RepeatChoice, string> = {
 type Props = {
   /** The event as it was opened, or a fresh one for a click on an empty day. */
   draft: EditorDraft
-  /** The calendar a new event is filed on. */
+  /** The calendar a new event is filed on when the draft names none. */
   calendarId: string
+  /** Every calendar a new event could be filed on, for the picker. */
+  calendars?: { id: string; name: string; color: string }[]
   onClose: () => void
   /** A save or a delete landed; the month is stale. */
   onChanged: () => void
 }
 
-/** One failure, and the field it belongs beside. */
-type Problem = { field: string; message: string }
-
-export function CalendarEditor({ draft: opened, calendarId, onClose, onChanged }: Props) {
+export function CalendarEditor({ draft: opened, calendarId, calendars, onClose, onChanged }: Props) {
   const [draft, setDraft] = useState<EditorDraft>(opened)
   const [problems, setProblems] = useState<Problem[]>([])
   const [busy, setBusy] = useState(false)
@@ -116,7 +117,15 @@ export function CalendarEditor({ draft: opened, calendarId, onClose, onChanged }
         },
       )
       if (!response.ok) {
-        setProblems(problemsOf(await response.json().catch(() => null), 'The event could not be saved.'))
+        // The draft keeps what was typed: only the problems change. A form that
+        // reset itself on a refusal is the silent revert #112 rules out.
+        const failure = applyFailure(
+          draft,
+          await response.json().catch(() => null),
+          'The event could not be saved.',
+        )
+        setDraft(failure.draft)
+        setProblems(failure.problems)
         setBusy(false)
         return
       }
@@ -141,7 +150,12 @@ export function CalendarEditor({ draft: opened, calendarId, onClose, onChanged }
     try {
       const response = await fetch(`/api/calendar/events/${draft.id}`, { method: 'DELETE' })
       if (!response.ok) {
-        setProblems(problemsOf(await response.json().catch(() => null), 'The event could not be deleted.'))
+        const failure = applyFailure(
+          draft,
+          await response.json().catch(() => null),
+          'The event could not be deleted.',
+        )
+        setProblems(failure.problems)
         setBusy(false)
         setDeleting('idle')
         return
@@ -199,8 +213,10 @@ export function CalendarEditor({ draft: opened, calendarId, onClose, onChanged }
                 type="datetime-local"
                 aria-label="Starts"
                 value={draft.start}
+                aria-invalid={problemFor('start') !== undefined}
                 onChange={(event) => update('start', event.target.value)}
               />
+              {problemFor('start') ? <em className="cal-field-error">{problemFor('start')}</em> : null}
             </label>
             <label className="cal-field">
               <FieldLabel>Ends</FieldLabel>
@@ -214,6 +230,35 @@ export function CalendarEditor({ draft: opened, calendarId, onClose, onChanged }
               {problemFor('end') ? <em className="cal-field-error">{problemFor('end')}</em> : null}
             </label>
           </div>
+
+          <label className="cal-field">
+            <FieldLabel>Calendar</FieldLabel>
+            {draft.id === null && (calendars ?? []).length > 1 ? (
+              <select
+                aria-label="Calendar"
+                value={draft.calendarId !== '' ? draft.calendarId : calendarId}
+                aria-invalid={problemFor('calendar') !== undefined}
+                onChange={(event) => update('calendarId', event.target.value)}
+              >
+                {(calendars ?? []).map((calendar) => (
+                  <option key={calendar.id} value={calendar.id}>
+                    {calendar.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              // A stored event already sits on a calendar. Moving it is the change
+              // of kind the write path treats as a copy of its own, so the row says
+              // where it is rather than offering a picker it cannot honour.
+              <input
+                type="text"
+                aria-label="Calendar"
+                readOnly
+                value={calendarName(calendars, draft.calendarId !== '' ? draft.calendarId : calendarId)}
+              />
+            )}
+            {problemFor('calendar') ? <em className="cal-field-error">{problemFor('calendar')}</em> : null}
+          </label>
 
           <div className="cal-field-row">
             <label className="cal-check">
@@ -344,29 +389,9 @@ export function CalendarEditor({ draft: opened, calendarId, onClose, onChanged }
   )
 }
 
-/** The problems a refusal carries, against the fields they name. */
-function problemsOf(body: unknown, fallback: string): Problem[] {
-  if (body === null || typeof body !== 'object') return [{ field: '', message: fallback }]
-  const payload = body as { error?: unknown; properties?: unknown }
-  const message = typeof payload.error === 'string' && payload.error !== '' ? payload.error : fallback
-  const names = Array.isArray(payload.properties) ? payload.properties.filter((name) => typeof name === 'string') : []
-  if (names.length === 0) return [{ field: '', message }]
-  return names.map((name) => ({ field: fieldFor(String(name)), message }))
-}
-
-/** The form field a JSCalendar property is drawn as. */
-function fieldFor(property: string): string {
-  switch (property) {
-    case 'title':
-      return 'title'
-    case 'start':
-    case 'duration':
-      return 'start'
-    case 'timeZone':
-      return 'timeZone'
-    default:
-      return ''
-  }
+/** The name of the calendar a draft names, for the read-only row. */
+function calendarName(calendars: { id: string; name: string }[] | undefined, id: string): string {
+  return (calendars ?? []).find((calendar) => calendar.id === id)?.name ?? ''
 }
 
 /** The day after the one a mid-morning start falls on, as a midnight value. */

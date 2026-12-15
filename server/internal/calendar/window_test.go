@@ -120,3 +120,42 @@ func TestExpandFindsEventAtTheLocalMonthEdge(t *testing.T) {
 		t.Fatalf("%d instances in the Honolulu March window, want 0", len(got))
 	}
 }
+
+// A week view asks for seven dates and means seven whole days, so the window ends
+// the day after the last one drawn.
+func TestSpanWindowCoversEveryDayItNames(t *testing.T) {
+	berlin := LoadLocation("Europe/Berlin")
+	window, err := ParseSpan("2026-03-23", "2026-03-29", "Europe/Berlin")
+	if err != nil {
+		t.Fatalf("ParseSpan: %v", err)
+	}
+	if got := window.From.Format(time.RFC3339); got != "2026-03-23T00:00:00+01:00" {
+		t.Errorf("from = %s, want the Monday's midnight", got)
+	}
+	if got := window.To.Format(time.RFC3339); got != "2026-03-30T00:00:00+02:00" {
+		t.Errorf("to = %s, want the Monday after the Sunday", got)
+	}
+	// That week carries the spring change, so it is 167 hours and still 7 days.
+	if got := window.To.Sub(window.From).Hours(); got != 167 {
+		t.Errorf("width = %v hours, want 167", got)
+	}
+	if got := window.Days(); got != 7 {
+		t.Errorf("days = %d, want 7", got)
+	}
+	// An event at 23:30 on the Sunday belongs to the week.
+	if !window.Contains(time.Date(2026, time.March, 29, 23, 30, 0, 0, berlin)) {
+		t.Error("a late event on the last day is not in the window")
+	}
+}
+
+func TestParseSpanRefusesWhatItCannotRead(t *testing.T) {
+	if _, err := ParseSpan("2026-03-29", "2026-03-23", "UTC"); err == nil {
+		t.Error("a span that ends before it starts was accepted")
+	}
+	if _, err := ParseSpan("23.03.2026", "2026-03-23", "UTC"); err == nil {
+		t.Error("a date in another notation was accepted")
+	}
+	if _, err := ParseSpan("2026-01-01", "2026-12-31", "UTC"); err == nil {
+		t.Error("a year-long span was accepted")
+	}
+}

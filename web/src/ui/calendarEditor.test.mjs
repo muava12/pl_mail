@@ -12,9 +12,11 @@ import test from 'node:test'
 
 import {
   alertChoices,
+  applyFailure,
   deleteStep,
   draftFromEvent,
   newDraft,
+  newDraftAt,
   payloadFromDraft,
   validateDraft,
 } from './calendarEditor.ts'
@@ -207,4 +209,61 @@ test('deleting an event asks first', () => {
   assert.equal(deleteStep('confirming', 'cancel'), 'idle')
   // A second press of the same button does not undo the question.
   assert.equal(deleteStep('confirming', 'ask'), 'confirming')
+})
+
+test('a new event is filed on the calendar the form names', () => {
+  const draft = newDraft('2026-06-02', 'Europe/Berlin', '3')
+
+  assert.equal(draft.calendarId, '3')
+  assert.deepEqual(payloadFromDraft(draft, '9').calendarIds, { '3': true })
+})
+
+test('a slot clicked on the grid becomes a draft of exactly that length', () => {
+  const draft = newDraftAt('2026-06-02T13:30', '2026-06-02T14:00', 'Europe/Berlin', '3')
+
+  assert.equal(draft.id, null)
+  assert.equal(draft.start, '2026-06-02T13:30')
+  assert.equal(payloadFromDraft(draft, '3').duration, 'PT30M')
+})
+
+test('a stored event opens on its own calendar', () => {
+  const draft = draftFromEvent({ id: '9', calendarIds: { '4': true }, title: 'Standup', start: '2026-06-02T09:00:00' })
+
+  assert.equal(draft.calendarId, '4')
+})
+
+test('a refused save keeps every typed value and says which field it refused', () => {
+  const typed = {
+    ...newDraft('2026-06-02', 'Europe/Berlin', '3'),
+    title: 'Quartalsplanung',
+    start: '2026-06-02T13:00',
+    end: '2026-06-02T13:30',
+    description: 'Zahlen mitbringen',
+    repeat: 'weekly',
+  }
+
+  const failure = applyFailure(
+    typed,
+    { error: 'Those times do not work.', properties: ['start'] },
+    'The event could not be saved.',
+  )
+
+  // The values the person typed are the ones the form keeps holding.
+  assert.deepEqual(failure.draft, typed)
+  assert.equal(failure.draft.title, 'Quartalsplanung')
+  assert.equal(failure.draft.description, 'Zahlen mitbringen')
+  assert.equal(failure.draft.repeat, 'weekly')
+  // And the reason sits beside the field it is about.
+  assert.deepEqual(failure.problems, [{ field: 'start', message: 'Those times do not work.' }])
+})
+
+test('a refusal that names no field is still one sentence to read', () => {
+  const draft = newDraft('2026-06-02', 'UTC', '3')
+
+  const failure = applyFailure(draft, { error: 'The server is busy.' }, 'The event could not be saved.')
+  assert.deepEqual(failure.problems, [{ field: '', message: 'The server is busy.' }])
+
+  const noBody = applyFailure(draft, null, 'The event could not be saved.')
+  assert.deepEqual(noBody.problems, [{ field: '', message: 'The event could not be saved.' }])
+  assert.deepEqual(noBody.draft, draft)
 })

@@ -1,4 +1,4 @@
-<!-- translated-from: features/calendar.md sha1:a96043fc738852e6083c4e853613d3b38e21ccdd -->
+<!-- translated-from: features/calendar.md sha1:15229c812778ed68a8bcfff6ebed19b1a9d067d4 -->
 
 # Kalender
 
@@ -160,12 +160,12 @@ Drei Dinge über das Raster sind es wert, gewusst zu werden:
   und Arten werden im Editor geändert.
 - **Es öffnet auf den Arbeitstag gescrollt** statt auf Mitternacht, was ein Scrollen kostet, um die
   Nacht zu erreichen, statt eines Scrollens, um alles zu erreichen.
-- **Ein Doppelklick auf leere Fläche legt dort einen Termin an**, beginnend zur Viertelstunde unter
-  dem Zeiger. Ein *einfacher* Klick tut das bewusst nicht, und genau deshalb ist es ein Doppelklick:
-  Ein einfacher Klick auf den Hintergrund müsste bei jedem Loslassen vom Ende eines Ziehens
-  unterschieden werden, und wenn das schiefgeht, öffnet sich jedes Mal ein Dialog, wenn du eine
-  Besprechung verschoben hast. Jede Tagesüberschrift trägt weiterhin ihre eigene Schaltfläche **+**,
-  die dasselbe für die Tastatur ist — einen Doppelklick hat eine Tastatur nicht.
+- **Ein Klick auf ein leeres Zeitfenster legt dort einen Termin an:** einen 30-minütigen Termin, der
+  zur Viertelstunde unter dem Zeiger beginnt, und der Titel ist fokussiert, damit der Klick ein
+  Anlegen ist und kein Durchstöbern. Ein Druck, der sich dann fortbewegt, ist ein Ziehen, und ein
+  Druck, der es nicht tut, ist ein Klick: Der Unterschied ist die Fortbewegung, nicht die Klickzahl.
+  Die Symbolleiste behält ihre Schaltfläche **+**, die dasselbe für die Tastatur ist, und jeder Block
+  öffnet den Editor mit Enter.
 
 Eine Sieben-Tage-Woche wird unterhalb von etwa 640 Pixeln eng — jede Spalte landet bei ungefähr
 fünfzig Pixeln, und ein Block sagt seine Farbe und sonst wenig. Die Wege, die ein Telefon tatsächlich
@@ -270,17 +270,18 @@ Termininstanz heraus und lässt die Serie und jede andere Instanz unberührt.
 Auf dem Zeitraster lässt sich ein Terminblock auf eine andere Zeit oder einen anderen Tag ziehen und
 an seiner Unterkante in der Länge ändern. Änderungen rasten auf fünfzehn Minuten ein. Während des
 Ziehens wird nichts geschrieben — die Vorschau wird im Browser gezeichnet und wieder verworfen, und
-die Änderung wird beim Loslassen als ganz gewöhnliches Formular abgeschickt, sodass das Raster, das
-du danach ansiehst, das vom Server gezeichnete ist. Eine fehlgeschlagene Anfrage kann keinen Block
-dort stehen lassen, wo die Datenbank ihm widerspricht.
+die Änderung wird beim Loslassen genau einmal abgeschickt, sodass das Raster, das du danach ansiehst,
+das vom Server gezeichnete ist. Eine fehlgeschlagene Anfrage kann keinen Block dort stehen lassen, wo
+die Datenbank ihm widerspricht.
 
-Die Tastatur leistet dasselbe: Setz den Fokus auf einen Block, halte dann **Alt** und verschieb ihn
-mit den Pfeiltasten, **Alt+Umschalt** ändert seine Dauer, **Enter** speichert und **Escape** nimmt es
-zurück. Jede Änderung wird angesagt, ein Screenreader hört also, wohin der Block gewandert ist.
+Wenn ein Ziehen oder eine Längenänderung gelandet ist, sagt eine **Rückgängig**-Leiste, was sie
+getan hat, und ihre Taste stellt den Block auf die Zeiten zurück, die er hatte. Ein Ziehen einer
+Wiederholungsinstanz verschiebt jede Instanz der Serie: Die Ausnahmen, die nur eine von ihnen
+verschieben würden, sind noch nicht entschieden.
 
-Ein Serientermin stellt vor dem Abschicken in einem Dialog dieselbe Frage nach dieser einen Instanz
-oder allen, die ein Ziehen sonst stillschweigend beantworten würde. Ein Termin in einem Kalender, der
-keine Änderungen annimmt, lässt sich gar nicht erst ziehen und sagt das auch.
+Ein Speichern, das der Server ablehnt, sagt, warum: Der Grund erscheint neben dem Feld, das ihn
+betrifft, und die Werte, die du eingegeben hast, sind weiterhin die, die das Formular hält — eine
+Ablehnung ist also etwas zum Lesen und Beantworten, nicht ein Zurückrollen, das man erst entdeckt.
 
 ## Ein Termin in mehreren Kalendern
 

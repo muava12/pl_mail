@@ -131,6 +131,7 @@ const FIELDS = {
     },
     'ui/CalendarEditor.tsx': {
         Title: 'required',
+        Calendar: 'required',
         Starts: 'required',
         Ends: 'required',
         'Time zone': 'required',
