@@ -10,6 +10,7 @@ package main
 import (
 	"context"
 
+	"github.com/muava12/pl_mail/server/internal/gmail"
 	"github.com/muava12/pl_mail/server/internal/imap"
 	"github.com/muava12/pl_mail/server/internal/store"
 	mailsync "github.com/muava12/pl_mail/server/internal/sync"
@@ -27,10 +28,14 @@ func writebackDial(st *store.Store, imapRunner *imap.Runner) func(context.Contex
 		if err != nil {
 			return nil, nil, err
 		}
-		// One entry so far. The IMAP runner dials for itself inside its pass, so
-		// there is no connection to hand back here.
-		if provider == store.ProviderImap {
+		// The IMAP runner dials for itself inside its pass, so there is no connection
+		// to hand back here. The Gmail pass authenticates from the account row on
+		// every pass, because an access token is the thing that expires.
+		switch provider {
+		case store.ProviderImap:
 			return imapRunner, nil, nil
+		case store.ProviderGmail:
+			return &gmail.Pusher{Store: st}, nil, nil
 		}
 		return nil, nil, mailsync.ErrNoProvider
 	}

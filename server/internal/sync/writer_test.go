@@ -33,7 +33,9 @@ type recordingProvider struct {
 	err    error
 
 	// entered and release, when set, hold the pass inside Push so a test can start
-	// a second one and see what the claim did without racing a timer.
+	// a second one and see what the claim did. entered is buffered: a pass that got
+	// in when it should not have must not deadlock the test that is about to say
+	// so, because a hang is a failure nobody can read.
 	entered chan struct{}
 	release chan struct{}
 
@@ -99,7 +101,7 @@ func TestSweepCarriesEveryWaitingAccount(t *testing.T) {
 // pass and the provider is entered once, so a tick and a press cannot speak to one
 // mailbox at the same time.
 func TestTwoPassesOfOneAccountDoNotOverlap(t *testing.T) {
-	provider := &recordingProvider{entered: make(chan struct{}), release: make(chan struct{})}
+	provider := &recordingProvider{entered: make(chan struct{}, 2), release: make(chan struct{})}
 	w := &Writer{
 		Accounts: waitingAccounts{ids: []int32{11}},
 		Claims:   NewClaims(),
@@ -115,8 +117,18 @@ func TestTwoPassesOfOneAccountDoNotOverlap(t *testing.T) {
 	}()
 	<-provider.entered
 
-	if _, err := w.Run(context.Background(), 11); !errors.Is(err, ErrBusy) {
-		t.Fatalf("second pass answered %v, want ErrBusy", err)
+	second := make(chan error, 1)
+	go func() {
+		_, err := w.Run(context.Background(), 11)
+		second <- err
+	}()
+	select {
+	case err := <-second:
+		if !errors.Is(err, ErrBusy) {
+			t.Fatalf("second pass answered %v, want ErrBusy", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("a second pass entered the provider while the first was still running")
 	}
 
 	close(provider.release)

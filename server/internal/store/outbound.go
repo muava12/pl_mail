@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"fmt"
+
+	"github.com/muava12/pl_mail/server/internal/enc"
 )
 
 // What the person changed here and the provider has not been told (#141).
@@ -20,17 +22,27 @@ import (
 // The importer does not: it copies the server's flags into the row, so marking
 // those pending would echo every imported message straight back.
 //
-// Only an account with an IMAP host is marked. A Gmail or Graph account shares
-// these columns in the reference, but nothing in this port writes to those
-// providers yet, so a marker there would be work no pass could ever drain and a
-// pending count that never reaches zero.
+// A marker is set for an account whose protocol has a write-back path here and for
+// no other (#141, #225): a marker nothing drains is a pending count that never
+// reaches zero and a person told about work no pass can do.
 
-// pendingMarkerQuery is the guard both Mark* methods carry: the account must be
-// an IMAP account whose host is known. FULL is what the settings form stores.
+// pendingMarkerQuery is the guard both Mark* methods carry: the account must speak
+// a protocol this install can carry a change over. FULL is what the settings form
+// stores.
+//
+// Three shapes qualify (#225): an IMAP account with a known host; a Gmail or
+// Microsoft account, which the reference records as an OAuth2 account rather than
+// as a protocol, so the protocol column still says 'imap' and only the pair
+// auth_type/oauth_provider tells it apart. A JMAP account is not marked yet: no
+// pass here can carry one, and a marker nothing drains would be a count on the
+// screen that never reaches zero.
 const pendingMarkerQuery = `
 	FROM account a
 	WHERE a.id = m.account_id AND m.id = $2 AND m.account_id = $1
-	  AND a.incoming_protocol = 'imap' AND a.imap_host IS NOT NULL AND a.imap_host <> ''`
+	  AND (
+	    (a.incoming_protocol = 'imap' AND a.imap_host IS NOT NULL AND a.imap_host <> '')
+	    OR (a.auth_type = 'oauth2' AND a.oauth_provider IN ('google', 'microsoft'))
+	  )`
 
 // MarkFlagsPending records that this message's read or starred state changed
 // here and has to be carried to the server by the next write-back pass.
@@ -331,4 +343,228 @@ func (s *Store) ConfirmMove(ctx context.Context, accountID, messageID, fromMailb
 		return fmt.Errorf("commit confirm move: %w", err)
 	}
 	return s.RefreshAccountCounts(ctx, accountID)
+}
+
+// ── Gmail (#225) ─────────────────────────────────────────────────────────────
+//
+// Gmail addresses a message by an id that survives a move, so none of the IMAP
+// pass's two-address model applies: there is no folder to select, no UID, and a
+// "move" is the label set changing. What stays the same is the two markers, which
+// is why these reads sit beside the IMAP ones: the person's write sets the same
+// column whichever server is on the other end.
+
+// GmailChange is one message whose read or starred state is pending on Gmail:
+// the id the API knows it by, the folder it is filed in here, and the state local
+// truth says it must end up in.
+type GmailChange struct {
+	MessageID int32
+	GmailID   string
+	// Mailbox is the folder's path here, for the refusal's sentence and the log.
+	Mailbox string
+	Seen    bool
+	Starred bool
+}
+
+// PendingGmailFlags lists one Gmail account's unconfirmed read and starred
+// changes.
+//
+// A row without gmail_id is left out rather than settled: it is a message this
+// install never learned the provider's id for, so there is nothing to assert and
+// clearing the marker would claim a change the server never heard about. The
+// count on the screen keeps it visible instead.
+func (s *Store) PendingGmailFlags(ctx context.Context, accountID int32) ([]GmailChange, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT m.id, m.gmail_id, COALESCE(mb.full_path, ''),
+		       m.seen_at IS NOT NULL, m.starred_at IS NOT NULL
+		FROM message m
+		LEFT JOIN mailbox mb ON mb.id = m.mailbox_id
+		WHERE m.account_id = $1 AND m.flags_touched_at IS NOT NULL
+		  AND m.gmail_id IS NOT NULL AND m.gmail_id <> '' AND m.vanished_at IS NULL
+		ORDER BY m.id`, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("list pending Gmail flag changes: %w", err)
+	}
+	defer rows.Close()
+
+	var out []GmailChange
+	for rows.Next() {
+		var c GmailChange
+		if err := rows.Scan(&c.MessageID, &c.GmailID, &c.Mailbox, &c.Seen, &c.Starred); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// GmailMove is one message the person filed somewhere else here, in the labels
+// Gmail speaks: the label it is leaving, the label it has to arrive in, and the
+// folder each of those is here.
+type GmailMove struct {
+	MessageID int32
+	GmailID   string
+	From      int32
+	To        int32
+	// Mailbox is the folder the message is leaving, for the refusal's sentence.
+	Mailbox string
+}
+
+// PendingGmailMoves lists one Gmail account's unconfirmed moves.
+//
+// The destination is the location row without a UID, exactly as the IMAP query
+// reads it, because MoveMessage writes that row whichever provider the account
+// speaks. A message whose destination is the folder it is already in is not
+// pending: there is nothing to carry.
+func (s *Store) PendingGmailMoves(ctx context.Context, accountID int32) ([]GmailMove, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT m.id, m.gmail_id, m.mailbox_id, l.mailbox_id, COALESCE(mb.full_path, '')
+		FROM message m
+		JOIN message_location l ON l.message_id = m.id AND l.imap_uid IS NULL
+		LEFT JOIN mailbox mb ON mb.id = m.mailbox_id
+		WHERE m.account_id = $1 AND m.labels_touched_at IS NOT NULL
+		  AND m.gmail_id IS NOT NULL AND m.gmail_id <> ''
+		  AND m.vanished_at IS NULL AND l.mailbox_id <> m.mailbox_id
+		ORDER BY m.id, l.id`, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("list pending Gmail moves: %w", err)
+	}
+	defer rows.Close()
+
+	var out []GmailMove
+	seen := map[int32]bool{}
+	for rows.Next() {
+		var c GmailMove
+		if err := rows.Scan(&c.MessageID, &c.GmailID, &c.From, &c.To, &c.Mailbox); err != nil {
+			return nil, err
+		}
+		if seen[c.MessageID] {
+			continue
+		}
+		seen[c.MessageID] = true
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// GmailFolderLabels answers the Gmail label each folder of the account is known
+// by, for the folders that have one. A folder outside the map exists only here,
+// and the pass settles a change to it instead of retrying forever, which is the
+// same rule the IMAP pass applies to a folder with no server path.
+//
+// A binding wins over the role: label_binding is where an import writes what the
+// provider called a folder, and only a folder the binding does not name falls
+// back to the five system labels Gmail fixes by name.
+func (s *Store) GmailFolderLabels(ctx context.Context, accountID int32) (map[int32]string, error) {
+	bound := map[int32]string{}
+	rows, err := s.pool.Query(ctx, `
+		SELECT mailbox_id, gmail_label_id FROM label_binding
+		WHERE account_id = $1 AND mailbox_id IS NOT NULL
+		  AND gmail_label_id IS NOT NULL AND gmail_label_id <> ''`, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("read the Gmail label bindings of account %d: %w", accountID, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var mailboxID int32
+		var label string
+		if err := rows.Scan(&mailboxID, &label); err != nil {
+			return nil, err
+		}
+		bound[mailboxID] = label
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	folders, err := s.pool.Query(ctx, `
+		SELECT id, COALESCE(special_use, ''), COALESCE(full_path, '')
+		FROM mailbox WHERE account_id = $1 AND is_sync_enabled
+		ORDER BY id`, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("list the folders of account %d: %w", accountID, err)
+	}
+	defer folders.Close()
+
+	labels := map[int32]string{}
+	for folders.Next() {
+		var (
+			id         int32
+			specialUse string
+			path       string
+		)
+		if err := folders.Scan(&id, &specialUse, &path); err != nil {
+			return nil, err
+		}
+		if label := gmailLabel(bound[id], specialUse, path); label != "" {
+			labels[id] = label
+		}
+	}
+	return labels, folders.Err()
+}
+
+// gmailLabel is the label one folder is known by on Gmail: the binding the
+// import wrote, else the system label its role names, else the inbox, which Gmail
+// fixes by name and never renames.
+func gmailLabel(bound, specialUse, path string) string {
+	if bound != "" {
+		return bound
+	}
+	switch specialUse {
+	case `\Trash`:
+		return "TRASH"
+	case `\Junk`:
+		return "SPAM"
+	case `\Drafts`:
+		return "DRAFT"
+	case `\Sent`:
+		return "SENT"
+	case `\All`:
+		return "ALL"
+	}
+	if path == "INBOX" {
+		return "INBOX"
+	}
+	return ""
+}
+
+// ConfirmGmailMove writes down what Gmail accepted: the message sits in the
+// destination folder now, and the marker is clear.
+//
+// There is no UID to record. Gmail keeps the id it gave the message for its whole
+// life, which is exactly why a move here is a label change and not a new copy,
+// and the destination location row keeps its NULL imap_uid for the same reason.
+func (s *Store) ConfirmGmailMove(ctx context.Context, accountID, messageID, toMailboxID int32) error {
+	if _, err := s.pool.Exec(ctx, `
+		UPDATE message SET mailbox_id = $3, labels_touched_at = NULL, updated_at = now()
+		WHERE account_id = $1 AND id = $2`, accountID, messageID, toMailboxID); err != nil {
+		return fmt.Errorf("confirm the Gmail move of message %d: %w", messageID, err)
+	}
+	return s.RefreshAccountCounts(ctx, accountID)
+}
+
+// GmailToken answers the OAuth2 access token one Gmail account's write-back
+// speaks with, opened from the reference's enc:v1 format when it carries one.
+//
+// It is the account's own column and not the integration screen's row: the
+// account row is the one that names this mailbox, so a token beside it cannot
+// belong to a different one. A token that has expired is not this function's
+// question; the pass says what the provider answered and the next tick tries
+// again.
+func (s *Store) GmailToken(ctx context.Context, accountID int32) (string, error) {
+	var token *string
+	err := s.pool.QueryRow(ctx, `SELECT oauth_access_token FROM account WHERE id = $1`, accountID).Scan(&token)
+	if err != nil {
+		return "", fmt.Errorf("read the Gmail token of account %d: %w", accountID, err)
+	}
+	if token == nil || *token == "" {
+		return "", fmt.Errorf("account %d has no Gmail access token: reconnect it in Settings → Integrations", accountID)
+	}
+	if enc.HasPrefix(*token) {
+		opened, err := enc.Open(*token)
+		if err != nil {
+			return "", fmt.Errorf("open the Gmail token of account %d: %w", accountID, err)
+		}
+		return opened, nil
+	}
+	return *token, nil
 }
