@@ -21,6 +21,12 @@ The script starts a disposable Postgres from `compose.go-port.yaml` (built from 
 migration, dumps the schema, then applies it to an empty database and compares table counts and
 extensions. It prints `SCHEMA OK` or fails.
 
+pg_dump 18 brackets the dump with `\restrict <token>` and `\unrestrict <token>`, and the token is
+random in every dump. `make-schema.sh` rewrites both to the fixed `plmail-schema-dump`, so two
+dumps of the same database are byte for byte the same and a regeneration does not leave two lines of
+noise in the diff (#167). A dump written before that change carries the older random token: the first
+regeneration rewrites those two lines once, and nothing after it moves.
+
 ## Why generate instead of hand-write
 
 The schema is not a translation target. `plmail_message_search_vector()` weights four columns, caps the

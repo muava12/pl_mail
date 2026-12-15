@@ -45,7 +45,7 @@ cleanup() {
   [ -n "${SERVER_PID:-}" ] && kill "$SERVER_PID" 2>/dev/null || true
   [ -n "${SERVER_PID:-}" ] && wait "$SERVER_PID" 2>/dev/null || true
   stack_stop
-  rm -f "${TEST_LOG:-}" /tmp/check_healthz.$$ /tmp/check_hdr.$$ /tmp/check_view.$$ \
+  rm -f "${TEST_LOG:-}" "${SERVER_LOG:-}" /tmp/check_healthz.$$ /tmp/check_hdr.$$ /tmp/check_view.$$ \
         /tmp/check_folders.$$ /tmp/check_ops.$$ /tmp/check_nope.$$
   rm -rf "$(dirname "$BIN")"
 }
@@ -112,13 +112,79 @@ SELECT 'check', '${APP_HASH}', 'check', now(), now(), id FROM \"user\" WHERE ema
 ok "seeded check@plmail.test with one app password"
 
 step "live assertions on ${BASE}"
-DATABASE_URL="$STACK_DSN" PLMAIL_ADDR="127.0.0.1:${PORT}" PLMAIL_WEBROOT="$(cd ../web/dist && pwd)" "$BIN" &
-SERVER_PID=$!
 
-for _ in $(seq 1 50); do
-  if curl -sf -o /dev/null "${BASE}/healthz" 2>/dev/null; then break; fi
-  sleep 0.1
-done
+# The bundle this run serves is a copy of dist, taken after this run's build:
+# two runs in one checkout share web/, and a build empties the out dir, so the
+# server of the other run would serve a directory that is being rewritten (#235).
+WEBROOT="$(dirname "$BIN")/webroot"
+cp -R ../web/dist "$WEBROOT"
+SERVER_LOG="$(mktemp)"
+
+start_server() {
+  : >"$SERVER_LOG"
+  DATABASE_URL="$STACK_DSN" PLMAIL_ADDR="127.0.0.1:${PORT}" PLMAIL_WEBROOT="$WEBROOT" \
+    "$BIN" >>"$SERVER_LOG" 2>&1 &
+  SERVER_PID=$!
+}
+
+# alive is whether this run's process still exists. A process that died says why
+# in the log: a port another process holds is the usual reason (#235).
+alive() { kill -0 "$SERVER_PID" 2>/dev/null; }
+
+# announced is whether THIS RUN's process says it listens on this run's address.
+# The line is the server's own, so a port another process holds cannot answer it.
+announced() {
+  grep -q "plmail listening on 127.0.0.1:${PORT} " "$SERVER_LOG"
+}
+
+# ready is alive, announced, and answering. A process that bound the port is the
+# process that answers it, so all three together mean the server below is this
+# run's and not the one of another run that took the port first (#235).
+ready() {
+  if ! alive; then return 1; fi
+  if ! announced; then return 1; fi
+  curl -sf -o /dev/null "${BASE}/healthz" 2>/dev/null
+}
+
+# wait_for_server answers 0 ready, 1 timed out, 2 the process is gone. The
+# assertions below read a page, so a server that never came up must be reported
+# as that, not as a page that failed to carry an attribute.
+wait_for_server() {
+  local _
+  for _ in $(seq 1 300); do
+    if ready; then return 0; fi
+    if ! alive; then return 2; fi
+    sleep 0.1
+  done
+  return 1
+}
+
+# A named port is used as given; a free one is taken again when this run lost the
+# small window between asking for it and binding it.
+start_server
+if wait_for_server; then
+  ok "this run's server is up on ${BASE}"
+else
+  if [ "$#" -eq 0 ]; then
+    for attempt in 2 3; do
+      PORT="$(stack_free_port)"
+      BASE="http://127.0.0.1:${PORT}"
+      start_server
+      if wait_for_server; then
+        ok "this run's server is up on ${BASE} (attempt ${attempt})"
+        break
+      fi
+    done
+  fi
+  if ! ready; then
+    fail "the server this run started never answered on ${BASE}; its log:"
+    tail -20 "$SERVER_LOG"
+    # Nothing on that port is this run's to assert. Reading it anyway is how a
+    # failure turns into "shell body: <another server's page>" (#167, #235).
+    printf '\nCHECK FAILED\n'
+    exit 1
+  fi
+fi
 
 # 1. healthz returns 200 and the body "ok"
 code="$(curl -s -o /tmp/check_healthz.$$ -w '%{http_code}' "${BASE}/healthz" || true)"

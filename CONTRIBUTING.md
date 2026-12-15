@@ -213,6 +213,33 @@ from: a stack named after the directory, a free port from 8100, then both tools 
 The test app is served at `http://127.0.0.1:8001` (override with `TEST_HTTP_PORT`). Individual specs
 reseed their own fixtures, so tests are independent and re-runnable.
 
+### A test that cannot flake
+
+The Go suite (`server/`, run by `server/scripts/check.sh`) runs one package per core against one
+shared database, which makes three mistakes easy. Each of them was a gate that failed once and
+passed on re-run, which teaches everybody to press re-run instead of reading the failure (#235).
+
+**A count over a table the run shares.** `before.Pending + 2` is not a fact: another package
+queueing or cancelling a row between the two reads changes it. Assert what the test owns (the rows
+it wrote, found in the answer) or give it a schema of its own with `testdb.Schema` /
+`testdb.SchemaDSN`, which hands the test empty copies of the named tables. A copy carries columns,
+defaults and indexes, not triggers or foreign keys: name every table the code under test touches, and
+use a copy only where a missing trigger cannot matter.
+
+**A timing dependency.** Never sleep, and never take "something answers on the port" for readiness: on
+a machine running two checks, that something can be the other run's server, and the assertions then
+describe a binary this run did not build. Wait for a condition this run owns (its own process, its own
+log line, a credential only it seeded) and, when it never comes, fail with that reason and the log.
+A longer timeout is not a fix; it is the same wait with the failure further away.
+
+**An assertion on random bytes.** A mutated value does not always differ: the last character of a
+base64 body can carry padding bits only, so a flipped last byte decodes to the same bytes, and a key's
+raw bytes in a text column are an encoding error waiting for a `0x00`. Tamper a middle byte, assert on
+the value that was derived (hex, a digest), and never on a slice of a generated blob.
+
+Before calling a gate fixed, run it 20 times (`-count=20`, and `-race` where it applies). A gate that
+fails once in twenty is a gate that will fail on a release.
+
 ### Against a real JMAP server
 
 The JMAP client's tests run against a fake server built from the RFCs (`tests/Support/Jmap`). One

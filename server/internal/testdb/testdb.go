@@ -175,6 +175,20 @@ func Open(t *testing.T, dsn string) *pgxpool.Pool {
 // instead of a copy of it.
 func Schema(t *testing.T, tables ...string) *pgxpool.Pool {
 	t.Helper()
+	return Open(t, SchemaDSN(t, tables...))
+}
+
+// SchemaDSN is Schema without the pool: the DSN of an empty copy of the named
+// tables, for a caller that opens its own connection to it instead of a pool.
+// It exists for the packages whose own code takes a DSN (internal/store's Open)
+// and whose tests therefore cannot be handed a pool.
+//
+// A count over a whole table is the reason to reach for it. The database under
+// test is shared with every other package of the run, so "the queue holds two
+// more rows than before" is a statement about rows somebody else may have added
+// in between (#235). In a copy, the only rows are the ones the test wrote.
+func SchemaDSN(t *testing.T, tables ...string) string {
+	t.Helper()
 
 	ctx := context.Background()
 	admin := Open(t, DSN(t))
@@ -196,12 +210,7 @@ func Schema(t *testing.T, tables ...string) *pgxpool.Pool {
 		}
 	}
 
-	pool, err := pgxpool.New(ctx, withSearchPath(t, DSN(t), name))
-	if err != nil {
-		t.Fatalf("testdb: open pool on schema %s: %v", name, err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
+	return withSearchPath(t, DSN(t), name)
 }
 
 // Main is TestMain for a package whose tests need Postgres. It states the

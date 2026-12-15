@@ -67,7 +67,11 @@ func TestUserCredentialAnswersTheOperatorQuestion(t *testing.T) {
 }
 
 func TestLoadQueueCountsTheRowsTheWorkerWouldTake(t *testing.T) {
-	s := openTestStore(t)
+	// A copy of the tables LoadQueue and the fixtures touch, because the numbers
+	// below are about the whole queue: in the run's shared database the other
+	// packages of the same run queue and cancel rows between the two reads, which
+	// is what made this test flake (#235).
+	s := openIsolatedStore(t, "user", "account", "mailbox", "message", "message_part", "message_location")
 	ctx := context.Background()
 	mailboxID, accountID := fixtureMailboxWithAccount(t, s)
 
@@ -75,9 +79,13 @@ func TestLoadQueueCountsTheRowsTheWorkerWouldTake(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadQueue: %v", err)
 	}
+	if before.Pending != 0 || before.Failed != 0 || len(before.Rows) != 0 {
+		t.Fatalf("the copy starts empty, LoadQueue answered %+v", before)
+	}
 
-	// queueRow writes one send request that is due now, tagged with this test's
-	// namespace so a shared database's other rows do not confuse the count.
+	// queueRow writes one send request that is due now. The three rows below are
+	// the only ones in this copy, so the counts are exact rather than a delta the
+	// rest of the run could spoil.
 	queueRow := func(uid uint32, subject, failure string) int32 {
 		t.Helper()
 		id, err := s.SaveMessage(ctx, mailboxID, accountID, uid, mailparse.Parsed{
@@ -109,14 +117,14 @@ func TestLoadQueueCountsTheRowsTheWorkerWouldTake(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadQueue after: %v", err)
 	}
-	if got, want := after.Pending, before.Pending+2; got != want {
-		t.Fatalf("pending %d, want %d (the cancelled row must not count)", got, want)
+	if after.Pending != 2 {
+		t.Fatalf("pending %d, want 2 (the cancelled row must not count)", after.Pending)
 	}
-	if got, want := after.Failed, before.Failed+1; got != want {
-		t.Fatalf("failed %d, want %d", got, want)
+	if after.Failed != 1 {
+		t.Fatalf("failed %d, want 1", after.Failed)
 	}
-	if after.OldestPendingSeconds < before.OldestPendingSeconds {
-		t.Fatalf("oldest age fell from %d to %d", before.OldestPendingSeconds, after.OldestPendingSeconds)
+	if after.OldestPendingSeconds < 0 {
+		t.Fatalf("oldest age is %d, want a count of seconds", after.OldestPendingSeconds)
 	}
 
 	// Both rows are listed, and the failure code travels with its row.

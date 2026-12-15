@@ -26,18 +26,21 @@ import (
 // because the two things that can be wrong here are a predicate that disagrees
 // with the worker's and a count that disagrees with the rows it lists.
 
-// clearLeftovers removes rows an interrupted earlier run of this file left in the
-// queue. It is scoped to this file's fixture namespace, so a database that also
-// serves other tests keeps its own rows.
-func clearLeftovers(t *testing.T, pool *pgxpool.Pool) {
+// queueStore opens a store on a schema of the test's own, holding empty copies of
+// the tables the queue view reads and the fixtures write. The numbers here are
+// counts over the whole queue, and the database under test is shared with every
+// other package of the run: in it, another package queues or cancels a row
+// between the two reads and the count moves underneath the test (#235). The copy
+// starts empty, so the counts are exact.
+func queueStore(t *testing.T) *store.Store {
 	t.Helper()
-	tag, err := pool.Exec(context.Background(), `
-		DELETE FROM message
-		WHERE account_id IN (SELECT id FROM account WHERE email LIKE 'admin-view-%@plmail.test')`)
+	s, err := store.Open(context.Background(), testdb.SchemaDSN(t,
+		"user", "account", "mailbox", "message", "message_part", "message_location"))
 	if err != nil {
-		t.Fatalf("clear leftovers: %v", err)
+		t.Fatalf("open: %v", err)
 	}
-	t.Logf("removed %d rows from an earlier run", tag.RowsAffected())
+	t.Cleanup(s.Close)
+	return s
 }
 
 // operator is one user and the account the queue rows hang off.
@@ -132,18 +135,16 @@ func indexOf(rows []QueueRow, subject string) int {
 
 func TestTheQueueViewCountsTheRowsTheWorkerWouldTake(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(ctx, testdb.DSN(t))
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	defer s.Close()
+	s := queueStore(t)
 
-	clearLeftovers(t, s.DB())
 	op := newOperator(t, s.DB(), `["ROLE_USER","ROLE_ADMIN"]`)
 
 	before, err := s.LoadQueue(ctx, RecentLimit)
 	if err != nil {
 		t.Fatalf("queue before: %v", err)
+	}
+	if before.Pending != 0 || before.Failed != 0 {
+		t.Fatalf("the copy starts empty, the queue answered %+v", before)
 	}
 
 	// Both rows carry the one code a live worker can write for them: the account
@@ -162,25 +163,28 @@ func TestTheQueueViewCountsTheRowsTheWorkerWouldTake(t *testing.T) {
 	if err != nil {
 		t.Fatalf("queue after: %v", err)
 	}
-	if got, want := after.Pending, before.Pending+2; got != want {
+	if got, want := after.Pending, 2; got != want {
 		t.Fatalf("pending %d, want %d (the cancelled row must not count)", got, want)
 	}
-	if got, want := after.Failed, before.Failed+2; got != want {
+	if got, want := after.Failed, 2; got != want {
 		t.Fatalf("failed %d, want %d", got, want)
 	}
-	if after.OldestPendingSeconds < before.OldestPendingSeconds {
-		t.Fatalf("oldest age fell from %d to %d", before.OldestPendingSeconds, after.OldestPendingSeconds)
+	if after.OldestPendingSeconds < 0 {
+		t.Fatalf("oldest age is %d, want a count of seconds", after.OldestPendingSeconds)
 	}
 
 	// Both fixture rows are listed, oldest first, with the short code an operator
-	// acts on. They are found by subject rather than by position: the database is
-	// shared, so another test may hold rows that are older still.
+	// acts on. The copy holds these rows and nothing else, so the order is the
+	// fixture's and not the clock's.
 	failed, waiting := indexOf(after.Rows, "Admin view -- failed"), indexOf(after.Rows, "Admin view -- waiting")
 	if failed < 0 || waiting < 0 {
 		t.Fatalf("the listed rows are %+v, want both fixture rows", after.Rows)
 	}
 	if failed > waiting {
 		t.Fatalf("the older row is listed after the newer one: %+v", after.Rows)
+	}
+	if len(after.Rows) != 2 {
+		t.Fatalf("%d rows, want the two fixture rows: %+v", len(after.Rows), after.Rows)
 	}
 	for _, i := range []int{failed, waiting} {
 		if after.Rows[i].SendFailure != ReasonNoServer {
@@ -194,13 +198,8 @@ func TestTheQueueViewCountsTheRowsTheWorkerWouldTake(t *testing.T) {
 // directly: a person without ROLE_ADMIN must not read the same numbers.
 func TestTheRouteAnswersTheQueueToAnOperatorAndRefusesEveryoneElse(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(ctx, testdb.DSN(t))
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	defer s.Close()
+	s := queueStore(t)
 
-	clearLeftovers(t, s.DB())
 	op := newOperator(t, s.DB(), `["ROLE_USER","ROLE_ADMIN"]`)
 	plain := newOperator(t, s.DB(), `["ROLE_USER"]`)
 	queued(t, s, op, 1, "Admin route -- failed", ReasonNoServer)
