@@ -7,6 +7,7 @@ import {
   type FilterRule,
   type FilterVocabulary,
 } from './api'
+import { FieldLabel } from '../ui/FieldLabel'
 
 /**
  * Settings → Filters. A rule matches arriving mail on its sender, its subject or
@@ -201,7 +202,7 @@ export function Filters() {
 
       <div className="settings-form">
         <label className="composer-field">
-          <span>Name</span>
+          <FieldLabel>Name</FieldLabel>
           <input
             value={draft.name}
             maxLength={255}
@@ -211,7 +212,7 @@ export function Filters() {
         </label>
 
         <label className="composer-field">
-          <span>Sender contains</span>
+          <FieldLabel optional>Sender contains</FieldLabel>
           <input
             value={draft.from}
             onChange={(event) => setDraft({ ...draft, from: event.target.value })}
@@ -220,7 +221,7 @@ export function Filters() {
         </label>
 
         <label className="composer-field">
-          <span>Subject contains</span>
+          <FieldLabel optional>Subject contains</FieldLabel>
           <input
             value={draft.subject}
             onChange={(event) => setDraft({ ...draft, subject: event.target.value })}
@@ -229,7 +230,7 @@ export function Filters() {
         </label>
 
         <label className="composer-field">
-          <span>Attachments</span>
+          <FieldLabel optional>Attachments</FieldLabel>
           <select
             value={draft.attachment}
             onChange={(event) =>
@@ -244,7 +245,7 @@ export function Filters() {
         </label>
 
         <label className="composer-field">
-          <span>Move to</span>
+          <FieldLabel optional>Move to</FieldLabel>
           <select
             value={draft.moveTo}
             onChange={(event) => setDraft({ ...draft, moveTo: Number(event.target.value) })}
@@ -260,7 +261,7 @@ export function Filters() {
         </label>
 
         <label className="composer-field">
-          <span>Add label</span>
+          <FieldLabel optional>Add label</FieldLabel>
           <select
             value={draft.labelId}
             onChange={(event) => setDraft({ ...draft, labelId: Number(event.target.value) })}

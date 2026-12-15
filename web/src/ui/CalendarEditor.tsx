@@ -11,6 +11,7 @@ import {
   type EditorDraft,
   type RepeatChoice,
 } from './calendarEditor'
+import { FieldLabel } from './FieldLabel'
 
 // The event editor: one dialog over the month, for a new event or an existing one.
 //
@@ -178,7 +179,7 @@ export function CalendarEditor({ draft: opened, calendarId, onClose, onChanged }
           ) : null}
 
           <label className="cal-field">
-            <span>Title</span>
+            <FieldLabel>Title</FieldLabel>
             <input
               ref={titleField}
               type="text"
@@ -193,7 +194,7 @@ export function CalendarEditor({ draft: opened, calendarId, onClose, onChanged }
 
           <div className="cal-field-row">
             <label className="cal-field">
-              <span>Starts</span>
+              <FieldLabel>Starts</FieldLabel>
               <input
                 type="datetime-local"
                 aria-label="Starts"
@@ -202,7 +203,7 @@ export function CalendarEditor({ draft: opened, calendarId, onClose, onChanged }
               />
             </label>
             <label className="cal-field">
-              <span>Ends</span>
+              <FieldLabel>Ends</FieldLabel>
               <input
                 type="datetime-local"
                 aria-label="Ends"
@@ -236,7 +237,7 @@ export function CalendarEditor({ draft: opened, calendarId, onClose, onChanged }
             </label>
 
             <label className="cal-field">
-              <span>Time zone</span>
+              <FieldLabel>Time zone</FieldLabel>
               <select
                 aria-label="Time zone"
                 value={draft.allDay ? '' : draft.timeZone}
@@ -256,7 +257,7 @@ export function CalendarEditor({ draft: opened, calendarId, onClose, onChanged }
           </div>
 
           <label className="cal-field">
-            <span>Location</span>
+            <FieldLabel optional>Location</FieldLabel>
             <input
               type="text"
               aria-label="Location"
@@ -266,7 +267,7 @@ export function CalendarEditor({ draft: opened, calendarId, onClose, onChanged }
           </label>
 
           <label className="cal-field">
-            <span>Description</span>
+            <FieldLabel optional>Description</FieldLabel>
             <textarea
               rows={3}
               aria-label="Description"
@@ -276,7 +277,7 @@ export function CalendarEditor({ draft: opened, calendarId, onClose, onChanged }
           </label>
 
           <label className="cal-field">
-            <span>Repeat</span>
+            <FieldLabel>Repeat</FieldLabel>
             <select
               aria-label="Repeat"
               value={draft.repeat}

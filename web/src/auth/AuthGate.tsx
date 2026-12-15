@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { api, ApiError, type SessionState, type SessionUser, type SetupInput } from './api'
+import { FieldLabel } from '../ui/FieldLabel'
 
 type AuthValue = {
   user: SessionUser
@@ -113,7 +114,7 @@ function LoginForm({ onSignedIn }: { onSignedIn: SignedIn }) {
     <AuthFrame title="Sign in">
       <form className="auth-form" onSubmit={(event) => void submit(event)}>
         <label className="auth-field">
-          <span>Email address</span>
+          <FieldLabel>Email address</FieldLabel>
           <input
             type="email"
             name="email"
@@ -124,7 +125,7 @@ function LoginForm({ onSignedIn }: { onSignedIn: SignedIn }) {
           />
         </label>
         <label className="auth-field">
-          <span>Password</span>
+          <FieldLabel>Password</FieldLabel>
           <input
             type="password"
             name="password"
@@ -136,7 +137,7 @@ function LoginForm({ onSignedIn }: { onSignedIn: SignedIn }) {
         </label>
         {needsCode ? (
           <label className="auth-field">
-            <span>Authentication code</span>
+            <FieldLabel>Authentication code</FieldLabel>
             <input
               type="text"
               name="code"
@@ -219,7 +220,7 @@ function SetupForm({ onSignedIn, onUnreachable }: { onSignedIn: SignedIn; onUnre
       </p>
       <form className="auth-form" onSubmit={(event) => void submit(event)}>
         <label className="auth-field">
-          <span>Your email address</span>
+          <FieldLabel>Your email address</FieldLabel>
           <input
             type="email"
             name="email"
@@ -231,7 +232,7 @@ function SetupForm({ onSignedIn, onUnreachable }: { onSignedIn: SignedIn; onUnre
         </label>
         <div className="auth-row">
           <label className="auth-field">
-            <span>First name</span>
+            <FieldLabel>First name</FieldLabel>
             <input
               name="nameFirst"
               autoComplete="given-name"
@@ -241,7 +242,7 @@ function SetupForm({ onSignedIn, onUnreachable }: { onSignedIn: SignedIn; onUnre
             />
           </label>
           <label className="auth-field">
-            <span>Last name</span>
+            <FieldLabel>Last name</FieldLabel>
             <input
               name="nameLast"
               autoComplete="family-name"
@@ -251,7 +252,7 @@ function SetupForm({ onSignedIn, onUnreachable }: { onSignedIn: SignedIn; onUnre
           </label>
         </div>
         <label className="auth-field">
-          <span>Password</span>
+          <FieldLabel>Password</FieldLabel>
           <input
             type="password"
             name="password"
@@ -267,7 +268,7 @@ function SetupForm({ onSignedIn, onUnreachable }: { onSignedIn: SignedIn; onUnre
           <legend>Mail server</legend>
           <div className="auth-row">
             <label className="auth-field">
-              <span>IMAP host</span>
+              <FieldLabel>IMAP host</FieldLabel>
               <input
                 name="imapHost"
                 placeholder="mail.example.com"
@@ -276,7 +277,7 @@ function SetupForm({ onSignedIn, onUnreachable }: { onSignedIn: SignedIn; onUnre
               />
             </label>
             <label className="auth-field auth-field-narrow">
-              <span>Port</span>
+              <FieldLabel optional>Port</FieldLabel>
               <input
                 type="number"
                 name="imapPort"
@@ -287,7 +288,7 @@ function SetupForm({ onSignedIn, onUnreachable }: { onSignedIn: SignedIn; onUnre
             </label>
           </div>
           <label className="auth-field">
-            <span>Username</span>
+            <FieldLabel>Username</FieldLabel>
             <input
               name="imapUser"
               autoComplete="off"
@@ -297,7 +298,7 @@ function SetupForm({ onSignedIn, onUnreachable }: { onSignedIn: SignedIn; onUnre
             />
           </label>
           <label className="auth-field">
-            <span>Mail password</span>
+            <FieldLabel optional>Mail password</FieldLabel>
             <input
               type="password"
               name="imapPassword"

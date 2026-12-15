@@ -2830,9 +2830,16 @@ button.cal-event:hover {
   gap: 8px;
 }
 
-.account-required {
-  margin-left: 2px;
-  color: #a3341f;
+/* The optional marker (#210): one word, small, right after the label's own text.
+   A required field carries nothing at all, which is the whole point of the
+   convention: no asterisk anywhere. */
+.field-optional {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink-muted, #6b6459);
 }
 
 .account-help {

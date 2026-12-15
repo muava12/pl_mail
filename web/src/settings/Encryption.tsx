@@ -27,6 +27,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { messageOf } from '../auth/AuthGate'
 import { cryptoApi, POLICY_DEFAULTS, type ContactKey, type Keyring } from './crypto'
 import './settings.css'
+import { FieldLabel } from '../ui/FieldLabel'
 
 // The screen's one read, both families: the keyring and the recipients' keys,
 // each with the one state its card family draws.
@@ -235,7 +236,7 @@ export function Encryption() {
               screen.
             </p>
             <label className="auth-field">
-              <span>Encryption passphrase</span>
+              <FieldLabel>Encryption passphrase</FieldLabel>
               <input
                 type="password"
                 autoComplete="new-password"
@@ -246,7 +247,7 @@ export function Encryption() {
               />
             </label>
             <label className="auth-field">
-              <span>Repeat the passphrase</span>
+              <FieldLabel>Repeat the passphrase</FieldLabel>
               <input
                 type="password"
                 autoComplete="new-password"
@@ -270,7 +271,7 @@ export function Encryption() {
               session.
             </p>
             <label className="auth-field">
-              <span>Encryption passphrase</span>
+              <FieldLabel>Encryption passphrase</FieldLabel>
               <input
                 type="password"
                 autoComplete="off"
@@ -345,7 +346,7 @@ export function Encryption() {
             the keyring's passphrase is the root the import seals under.
           </p>
           <label className="auth-field">
-            <span>The key</span>
+            <FieldLabel>The key</FieldLabel>
             <textarea
               rows={3}
               spellCheck={false}
@@ -356,7 +357,7 @@ export function Encryption() {
             />
           </label>
           <label className="auth-field">
-            <span>The key's passphrase</span>
+            <FieldLabel optional>The key's passphrase</FieldLabel>
             <input
               type="password"
               autoComplete="off"
@@ -366,7 +367,7 @@ export function Encryption() {
             />
           </label>
           <label className="auth-field">
-            <span>The keyring's passphrase</span>
+            <FieldLabel>The keyring's passphrase</FieldLabel>
             <input
               type="password"
               autoComplete="off"
@@ -416,7 +417,7 @@ export function Encryption() {
                 </div>
                 <div className="encryption-contact-policy">
                   <label className="auth-field">
-                    <span>Encrypt</span>
+                    <FieldLabel>Encrypt</FieldLabel>
                     <select
                       defaultValue={contact.encrypt || POLICY_DEFAULTS.encrypt}
                       data-testid={`encryption-policy-encrypt-${contact.id}`}
@@ -431,7 +432,7 @@ export function Encryption() {
                     </select>
                   </label>
                   <label className="auth-field">
-                    <span>Sign</span>
+                    <FieldLabel>Sign</FieldLabel>
                     <select
                       defaultValue={contact.sign || POLICY_DEFAULTS.sign}
                       data-testid={`encryption-policy-sign-${contact.id}`}
@@ -446,7 +447,7 @@ export function Encryption() {
                     </select>
                   </label>
                   <label className="auth-field">
-                    <span>Wrap</span>
+                    <FieldLabel>Wrap</FieldLabel>
                     <select
                       defaultValue={contact.scheme || POLICY_DEFAULTS.scheme}
                       data-testid={`encryption-policy-scheme-${contact.id}`}
@@ -476,7 +477,7 @@ export function Encryption() {
         <form className="settings-form encryption-form" onSubmit={(event) => void importContact(event)} noValidate>
           <h3 className="pane-subtitle">Import a recipient's key</h3>
           <label className="auth-field">
-            <span>The recipient</span>
+            <FieldLabel>The recipient</FieldLabel>
             <input
               type="email"
               value={contactEmail}
@@ -485,7 +486,7 @@ export function Encryption() {
             />
           </label>
           <label className="auth-field">
-            <span>Their public key</span>
+            <FieldLabel>Their public key</FieldLabel>
             <textarea
               rows={3}
               spellCheck={false}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, type AppPassword } from '../auth/api'
 import { messageOf, useAuth } from '../auth/AuthGate'
+import { FieldLabel } from './FieldLabel'
 
 /**
  * Settings → App passwords. A minted secret is shown here exactly once: the
@@ -87,7 +88,7 @@ export function AppPasswords() {
 
         <form className="settings-form" onSubmit={(event) => void mint(event)}>
           <label className="auth-field">
-            <span>What is it for?</span>
+            <FieldLabel>What is it for?</FieldLabel>
             <input
               name="name"
               maxLength={100}

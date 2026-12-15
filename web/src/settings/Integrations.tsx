@@ -32,6 +32,7 @@ import {
   type IntegrationForm,
   type IntegrationProvider,
 } from './integrations'
+import { FieldLabel } from '../ui/FieldLabel'
 
 export function Integrations() {
   const [providers, setProviders] = useState<IntegrationProvider[]>([])
@@ -195,7 +196,7 @@ export function Integrations() {
             </p>
 
             <label className="composer-field">
-              <span>Client ID</span>
+              <FieldLabel>Client ID</FieldLabel>
               <input
                 value={form.clientId}
                 onChange={(event) => change(provider.provider, 'clientId', event.target.value)}
@@ -206,7 +207,7 @@ export function Integrations() {
             </label>
 
             <label className="composer-field">
-              <span>Client secret</span>
+              <FieldLabel>Client secret</FieldLabel>
               <input
                 type="password"
                 value={form.clientSecret}

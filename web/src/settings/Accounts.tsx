@@ -53,6 +53,7 @@ import {
 import { integrationsApi, type IntegrationsBody } from './api'
 import { whyConnectIsBlocked, type IntegrationProvider } from './integrations'
 import { outgoingPasswordHint, savedPasswordHint } from './passwordMask'
+import { FieldLabel } from '../ui/FieldLabel'
 
 /** Which half of the Add form is open. The reference's tab bar, in its words. */
 type Way = 'password' | 'oauth'
@@ -1078,7 +1079,7 @@ function PasswordPanel({
       {editing === 0 ? (
         <div className="account-preset">
           <label className="auth-field">
-            <span>Provider</span>
+            <FieldLabel>Provider</FieldLabel>
             <select name="preset" value={preset} onChange={(event) => onPreset(event.target.value)}>
               <option value={CUSTOM}>{CUSTOM_NAME}</option>
               {presetGroups().map((group) => (
@@ -1098,7 +1099,7 @@ function PasswordPanel({
 
       <div className="auth-row">
         <label className="auth-field">
-          <span>Label</span>
+          <FieldLabel optional>Label</FieldLabel>
           <input
             name="label"
             placeholder="Work"
@@ -1107,9 +1108,9 @@ function PasswordPanel({
           />
         </label>
         <label className="auth-field">
-          <span>
-            Email address <Required />
-          </span>
+          <FieldLabel>
+            Email address
+          </FieldLabel>
           <input
             name="email"
             type="email"
@@ -1129,7 +1130,7 @@ function PasswordPanel({
           because it decides what they are called and what port they start from. */}
       <fieldset className="auth-fieldset account-protocol">
         <legend>
-          Incoming protocol <Required />
+          Incoming protocol
         </legend>
         <div className="account-segmented">
           <label className="account-segment" data-picked={form.incomingProtocol === 'imap'}>
@@ -1182,9 +1183,9 @@ function PasswordPanel({
 
         <div className="auth-field" hidden={!form.receiving}>
           <label className="auth-field">
-            <span>
-              Username <Required />
-            </span>
+            <FieldLabel>
+              Username
+            </FieldLabel>
             <input
               name="imapUsername"
               autoComplete="off"
@@ -1200,9 +1201,9 @@ function PasswordPanel({
         <div className="account-half-body" hidden={!form.receiving}>
           <div className="auth-row">
             <label className="auth-field">
-              <span>
-                Host <Required />
-              </span>
+              <FieldLabel>
+                Host
+              </FieldLabel>
               <input
                 name="imapHost"
                 placeholder="mail.example.com"
@@ -1213,9 +1214,9 @@ function PasswordPanel({
               />
             </label>
             <label className="auth-field auth-field-narrow">
-              <span>
-                Port <Required />
-              </span>
+              <FieldLabel optional>
+                Port
+              </FieldLabel>
               <input
                 name="imapPort"
                 type="number"
@@ -1232,7 +1233,7 @@ function PasswordPanel({
           <FieldIssue message={issues.imapHost ?? issues.imapPort} />
 
           <label className="auth-field">
-            <span>Encryption</span>
+            <FieldLabel optional>Encryption</FieldLabel>
             <select
               name="imapEncryption"
               value={form.imapEncryption === '' ? 'ssl' : form.imapEncryption}
@@ -1248,7 +1249,7 @@ function PasswordPanel({
           <FieldIssue message={issues.imapEncryption} />
 
           <label className="auth-field">
-            <span>Password</span>
+            <FieldLabel optional>Password</FieldLabel>
             <input
               name="imapPassword"
               type="password"
@@ -1295,7 +1296,7 @@ function PasswordPanel({
           {/* Only for somebody who has a Gmail account here: the reference asks the
               blank wording until an address names the account it is about. */}
           <label className="auth-field">
-            <span>Does Gmail also receive this account's mail?</span>
+            <FieldLabel optional>Does Gmail also receive this account's mail?</FieldLabel>
             <select
               name="gmailCollectedBy"
               value={String(form.gmailCollectedBy)}
@@ -1330,7 +1331,7 @@ function PasswordPanel({
 
         <div className="account-half-body" hidden={!form.sending}>
           <label className="auth-field">
-            <span>SMTP host</span>
+            <FieldLabel>SMTP host</FieldLabel>
             <input
               name="smtpHost"
               placeholder="smtp.example.com"
@@ -1340,7 +1341,7 @@ function PasswordPanel({
             />
           </label>
           <label className="auth-field auth-field-narrow">
-            <span>SMTP port</span>
+            <FieldLabel optional>SMTP port</FieldLabel>
             <input
               name="smtpPort"
               type="number"
@@ -1356,7 +1357,7 @@ function PasswordPanel({
           <FieldIssue message={issues.smtpHost ?? issues.smtpPort} />
 
           <label className="auth-field">
-            <span>SMTP encryption</span>
+            <FieldLabel optional>SMTP encryption</FieldLabel>
             <select
               name="smtpEncryption"
               value={form.smtpEncryption === '' ? 'starttls' : form.smtpEncryption}
@@ -1388,7 +1389,7 @@ function PasswordPanel({
           ) : (
             <div className="account-separate">
               <label className="auth-field">
-                <span>Sending username</span>
+                <FieldLabel optional>Sending username</FieldLabel>
                 <input
                   name="smtpUsername"
                   autoComplete="off"
@@ -1398,7 +1399,7 @@ function PasswordPanel({
                 />
               </label>
               <label className="auth-field">
-                <span>Sending password</span>
+                <FieldLabel optional>Sending password</FieldLabel>
                 <input
                   name="smtpPassword"
                   type="password"
@@ -1432,15 +1433,6 @@ function PasswordPanel({
 
       {check ? <CheckReport result={check} /> : null}
     </div>
-  )
-}
-
-/** Required marks a field the save cannot go without, as the reference does. */
-function Required() {
-  return (
-    <span className="account-required" aria-hidden="true">
-      *
-    </span>
   )
 }
 

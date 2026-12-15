@@ -41,6 +41,7 @@ import {
 } from './api'
 import { savePayload } from './format'
 import { Icons } from '../ui/icons'
+import { FieldLabel } from '../ui/FieldLabel'
 
 type Editor = {
   /** The row this editor writes to, or null for a draft that does not exist yet. */
@@ -339,7 +340,7 @@ function Composer({
       </header>
 
       <label className="composer-field">
-        <span>To</span>
+        <FieldLabel>To</FieldLabel>
         {/* The field suggests the addresses the CardDAV import wrote; the server
             ranks them, so this is one component and no ordering rule. */}
         <AddressField
@@ -353,7 +354,7 @@ function Composer({
       </label>
 
       <label className="composer-field">
-        <span>Cc</span>
+        <FieldLabel optional>Cc</FieldLabel>
         <AddressField
           name="cc"
           testId="compose-cc"
@@ -365,7 +366,7 @@ function Composer({
       </label>
 
       <label className="composer-field">
-        <span>Subject</span>
+        <FieldLabel optional>Subject</FieldLabel>
         <input
           type="text"
           name="subject"
@@ -377,7 +378,7 @@ function Composer({
       </label>
 
       <label className="composer-field composer-body">
-        <span>Message</span>
+        <FieldLabel>Message</FieldLabel>
         <textarea
           name="body"
           rows={8}
