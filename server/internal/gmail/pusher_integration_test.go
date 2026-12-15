@@ -407,3 +407,47 @@ func TestSweepCarriesAGmailAccount(t *testing.T) {
 		t.Fatalf("pending after the sweep = %d, err %v, want 0", pending, err)
 	}
 }
+
+// TestAMicrosoftAccountIsNotMarkedYet: #225 asks for one provider at a time, and a
+// marker is a promise that a pass will carry it. A Microsoft account resolves to a
+// provider the dial refuses, so a marker there would be counted on the screen by
+// PendingWriteback and cleared by nothing — the count that never reaches zero
+// #141 warned about.
+func TestAMicrosoftAccountIsNotMarkedYet(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(ctx, testdb.DSN(t))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(s.Close)
+
+	accountID, inboxID, _ := gmailFixture(t, s)
+	id := seedGmailMessage(t, s, accountID, inboxID, "m-1")
+
+	if _, err := s.DB().Exec(ctx, `
+		UPDATE account SET oauth_provider = 'microsoft' WHERE id = $1`, accountID); err != nil {
+		t.Fatalf("make the account a Microsoft one: %v", err)
+	}
+	if _, err := s.SetSeen(ctx, accountID, id, true); err != nil {
+		t.Fatalf("set seen: %v", err)
+	}
+	if err := s.MarkFlagsPending(ctx, accountID, id); err != nil {
+		t.Fatalf("mark flags pending: %v", err)
+	}
+
+	pending, err := s.PendingWriteback(ctx, accountID)
+	if err != nil {
+		t.Fatalf("pending: %v", err)
+	}
+	if pending != 0 {
+		t.Fatalf("pending for a Microsoft account = %d, want 0 until graph has a pass", pending)
+	}
+
+	provider, err := s.WritebackProvider(ctx, accountID)
+	if err != nil {
+		t.Fatalf("provider: %v", err)
+	}
+	if provider != store.ProviderGraph {
+		t.Fatalf("provider = %q, want %q: the address the dial answers", provider, store.ProviderGraph)
+	}
+}
