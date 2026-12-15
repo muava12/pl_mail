@@ -74,6 +74,14 @@ func main() {
 		return
 	}
 
+	// `plmail backfill-signer` spells the signer values the old writer kept as a
+	// fingerprint's raw bytes in hex, so they read beside every other fingerprint
+	// in the app. Running it again rewrites nothing (#214).
+	if len(os.Args) > 1 && os.Args[1] == "backfill-signer" {
+		backfillSigner()
+		return
+	}
+
 	// `plmail contacts-import` reads one CardDAV address book into the contact
 	// tables. Credentials come from the environment, never from a flag.
 	if len(os.Args) > 1 && os.Args[1] == "contacts-import" {
