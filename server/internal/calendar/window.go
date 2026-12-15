@@ -51,3 +51,39 @@ func (w Window) Days() int {
 	}
 	return days
 }
+
+// SpanWindow is the window covering a week view's days, read in loc. Both ends
+// are calendar dates and both are included: a week asks for Monday to Sunday and
+// means seven days, so the end is the day after the last one drawn.
+func SpanWindow(from, to time.Time, loc *time.Location) Window {
+	if loc == nil {
+		loc = time.UTC
+	}
+	start := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, loc)
+	end := time.Date(to.Year(), to.Month(), to.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, 1)
+	return Window{From: start, To: end}
+}
+
+// ParseSpan reads the two "YYYY-MM-DD" dates a week view names, plus an optional
+// zone. The month route answers one month; this answers the days a grid holds,
+// which is a week on the page and can be any run of days a pane draws.
+func ParseSpan(from, to, zone string) (Window, error) {
+	start, err := time.Parse("2006-01-02", from)
+	if err != nil {
+		return Window{}, fmt.Errorf("calendar: from must be YYYY-MM-DD, got %q", from)
+	}
+	end, err := time.Parse("2006-01-02", to)
+	if err != nil {
+		return Window{}, fmt.Errorf("calendar: to must be YYYY-MM-DD, got %q", to)
+	}
+	if end.Before(start) {
+		return Window{}, fmt.Errorf("calendar: to comes before from (%s < %s)", to, from)
+	}
+	window := SpanWindow(start, end, LoadLocation(zone))
+	// A grid that asked for a decade would read every rule this account owns, so
+	// the span is bounded rather than trusted.
+	if window.Days() > 62 {
+		return Window{}, fmt.Errorf("calendar: a span covers at most 62 days, got %d", window.Days())
+	}
+	return window, nil
+}
