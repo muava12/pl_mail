@@ -188,6 +188,49 @@ const blockWhere = (day, start, end) =>
   check('and its undo put the length back', true)
 }
 
+// 5. A save the server refuses keeps what was typed, and shows the reason
+//    beside the field it is about.
+{
+  const box = await column(5).boundingBox()
+  await page.mouse.click(box.x + box.width / 2, box.y + 450) // 09:15
+  const dialog = page.locator('[role="dialog"]')
+  await dialog.waitFor({ timeout: 10000 })
+  await dialog.locator('input[aria-label="Title"]').fill('Verweigert')
+
+  // The shape the server answers a refusal with: the sentence, the type, and the
+  // properties a form can point at (events_http.go: writeRefusal).
+  await page.route('**/api/calendar/events', (route) =>
+    route.fulfill({
+      status: 400,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        error: 'Those times do not work.',
+        type: 'invalidProperties',
+        properties: ['start'],
+      }),
+    }),
+  )
+
+  await dialog.locator('button[type="submit"]').click()
+  await page.waitForTimeout(300)
+
+  check('the refused save kept the typed title', (await dialog.locator('input[aria-label="Title"]').inputValue()) === 'Verweigert')
+  check(
+    'and the typed start',
+    hhm(await dialog.locator('input[aria-label="Starts"]').inputValue()) === '09:15',
+  )
+  check(
+    'the reason is drawn beside the field it is about',
+    (await dialog.locator('.cal-field-error').count()) > 0 &&
+      ((await dialog.locator('.cal-field-error').innerText()).includes('Those times do not work.')),
+  )
+  check('and the dialog is still open, not gone', (await dialog.count()) === 1)
+
+  await page.unroute('**/api/calendar/events')
+  await dialog.locator('button[type="submit"]').click()
+  await dialog.waitFor({ state: 'detached', timeout: 10000 })
+  check('the save that then succeeds lands', (await block('Verweigert').count()) === 1)
+}
 
 await browser.close()
 

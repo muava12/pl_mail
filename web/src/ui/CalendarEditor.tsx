@@ -213,8 +213,10 @@ export function CalendarEditor({ draft: opened, calendarId, calendars, onClose, 
                 type="datetime-local"
                 aria-label="Starts"
                 value={draft.start}
+                aria-invalid={problemFor('start') !== undefined}
                 onChange={(event) => update('start', event.target.value)}
               />
+              {problemFor('start') ? <em className="cal-field-error">{problemFor('start')}</em> : null}
             </label>
             <label className="cal-field">
               <FieldLabel>Ends</FieldLabel>
