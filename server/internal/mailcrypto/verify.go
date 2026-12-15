@@ -23,6 +23,7 @@ package mailcrypto
 
 import (
 	"bytes"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -109,7 +110,7 @@ func Verify(signature *mailparse.Signature, fromAddress string, keys []Key) Resu
 			continue
 		}
 		for _, entity := range entities {
-			addresses[string(entity.PrimaryKey.Fingerprint)] = strings.ToLower(strings.TrimSpace(key.Address))
+			addresses[hex.EncodeToString(entity.PrimaryKey.Fingerprint)] = strings.ToLower(strings.TrimSpace(key.Address))
 			keyring = append(keyring, entity)
 		}
 	}
@@ -127,9 +128,12 @@ func Verify(signature *mailparse.Signature, fromAddress string, keys []Key) Resu
 	}
 
 	// The signer as the fingerprint of the key, not of the subkey that may have
-	// made the signature: a person compares the primary one by hand.
-	fingerprint := string(signer.PrimaryKey.Fingerprint)
-	result.Signer = strings.ToLower(fingerprint)
+	// made the signature: a person compares the primary one by hand. It is spelled
+	// the way every other fingerprint plMail holds is, lower case hex: the key
+	// bytes themselves are not text, and a 0x00 among them once stopped a whole
+	// import at the row (#191).
+	fingerprint := hex.EncodeToString(signer.PrimaryKey.Fingerprint)
+	result.Signer = fingerprint
 
 	address, held := addresses[fingerprint]
 	if !held || address != from || !signerNames(signer, from) {

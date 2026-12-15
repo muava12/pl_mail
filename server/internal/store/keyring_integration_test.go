@@ -248,3 +248,29 @@ func makeImportedKey(t *testing.T, address string) importedKeyHalf {
 	}
 	return importedKeyHalf{PublicArmor: key.PublicKey, PrivateArmor: key.PrivateKey, Lock: key.KeyPassphrase}
 }
+
+// TestContactKeyTakesABytePostgresRefuses is #191 on the key path: an address the
+// person typed or a header carried may hold a NUL byte, Postgres refuses 0x00 in
+// a text column, and the import answered with a 500 instead of a row. The byte
+// becomes U+FFFD, and the lookup that follows takes the same address.
+func TestContactKeyTakesABytePostgresRefuses(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t)
+	userID, accountID := keyringFixture(t, s)
+
+	imported := makeImportedKey(t, "reader@example.org")
+	key, err := s.ImportContactKey(ctx, userID, "reader\x00@example.org", imported.PublicArmor)
+	if err != nil {
+		t.Fatalf("import a contact key for an address holding a NUL byte: %v", err)
+	}
+	if want := "reader\uFFFD@example.org"; key.Email != want {
+		t.Fatalf("the imported key's address = %q, want %q", key.Email, want)
+	}
+
+	// The read the import makes: a sender address from a header, which no
+	// normalisation upstream has touched. No key for it is the ordinary answer,
+	// never the encoding error that stops the whole run.
+	if _, err := s.KeysForAddress(ctx, accountID, "reader\x00@example.org"); err != nil {
+		t.Fatalf("look up the keys for an address holding a NUL byte: %v", err)
+	}
+}

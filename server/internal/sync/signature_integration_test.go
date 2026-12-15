@@ -5,6 +5,7 @@ package sync
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"strings"
 	"testing"
 
@@ -118,11 +119,16 @@ func TestImportRecordsTheSignatureVerdict(t *testing.T) {
 		t.Fatalf("armor close: %v", err)
 	}
 
+	// The fingerprint as every row plMail holds one is spelled: lower case hex.
+	// The key's own bytes are not text, and a 0x00 among them turned this row's
+	// insert into the encoding error of #191.
+	fingerprint := hex.EncodeToString(signer.PrimaryKey.Fingerprint)
+
 	if _, err := s.DB().Exec(ctx, `
 		INSERT INTO contact_key (usr_id, email, fingerprint, public_key, origin, status,
 		                         pinned, first_seen_at, last_seen_at, created_at, updated_at)
 		VALUES ($1, 'ada@nordwerk.test', $2, $3, 'manual', 'current', true, now(), now(), now(), now())`,
-		userID, strings.ToLower(string(signer.PrimaryKey.Fingerprint)), publicKey.String()); err != nil {
+		userID, fingerprint, publicKey.String()); err != nil {
 		t.Fatalf("insert contact key: %v", err)
 	}
 
@@ -159,7 +165,7 @@ func TestImportRecordsTheSignatureVerdict(t *testing.T) {
 	if good.state == nil || *good.state != "valid" {
 		t.Fatalf("uid 1 signature_state = %v, want valid", good.state)
 	}
-	if good.signer == nil || *good.signer != strings.ToLower(string(signer.PrimaryKey.Fingerprint)) {
+	if good.signer == nil || *good.signer != fingerprint {
 		t.Fatalf("uid 1 signer = %v, want the key's primary fingerprint", good.signer)
 	}
 

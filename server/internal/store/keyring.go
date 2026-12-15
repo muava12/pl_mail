@@ -21,7 +21,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -623,7 +622,7 @@ func (s *Store) ContactKeys(ctx context.Context, userID int32) ([]ContactKey, er
 // policy fields keep whatever the person set: an import is a key, not a
 // policy.
 func (s *Store) ImportContactKey(ctx context.Context, userID int32, email, publicKey string) (ContactKey, error) {
-	email = strings.ToLower(strings.TrimSpace(email))
+	email = normalizeAddress(email)
 	if email == "" {
 		return ContactKey{}, errors.New("the key needs an address")
 	}
@@ -705,7 +704,7 @@ func (s *Store) ImportContactKey(ctx context.Context, userID int32, email, publi
 // fields are the frozen columns' vocabulary, and a value outside it is the
 // screen's error, not a row's.
 func (s *Store) SetContactPolicy(ctx context.Context, userID int32, email, encrypt, sign, scheme string) (ContactKey, error) {
-	email = strings.ToLower(strings.TrimSpace(email))
+	email = normalizeAddress(email)
 	pol, err := validatePolicy(encrypt, sign, scheme)
 	if err != nil {
 		return ContactKey{}, err
@@ -742,7 +741,7 @@ func (s *Store) SetContactPolicy(ctx context.Context, userID int32, email, encry
 // is the only place the policy lives, and a policy with no key is a setting
 // for nothing.
 func (s *Store) RemoveContactKey(ctx context.Context, userID int32, email string) error {
-	email = strings.ToLower(strings.TrimSpace(email))
+	email = normalizeAddress(email)
 	tag, err := s.pool.Exec(ctx, `
 		DELETE FROM contact_key WHERE usr_id = $1 AND lower(email) = lower($2)`,
 		userID, email)
@@ -889,7 +888,7 @@ func uniqueAddresses(recipients []string) []string {
 	seen := map[string]bool{}
 	out := make([]string, 0, len(recipients))
 	for _, raw := range recipients {
-		email := strings.ToLower(strings.TrimSpace(raw))
+		email := normalizeAddress(raw)
 		if email == "" || seen[email] {
 			continue
 		}

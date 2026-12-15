@@ -2,6 +2,7 @@ package mailcrypto
 
 import (
 	"bytes"
+	"encoding/hex"
 	"strings"
 	"testing"
 
@@ -119,7 +120,7 @@ func TestSignedMessageVerifiesAndNamesTheSigner(t *testing.T) {
 	if result.Crypto != mailparse.CryptoPGPSigned {
 		t.Fatalf("crypto = %q", result.Crypto)
 	}
-	want := strings.ToLower(string(sender.PrimaryKey.Fingerprint))
+	want := hex.EncodeToString(sender.PrimaryKey.Fingerprint)
 	if result.Signer != want {
 		t.Fatalf("signer = %q, want the primary fingerprint %q", result.Signer, want)
 	}
@@ -209,5 +210,20 @@ func TestNoHeldKeyIsUnknownKey(t *testing.T) {
 
 	if got := verify(t, raw, "ada@nordwerk.test"); got.State != StateUnknownKey {
 		t.Fatalf("state = %q, want %q", got.State, StateUnknownKey)
+	}
+}
+
+// TestTheSignerIsTheFingerprintTheStoreHolds is #191: the signer is the key's
+// fingerprint as every other fingerprint plMail holds is spelled, in lower case
+// hex. Raw key bytes are not text a column can take, and one of them being 0x00
+// stopped a whole import at the row.
+func TestTheSignerIsTheFingerprintTheStoreHolds(t *testing.T) {
+	sender, publicKey := newKey(t, "ada@nordwerk.test")
+	raw := signedMessage(t, sender, "ada@nordwerk.test", "The ledger is attached.")
+
+	result := verify(t, raw, "ada@nordwerk.test", Key{Address: "ada@nordwerk.test", PublicKey: publicKey})
+
+	if want := hex.EncodeToString(sender.PrimaryKey.Fingerprint); result.Signer != want {
+		t.Fatalf("signer = %q, want the primary fingerprint %q", result.Signer, want)
 	}
 }
