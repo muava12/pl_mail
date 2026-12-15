@@ -178,6 +178,12 @@ jobs:
               working-directory: web
               run: npm run typecheck
 
+            # The unit tests under web/src (#210): the form-label check lives here, and
+            # a check that no job runs is a comment, not a gate.
+            - name: Test
+              working-directory: web
+              run: npm test
+
             - name: Build
               working-directory: web
               run: npm run build
