@@ -3,6 +3,9 @@ package store
 import (
 	"context"
 	"fmt"
+	"net"
+	"strconv"
+	"strings"
 
 	"github.com/muava12/pl_mail/server/internal/enc"
 )
@@ -30,23 +33,23 @@ import (
 // a protocol this install can carry a change over. FULL is what the settings form
 // stores.
 //
-// Two shapes qualify (#225): an IMAP account with a known host, and a Gmail
-// account — which the reference records as an OAuth2 account rather than as a
-// protocol, so the protocol column still says 'imap' and only the pair
-// auth_type/oauth_provider tells it apart.
+// Four shapes qualify, one per provider this install can carry a change over:
+// an IMAP account with a known host; a Gmail or Microsoft account — which the
+// reference records as an OAuth2 account rather than as a protocol, so the
+// protocol column still says 'imap' and only the pair auth_type/oauth_provider
+// tells it apart; and a JMAP account, whose protocol column says so.
 //
-// A Microsoft or JMAP account is not named here yet, and that is the rule rather
-// than an omission. #225 asks for one provider at a time, and a marker is a
-// promise that a pass will carry it: `WritebackProvider` answers 'graph' for a
-// Microsoft account, `cmd/plmail`'s dial answers ErrNoProvider for it, so a marker
-// there would be counted on the screen by PendingWriteback and cleared by nothing.
-// The condition lands in the change that gives Microsoft a pass to drain it.
+// The list and `WritebackProvider` are one decision written twice, and they move
+// together: a marker is a promise that a pass will carry it, so a shape admitted
+// here without a provider there is a count on the screen that never reaches zero
+// (#141, #233). The last two entries arrived with their passes, in #233.
 const pendingMarkerQuery = `
 	FROM account a
 	WHERE a.id = m.account_id AND m.id = $2 AND m.account_id = $1
 	  AND (
 	    (a.incoming_protocol = 'imap' AND a.imap_host IS NOT NULL AND a.imap_host <> '')
-	    OR (a.auth_type = 'oauth2' AND a.oauth_provider = 'google')
+	    OR (a.auth_type = 'oauth2' AND a.oauth_provider IN ('google', 'microsoft'))
+	    OR a.incoming_protocol = 'jmap'
 	  )`
 
 // MarkFlagsPending records that this message's read or starred state changed
@@ -556,20 +559,448 @@ func (s *Store) ConfirmGmailMove(ctx context.Context, accountID, messageID, toMa
 // question; the pass says what the provider answered and the next tick tries
 // again.
 func (s *Store) GmailToken(ctx context.Context, accountID int32) (string, error) {
+	return s.oauthToken(ctx, accountID, "Gmail")
+}
+
+// GraphToken is the same column for a Microsoft account (#233). The provider name
+// is the only difference, and it is the only reason this is a second function: the
+// sentence a missing token produces names the provider the person has to reconnect.
+func (s *Store) GraphToken(ctx context.Context, accountID int32) (string, error) {
+	return s.oauthToken(ctx, accountID, "Microsoft")
+}
+
+// oauthToken reads one account's access token, opened when it carries the
+// reference's sealed prefix.
+func (s *Store) oauthToken(ctx context.Context, accountID int32, provider string) (string, error) {
 	var token *string
 	err := s.pool.QueryRow(ctx, `SELECT oauth_access_token FROM account WHERE id = $1`, accountID).Scan(&token)
 	if err != nil {
-		return "", fmt.Errorf("read the Gmail token of account %d: %w", accountID, err)
+		return "", fmt.Errorf("read the %s token of account %d: %w", provider, accountID, err)
 	}
 	if token == nil || *token == "" {
-		return "", fmt.Errorf("account %d has no Gmail access token: reconnect it in Settings → Integrations", accountID)
+		return "", fmt.Errorf("account %d has no %s access token: reconnect it in Settings → Integrations", accountID, provider)
 	}
 	if enc.HasPrefix(*token) {
 		opened, err := enc.Open(*token)
 		if err != nil {
-			return "", fmt.Errorf("open the Gmail token of account %d: %w", accountID, err)
+			return "", fmt.Errorf("open the %s token of account %d: %w", provider, accountID, err)
 		}
 		return opened, nil
 	}
 	return *token, nil
+}
+
+// ── Microsoft Graph (#233) ───────────────────────────────────────────────────
+//
+// Exchange addresses a message by an id that answers for its whole life, which is
+// the one-id model Gmail has: no folder to select, no UID, and a move that lands
+// the same message somewhere else. The two reads therefore mirror the Gmail ones,
+// with graph_id in place of gmail_id.
+//
+// A move is where the two providers part. Gmail names a place by a label it fixes
+// by name, so a folder that was never bound still has one. Exchange names it by a
+// folder id that is minted per mailbox, and a well-known name only for its own
+// standard folders — so the map has two sources, and the one the folder sync bound
+// wins, exactly as GmailFolderLabels prefers a binding over a role.
+
+// GraphChange is one message whose read or starred state is pending on Exchange:
+// the id the API knows it by, the folder it is filed in here, and the state local
+// truth says it must end up in.
+type GraphChange struct {
+	MessageID int32
+	GraphID   string
+	// Mailbox is the folder's path here, for the refusal's sentence and the log.
+	Mailbox string
+	Seen    bool
+	Starred bool
+}
+
+// PendingGraphFlags lists one Microsoft account's unconfirmed read and starred
+// changes. A row without graph_id is left out rather than settled, for the reason
+// PendingGmailFlags leaves out an empty gmail_id: nothing can be asserted about a
+// message whose provider id this install never learned.
+func (s *Store) PendingGraphFlags(ctx context.Context, accountID int32) ([]GraphChange, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT m.id, m.graph_id, COALESCE(mb.full_path, ''),
+		       m.seen_at IS NOT NULL, m.starred_at IS NOT NULL
+		FROM message m
+		LEFT JOIN mailbox mb ON mb.id = m.mailbox_id
+		WHERE m.account_id = $1 AND m.flags_touched_at IS NOT NULL
+		  AND m.graph_id IS NOT NULL AND m.graph_id <> '' AND m.vanished_at IS NULL
+		ORDER BY m.id`, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("list pending Graph flag changes: %w", err)
+	}
+	defer rows.Close()
+
+	var out []GraphChange
+	for rows.Next() {
+		var c GraphChange
+		if err := rows.Scan(&c.MessageID, &c.GraphID, &c.Mailbox, &c.Seen, &c.Starred); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// GraphMove is one message the person filed somewhere else here, in the addresses
+// Exchange speaks: the folder the message is in here and the folder it has to
+// arrive in, both as local mailbox ids.
+type GraphMove struct {
+	MessageID int32
+	GraphID   string
+	From      int32
+	To        int32
+	// Mailbox is the folder the message is leaving, for the refusal's sentence.
+	Mailbox string
+}
+
+// PendingGraphMoves lists one Microsoft account's unconfirmed moves.
+//
+// The destination is the location row without a UID, as the Gmail and IMAP reads
+// read it, because MoveMessage writes that row whichever provider the account
+// speaks.
+func (s *Store) PendingGraphMoves(ctx context.Context, accountID int32) ([]GraphMove, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT m.id, m.graph_id, m.mailbox_id, l.mailbox_id, COALESCE(mb.full_path, '')
+		FROM message m
+		JOIN message_location l ON l.message_id = m.id AND l.imap_uid IS NULL
+		LEFT JOIN mailbox mb ON mb.id = m.mailbox_id
+		WHERE m.account_id = $1 AND m.labels_touched_at IS NOT NULL
+		  AND m.graph_id IS NOT NULL AND m.graph_id <> ''
+		  AND m.vanished_at IS NULL AND l.mailbox_id <> m.mailbox_id
+		ORDER BY m.id, l.id`, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("list pending Graph moves: %w", err)
+	}
+	defer rows.Close()
+
+	var out []GraphMove
+	seen := map[int32]bool{}
+	for rows.Next() {
+		var c GraphMove
+		if err := rows.Scan(&c.MessageID, &c.GraphID, &c.From, &c.To, &c.Mailbox); err != nil {
+			return nil, err
+		}
+		if seen[c.MessageID] {
+			continue
+		}
+		seen[c.MessageID] = true
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// GraphFolderIDs answers the Exchange folder id each folder of the account is
+// known by, for the folders that have one. A folder outside the map has no
+// destination a move could name, and the pass settles that change rather than
+// retrying it forever — the same rule the IMAP and Gmail passes apply.
+//
+// Two sources, in this order. A graph_folder_id the folder sync bound is the
+// mailbox's own folder, whatever it is called. Failing a binding, the account's
+// standard folders are the ones Exchange fixes by name, so a folder nothing has
+// synced yet — the trash of a mailbox that arrived today — still has a
+// destination. A folder that is neither is local to this install.
+func (s *Store) GraphFolderIDs(ctx context.Context, accountID int32) (map[int32]string, error) {
+	bound := map[int32]string{}
+	rows, err := s.pool.Query(ctx, `
+		SELECT mailbox_id, graph_folder_id FROM label_binding
+		WHERE account_id = $1 AND mailbox_id IS NOT NULL
+		  AND graph_folder_id IS NOT NULL AND graph_folder_id <> ''`, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("read the Graph folder bindings of account %d: %w", accountID, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var mailboxID int32
+		var folderID string
+		if err := rows.Scan(&mailboxID, &folderID); err != nil {
+			return nil, err
+		}
+		bound[mailboxID] = folderID
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	folders, err := s.pool.Query(ctx, `
+		SELECT id, COALESCE(special_use, ''), COALESCE(full_path, '')
+		FROM mailbox WHERE account_id = $1 AND is_sync_enabled
+		ORDER BY id`, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("list the folders of account %d: %w", accountID, err)
+	}
+	defer folders.Close()
+
+	ids := map[int32]string{}
+	for folders.Next() {
+		var (
+			id         int32
+			specialUse string
+			path       string
+		)
+		if err := folders.Scan(&id, &specialUse, &path); err != nil {
+			return nil, err
+		}
+		if folderID := graphFolderID(bound[id], specialUse, path); folderID != "" {
+			ids[id] = folderID
+		}
+	}
+	return ids, folders.Err()
+}
+
+// graphFolderID is the Exchange destination one folder is known by: the binding
+// the folder sync wrote, else the well-known name its role has, else "".
+//
+// The well-known names are Graph's own, read from the folder roles the reference
+// maps them to (GraphFolderSyncer's table, read the other way round). INBOX is not
+// one of them: Exchange calls the inbox by that name in a request, and it is the
+// folder's path here.
+func graphFolderID(bound, specialUse, path string) string {
+	if bound != "" {
+		return bound
+	}
+	switch specialUse {
+	case `\Trash`:
+		return "deleteditems"
+	case `\Junk`:
+		return "junkemail"
+	case `\Drafts`:
+		return "drafts"
+	case `\Sent`:
+		return "sentitems"
+	case `\All`:
+		return "archive"
+	}
+	if path == "INBOX" {
+		return "inbox"
+	}
+	return ""
+}
+
+// ConfirmGraphMove writes down what Exchange accepted: the message sits in the
+// destination folder now, under the id it has after the move, and the marker is
+// clear.
+//
+// The id is the provider's answer and not a copy of the old one: a mailbox without
+// immutable-id support mints a new id on every move, so keeping the old one would
+// aim the next pass at a message that is no longer there.
+func (s *Store) ConfirmGraphMove(ctx context.Context, accountID, messageID, toMailboxID int32, graphID string) error {
+	if _, err := s.pool.Exec(ctx, `
+		UPDATE message SET mailbox_id = $3, graph_id = $4, labels_touched_at = NULL, updated_at = now()
+		WHERE account_id = $1 AND id = $2`, accountID, messageID, toMailboxID, graphID); err != nil {
+		return fmt.Errorf("confirm the Graph move of message %d: %w", messageID, err)
+	}
+	return s.RefreshAccountCounts(ctx, accountID)
+}
+
+// ── JMAP (#233) ──────────────────────────────────────────────────────────────
+//
+// A JMAP account is not an OAuth2 one. It has a session document, a host and a
+// password or API token, and RFC 8621's Email/set is how a change reaches it: a
+// keyword per flag, a mailboxIds entry per place. The message id is the server's
+// own and survives every one of those, which is why the reads below need neither a
+// folder nor a UID.
+
+// JmapAccess is what one JMAP account's write-back speaks with: where its session
+// document is, and the credentials the request carries.
+type JmapAccess struct {
+	// SessionURL is the session resource, the override the person set or the
+	// RFC's well-known path on the incoming host.
+	SessionURL string
+	Username   string
+	Password   string
+	// TokenAuth sends the password as a bearer token rather than as the password
+	// half of HTTP Basic, which is Fastmail's shape for an API token.
+	TokenAuth bool
+}
+
+// JmapAccess reads the address and the credentials of one JMAP account, with the
+// password opened from the reference's enc:v1 format.
+//
+// The session URL lives in the settings bag rather than in a column, because it is
+// null for nearly every account and the frozen schema has no place for it (#233).
+func (s *Store) JmapAccess(ctx context.Context, accountID int32) (JmapAccess, error) {
+	var (
+		access   JmapAccess
+		host     string
+		port     *int32
+		password *string
+		override string
+	)
+	err := s.pool.QueryRow(ctx, `
+		SELECT COALESCE(imap_host, ''), imap_port, COALESCE(username, ''), password,
+		       COALESCE(settings->>'sync.jmap.session_url', ''),
+		       COALESCE(settings->'sync.jmap.token_auth', 'false'::jsonb) = 'true'::jsonb
+		FROM account WHERE id = $1`, accountID).
+		Scan(&host, &port, &access.Username, &password, &override, &access.TokenAuth)
+	if err != nil {
+		return access, fmt.Errorf("read the JMAP access of account %d: %w", accountID, err)
+	}
+	access.SessionURL = jmapSessionURL(host, port, override)
+	if access.SessionURL == "" {
+		return access, fmt.Errorf("account %d has no JMAP host: set one before its changes can be carried", accountID)
+	}
+	if password != nil && *password != "" {
+		if enc.HasPrefix(*password) {
+			opened, oerr := enc.Open(*password)
+			if oerr != nil {
+				return access, fmt.Errorf("open the JMAP password of account %d: %w", accountID, oerr)
+			}
+			access.Password = opened
+		} else {
+			access.Password = *password
+		}
+	}
+	return access, nil
+}
+
+// jmapSessionURL is where the account's session document is: the override when one
+// is set, the RFC's well-known path on the incoming host otherwise.
+//
+// The port goes in only where it is not HTTPS's own, so the common case is the URL
+// a person would type. A host pasted with its scheme junk — the settings form takes
+// what an autoconfig sent — is cut down to the authority.
+func jmapSessionURL(host string, port *int32, override string) string {
+	if trimmed := strings.TrimSpace(override); trimmed != "" {
+		return trimmed
+	}
+	authority := strings.TrimSpace(host)
+	if i := strings.Index(authority, "://"); i >= 0 {
+		authority = authority[i+3:]
+	}
+	if i := strings.IndexAny(authority, "/?#"); i >= 0 {
+		authority = authority[:i]
+	}
+	if authority == "" {
+		return ""
+	}
+	if port != nil && *port > 0 && *port != 443 && !strings.Contains(authority, ":") {
+		authority = net.JoinHostPort(authority, strconv.Itoa(int(*port)))
+	}
+	return "https://" + authority + "/.well-known/jmap"
+}
+
+// JmapChange is one message whose read or starred state is pending on a JMAP
+// server: the id the server knows it by, the folder it is filed in here, and the
+// state local truth says it must end up in.
+type JmapChange struct {
+	MessageID int32
+	JmapID    string
+	Mailbox   string
+	Seen      bool
+	Starred   bool
+}
+
+// PendingJmapFlags lists one JMAP account's unconfirmed read and starred changes.
+func (s *Store) PendingJmapFlags(ctx context.Context, accountID int32) ([]JmapChange, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT m.id, m.jmap_id, COALESCE(mb.full_path, ''),
+		       m.seen_at IS NOT NULL, m.starred_at IS NOT NULL
+		FROM message m
+		LEFT JOIN mailbox mb ON mb.id = m.mailbox_id
+		WHERE m.account_id = $1 AND m.flags_touched_at IS NOT NULL
+		  AND m.jmap_id IS NOT NULL AND m.jmap_id <> '' AND m.vanished_at IS NULL
+		ORDER BY m.id`, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("list pending JMAP flag changes: %w", err)
+	}
+	defer rows.Close()
+
+	var out []JmapChange
+	for rows.Next() {
+		var c JmapChange
+		if err := rows.Scan(&c.MessageID, &c.JmapID, &c.Mailbox, &c.Seen, &c.Starred); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// JmapMove is one message the person filed somewhere else here: the folder the
+// message is in here and the folder it has to arrive in, as local mailbox ids.
+type JmapMove struct {
+	MessageID int32
+	JmapID    string
+	From      int32
+	To        int32
+	// Mailbox is the folder the message is leaving, for the refusal's sentence.
+	Mailbox string
+}
+
+// PendingJmapMoves lists one JMAP account's unconfirmed moves.
+func (s *Store) PendingJmapMoves(ctx context.Context, accountID int32) ([]JmapMove, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT m.id, m.jmap_id, m.mailbox_id, l.mailbox_id, COALESCE(mb.full_path, '')
+		FROM message m
+		JOIN message_location l ON l.message_id = m.id AND l.imap_uid IS NULL
+		LEFT JOIN mailbox mb ON mb.id = m.mailbox_id
+		WHERE m.account_id = $1 AND m.labels_touched_at IS NOT NULL
+		  AND m.jmap_id IS NOT NULL AND m.jmap_id <> ''
+		  AND m.vanished_at IS NULL AND l.mailbox_id <> m.mailbox_id
+		ORDER BY m.id, l.id`, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("list pending JMAP moves: %w", err)
+	}
+	defer rows.Close()
+
+	var out []JmapMove
+	seen := map[int32]bool{}
+	for rows.Next() {
+		var c JmapMove
+		if err := rows.Scan(&c.MessageID, &c.JmapID, &c.From, &c.To, &c.Mailbox); err != nil {
+			return nil, err
+		}
+		if seen[c.MessageID] {
+			continue
+		}
+		seen[c.MessageID] = true
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// JmapMailboxIDs answers the JMAP mailbox id each folder of the account is known
+// by, for the folders that have one.
+//
+// A binding is the only source. JMAP has no fixed name a folder can be asked for
+// by role — the server mints mailbox ids itself — so a folder nothing has bound is
+// a folder to settle a change against rather than to guess at.
+func (s *Store) JmapMailboxIDs(ctx context.Context, accountID int32) (map[int32]string, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT mailbox_id, jmap_mailbox_id FROM label_binding
+		WHERE account_id = $1 AND mailbox_id IS NOT NULL
+		  AND jmap_mailbox_id IS NOT NULL AND jmap_mailbox_id <> ''
+		ORDER BY mailbox_id`, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("read the JMAP mailbox bindings of account %d: %w", accountID, err)
+	}
+	defer rows.Close()
+
+	ids := map[int32]string{}
+	for rows.Next() {
+		var mailboxID int32
+		var id string
+		if err := rows.Scan(&mailboxID, &id); err != nil {
+			return nil, err
+		}
+		ids[mailboxID] = id
+	}
+	return ids, rows.Err()
+}
+
+// ConfirmJmapMove writes down what the JMAP server accepted: the message sits in
+// the destination folder now and the marker is clear.
+//
+// The jmap_id does not change, which is why nothing writes it here: a JMAP Email
+// keeps its id for its whole life, and only its mailboxIds move.
+func (s *Store) ConfirmJmapMove(ctx context.Context, accountID, messageID, toMailboxID int32) error {
+	if _, err := s.pool.Exec(ctx, `
+		UPDATE message SET mailbox_id = $3, labels_touched_at = NULL, updated_at = now()
+		WHERE account_id = $1 AND id = $2`, accountID, messageID, toMailboxID); err != nil {
+		return fmt.Errorf("confirm the JMAP move of message %d: %w", messageID, err)
+	}
+	return s.RefreshAccountCounts(ctx, accountID)
 }
