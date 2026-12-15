@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { messageOf } from '../auth/AuthGate'
 import { identity } from '../compose/api'
+import { FieldLabel } from '../ui/FieldLabel'
 
 /**
  * Settings → Signature. The sign-off the composer shows and the queue appends to
@@ -79,7 +80,7 @@ export function Signature() {
       ) : null}
 
       <label className="composer-field">
-        <span>Sign-off</span>
+        <FieldLabel optional>Sign-off</FieldLabel>
         <textarea
           name="signature"
           rows={4}

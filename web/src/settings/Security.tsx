@@ -38,6 +38,7 @@ import {
   codesOnce,
   reduce,
 } from './twoFactor'
+import { FieldLabel } from '../ui/FieldLabel'
 
 type CopyResult = 'idle' | 'done' | 'failed'
 
@@ -178,7 +179,7 @@ export function Security() {
           <p className="pane-note">{WHY_CHANGE_PASSWORD}</p>
           <form className="settings-form" onSubmit={(event) => void changePassword(event)}>
             <label className="auth-field">
-              <span>Current password</span>
+              <FieldLabel>Current password</FieldLabel>
               <input
                 type="password"
                 name="currentPassword"
@@ -189,7 +190,7 @@ export function Security() {
               />
             </label>
             <label className="auth-field">
-              <span>New password</span>
+              <FieldLabel>New password</FieldLabel>
               <input
                 type="password"
                 name="newPassword"
@@ -200,7 +201,7 @@ export function Security() {
               />
             </label>
             <label className="auth-field">
-              <span>New password, again</span>
+              <FieldLabel>New password, again</FieldLabel>
               <input
                 type="password"
                 name="repeatPassword"
@@ -324,7 +325,7 @@ export function Security() {
 
           <form className="settings-form" onSubmit={(event) => void confirm(event)}>
             <label className="auth-field">
-              <span>Six digits from the app</span>
+              <FieldLabel>Six digits from the app</FieldLabel>
               <input
                 name="code"
                 value={code}
@@ -383,7 +384,7 @@ export function Security() {
           </p>
           <form className="settings-form" onSubmit={(event) => void disable(event)}>
             <label className="auth-field">
-              <span>Current code</span>
+              <FieldLabel>Current code</FieldLabel>
               <input
                 value={offCode}
                 onChange={(event) => setOffCode(event.target.value)}

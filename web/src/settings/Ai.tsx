@@ -46,6 +46,7 @@ import {
   type AiProvider,
   type AiScreen,
 } from './ai'
+import { FieldLabel } from '../ui/FieldLabel'
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response
@@ -233,7 +234,7 @@ export function Ai() {
         const disabled = switchDisabled(feature) || busy !== ''
         return (
           <label className="composer-field" key={name}>
-            <span>{feature?.label ?? name}</span>
+            <FieldLabel>{feature?.label ?? name}</FieldLabel>
             <input
               type="checkbox"
               checked={feature?.personal ?? false}
@@ -266,7 +267,7 @@ export function Ai() {
           ) : null}
 
           <label className="composer-field">
-            <span>Dialect</span>
+            <FieldLabel>Dialect</FieldLabel>
             <select
               value={form.provider}
               onChange={(event) => change('provider', event.target.value as AiProvider)}
@@ -284,7 +285,7 @@ export function Ai() {
           </label>
 
           <label className="composer-field">
-            <span>{addressField(form.provider).label}</span>
+            <FieldLabel>{addressField(form.provider).label}</FieldLabel>
             <input
               value={form.baseUrl}
               onChange={(event) => change('baseUrl', event.target.value)}
@@ -296,7 +297,7 @@ export function Ai() {
           </label>
 
           <label className="composer-field">
-            <span>API key</span>
+            <FieldLabel optional>API key</FieldLabel>
             <input
               type="password"
               value={form.apiKey}
@@ -313,7 +314,7 @@ export function Ai() {
           </label>
 
           <label className="composer-field">
-            <span>Chat model (summaries)</span>
+            <FieldLabel optional>Chat model (summaries)</FieldLabel>
             <input
               value={form.chatModel}
               onChange={(event) => change('chatModel', event.target.value)}
@@ -324,7 +325,7 @@ export function Ai() {
           </label>
 
           <label className="composer-field">
-            <span>Embedding model (search by meaning)</span>
+            <FieldLabel optional>Embedding model (search by meaning)</FieldLabel>
             <input
               value={form.embeddingModel}
               onChange={(event) => change('embeddingModel', event.target.value)}
@@ -335,7 +336,7 @@ export function Ai() {
           </label>
 
           <label className="composer-field">
-            <span>Instruction added before a search query (optional)</span>
+            <FieldLabel optional>Instruction added before a search query</FieldLabel>
             <input
               value={form.queryInstruction}
               onChange={(event) => change('queryInstruction', event.target.value)}

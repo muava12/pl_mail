@@ -33,6 +33,7 @@ import {
   type ProfileRow,
 } from './profile'
 import './profile.css'
+import { FieldLabel } from '../ui/FieldLabel'
 
 /** A sentence the screen says back: what happened, or what went wrong. */
 type Says = { ok: boolean; message: string } | null
@@ -166,7 +167,7 @@ export function Profile() {
 
         <form className="settings-form" onSubmit={(event) => void save(event)} noValidate>
           <label className="auth-field">
-            <span>First name</span>
+            <FieldLabel>First name</FieldLabel>
             <input
               name="nameFirst"
               autoComplete="given-name"
@@ -177,7 +178,7 @@ export function Profile() {
           </label>
 
           <label className="auth-field">
-            <span>Last name</span>
+            <FieldLabel>Last name</FieldLabel>
             <input
               name="nameLast"
               autoComplete="family-name"
@@ -196,7 +197,7 @@ export function Profile() {
           ) : null}
 
           <label className="auth-field">
-            <span>Picture</span>
+            <FieldLabel optional>Picture</FieldLabel>
             <input
               ref={pictureInput}
               name="avatar"

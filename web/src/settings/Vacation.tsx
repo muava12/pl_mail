@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { messageOf } from '../auth/AuthGate'
 import { DEFAULT_VACATION, vacationApi, type Vacation as Settings } from './api'
+import { FieldLabel } from '../ui/FieldLabel'
 
 /**
  * Settings → Vacation responder. While it is on, mail that arrives from a person
@@ -91,7 +92,7 @@ export function Vacation() {
         </label>
 
         <label className="composer-field">
-          <span>Subject (leave empty to use the sender’s own subject)</span>
+          <FieldLabel optional>Subject (leave empty to use the sender’s own subject)</FieldLabel>
           <input
             value={current.subject}
             maxLength={255}
@@ -101,7 +102,7 @@ export function Vacation() {
         </label>
 
         <label className="composer-field">
-          <span>Message</span>
+          <FieldLabel>Message</FieldLabel>
           <textarea
             value={current.body}
             maxLength={4000}
@@ -111,7 +112,7 @@ export function Vacation() {
         </label>
 
         <label className="composer-field">
-          <span>Answer the same sender again after (days)</span>
+          <FieldLabel>Answer the same sender again after (days)</FieldLabel>
           <input
             type="number"
             min={1}
