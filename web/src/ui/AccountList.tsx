@@ -7,16 +7,27 @@
  * partial draws that from the server's own render; here the same rules are the
  * pure functions in sidebarAccounts.ts, and this component only fetches and draws.
  *
+ * Two things the partial is emphatic about, and this file keeps:
+ *   - the pill is the row, not the link inside it, so the highlight covers the
+ *     chevron too;
+ *   - the name and the chevron are two controls. Clicking a row toggled once, and
+ *     that left no way to ask for the account itself.
+ *
+ * The folders of an account are read when its chevron is pressed, not before: a
+ * sidebar that read every account's folder list on every page would be one request
+ * per account for lists nobody opened.
+ *
  * The account travels in the URL (`?account=N`), so a row's highlight and the mail
  * beside it cannot disagree, and a link can be shared. Every view route answers a
  * named account already (ADR 0005).
  */
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 
 import { ApiError } from '../auth/api'
-import { listSidebarAccounts, type SidebarAccount } from '../mail/api'
-import { currentAccount } from './accountScope'
+import { listFolders, listSidebarAccounts, type MailFolder, type SidebarAccount } from '../mail/api'
+import { accountFromParam, currentAccount, withAccount } from './accountScope'
+import { buildFolderTree, flattenTree } from './folderTree'
 import { Icons } from './icons'
 import { accountRows } from './sidebarAccounts'
 
@@ -64,12 +75,58 @@ export function useSidebarAccounts(): { accounts: SidebarAccount[]; error: strin
   return { accounts, error, reload: () => setVersion((value) => value + 1) }
 }
 
+/**
+ * nodesOf arranges one account's folders as the rows its chevron opens.
+ *
+ * Every folder, including the ones with a role: the four fixed rows at the top of
+ * the sidebar belong to the account on screen, and an account's own list has no
+ * such rows beside it. That is why the FOLDERS section filters them out and this
+ * list does not.
+ */
+function nodesOf(folders: MailFolder[] | undefined) {
+  return folders === undefined ? [] : flattenTree(buildFolderTree(folders))
+}
+
 export function AccountList() {
   const { accounts, error } = useSidebarAccounts()
   const [params] = useSearchParams()
 
-  const current = currentAccount(params.get('account'), accounts)
-  const rows = accountRows(accounts, current)
+  // Which accounts have their folders on screen, and the folders of each one that
+  // has been read. Both start from what the server answered: an account it has
+  // open is drawn open, not opened after the first paint.
+  const [open, setOpen] = useState<number[]>([])
+  const [folders, setFolders] = useState<Record<number, MailFolder[]>>({})
+  const [failure, setFailure] = useState('')
+
+  useEffect(() => {
+    setOpen(accounts.filter((account) => account.expanded).map((account) => account.id))
+  }, [accounts])
+
+  // The row the address names is the highlighted one; with nothing named it is the
+  // primary account, which is what the server answers to a request that names none.
+  const rows = accountRows(accounts, currentAccount(params.get('account'), accounts))
+
+  const readFolders = useCallback(async (id: number) => {
+    try {
+      const answer = await listFolders(undefined, id)
+      setFolders((current) => ({ ...current, [id]: answer.folders }))
+      setFailure('')
+    } catch (cause) {
+      setFailure(cause instanceof ApiError ? cause.message : 'The folders could not be read.')
+    }
+  }, [])
+
+  // toggle opens or closes one account's folder list. Opening it reads that
+  // account's folders the first time and keeps them: the reference's frame is
+  // fetched once per open, and a list that reloads on every press blinks.
+  const toggle = (id: number) => {
+    if (open.includes(id)) {
+      setOpen((current) => current.filter((other) => other !== id))
+      return
+    }
+    setOpen((current) => [...current, id])
+    if (folders[id] === undefined) void readFolders(id)
+  }
 
   return (
     <section className="side-section account-list" aria-label="Accounts">
@@ -81,36 +138,88 @@ export function AccountList() {
       {error !== '' ? <p className="side-empty">{error}</p> : null}
 
       {error === '' && accounts.length === 0 ? <p className="side-empty side-empty-italic">No accounts yet</p> : null}
+      {failure !== '' ? <p className="side-empty" role="alert">{failure}</p> : null}
 
       {rows.length > 0 ? (
         <ul className="side-accounts">
-          {rows.map((row) => (
-            // The pill is the wrapper, not the link: on the link the highlight
-            // would stop before the chevron and cut the row in half, which is what
-            // the reference's partial says it got wrong once.
-            <li className={row.active ? 'account-row active' : 'account-row'} key={row.id}>
-              <Link
-                className="account-open"
-                to={row.href}
-                aria-label={row.openLabel}
-                title={row.address}
-                data-account-id={row.id}
-              >
-                {/* The account's identity colour, the same tone its rows wear in
-                    the lists, so a coloured dot on a message and this dot are the
-                    same account. An account that is switched off dims rather than
-                    changes hue: still the same account, visibly asleep. */}
-                <span
-                  className="side-account-dot"
-                  data-index={row.colorIndex}
-                  data-dim={row.dim ? 'true' : 'false'}
-                  style={row.customColor !== undefined ? { background: row.customColor } : undefined}
-                  aria-hidden="true"
-                />
-                <span className="account-name">{row.name}</span>
-              </Link>
-            </li>
-          ))}
+          {rows.map((row) => {
+            const expanded = open.includes(row.id)
+            const list = folders[row.id]
+            return (
+              // The pill is the wrapper, not the link: on the link the highlight
+              // would stop before the chevron and cut the row in half, which is
+              // what the reference's partial says it got wrong once.
+              <li className="account-item" key={row.id}>
+                <div className={row.active ? 'account-row active' : 'account-row'}>
+                <Link
+                  className="account-open"
+                  to={row.href}
+                  aria-label={row.openLabel}
+                  title={row.address}
+                  data-account-id={row.id}
+                >
+                  {/* The account's identity colour, the same tone its rows wear in
+                      the lists, so a coloured dot on a message and this dot are the
+                      same account. An account that is switched off dims rather than
+                      changes hue: still the same account, visibly asleep. */}
+                  <span
+                    className="side-account-dot"
+                    data-index={row.colorIndex}
+                    data-dim={row.dim ? 'true' : 'false'}
+                    style={row.customColor !== undefined ? { background: row.customColor } : undefined}
+                    aria-hidden="true"
+                  />
+                  <span className="account-name">{row.name}</span>
+                </Link>
+
+                {/* The disclosure, apart from the link. `aria-expanded` because
+                    which way pressing it goes is not visible to a screen reader,
+                    and a name that carries the account because every account
+                    renders one of these. */}
+                <button
+                  type="button"
+                  className="account-toggle"
+                  aria-label={row.toggleLabel}
+                  aria-expanded={expanded}
+                  aria-controls={row.foldersId}
+                  data-account-toggle={row.id}
+                  onClick={() => toggle(row.id)}
+                >
+                  <span className={expanded ? 'account-chevron is-open' : 'account-chevron'} aria-hidden="true">
+                    <Icons.ChevronRight size={12} />
+                  </span>
+                </button>
+                </div>
+
+                {/* The folders of this account, drawn under its own row: outside
+                    the pill, as the reference's frame is. Nothing is fetched for
+                    an account nobody opened. */}
+                <ul className="account-folders" id={row.foldersId} hidden={!expanded}>
+                  {nodesOf(list).map((node) => (
+                    <li className="account-folder" key={node.id} style={{ paddingLeft: `${node.depth * 12}px` }}>
+                      <Link
+                        className="tree-row"
+                        to={withAccount(`/folders/${node.id}`, row.id)}
+                        title={node.name}
+                        data-account-folder={node.id}
+                      >
+                        <Icons.Folder size={14} />
+                        <span className="tree-name">{node.name}</span>
+                        {node.unread > 0 ? (
+                          <span className="tree-count" aria-label={`${node.unread} unread`}>
+                            {node.unread}
+                          </span>
+                        ) : null}
+                      </Link>
+                    </li>
+                  ))}
+                  {expanded && list !== undefined && nodesOf(list).length === 0 ? (
+                    <li className="side-empty">No folders yet</li>
+                  ) : null}
+                </ul>
+              </li>
+            )
+          })}
         </ul>
       ) : null}
     </section>

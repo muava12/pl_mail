@@ -15,7 +15,9 @@
 //   1. every account of the person is a row, in the sidebar's own pill;
 //   2. the row the address names is the highlighted one, and only that one;
 //   3. the name goes to that account, so the URL carries it and the highlight
-//      follows it after a reload.
+//      follows it after a reload;
+//   4. the chevron opens that account's folders and leaves the other account
+//      closed — and the folders are read when it is pressed, not before.
 //
 // Env:
 //   GO_BASE        default http://127.0.0.1:8099
@@ -98,6 +100,51 @@ check(
   asked.length > 0 && asked.every((url) => url.includes('account=2')),
   asked.join(' '),
 )
+
+// 4. The chevron opens that account's folders, and only that account's.
+const folderRequests = []
+page.on('request', (request) => {
+  if (request.url().includes('/api/mail/folders')) folderRequests.push(request.url())
+})
+
+const ownerRow = section.locator('.account-item', { hasText: 'Sidebar Owner' }).first()
+const workRow = section.locator('.account-item', { hasText: 'Sidebar Work' }).first()
+const ownerToggle = ownerRow.locator('button.account-toggle')
+const workToggle = workRow.locator('button.account-toggle')
+
+check('each account has its own chevron', (await section.locator('button.account-toggle').count()) === 2)
+check('the chevron is a button with the account in its name', (await workToggle.getAttribute('aria-label')) === 'Show the folders of Sidebar Work', await workToggle.getAttribute('aria-label'))
+check('the chevron says which list it controls', (await workToggle.getAttribute('aria-controls')) === 'account-folders-2', await workToggle.getAttribute('aria-controls'))
+check('both accounts start closed', (await workToggle.getAttribute('aria-expanded')) === 'false' && (await ownerToggle.getAttribute('aria-expanded')) === 'false')
+
+folderRequests.length = 0
+await workToggle.click()
+await workRow.locator('ul.account-folders li').first().waitFor({ timeout: 10000 })
+
+check('pressing the chevron opens it', (await workToggle.getAttribute('aria-expanded')) === 'true')
+const workFolders = await workRow.locator('ul.account-folders .tree-name').allInnerTexts()
+check('the opened account draws its own folders', workFolders.includes('Archive'), workFolders.join('|'))
+
+const ownerFolders = await ownerRow.locator('ul.account-folders').evaluate((element) => element.hidden)
+check('the other account stays closed', ownerFolders === true)
+check('the other account is still expanded=false', (await ownerToggle.getAttribute('aria-expanded')) === 'false')
+
+check(
+  'only the opened account\'s folders were read',
+  folderRequests.length === 1 && folderRequests[0].includes('account=2'),
+  folderRequests.join(' '),
+)
+
+// The other account opens its own list, and the first one stays open: the
+// reference keeps several accounts expanded at once.
+folderRequests.length = 0
+await ownerToggle.click()
+await ownerRow.locator('ul.account-folders li').first().waitFor({ timeout: 10000 })
+const ownerNames = await ownerRow.locator('ul.account-folders .tree-name').allInnerTexts()
+check('the second account draws its own folders', ownerNames.length > 0, ownerNames.join('|'))
+check('its folders were read for its own account', folderRequests.length === 1 && folderRequests[0].includes('account=1'), folderRequests.join(' '))
+check('the first account is still open', (await workToggle.getAttribute('aria-expanded')) === 'true')
+check('one account\'s folders never appear under the other', (await workRow.locator('ul.account-folders .tree-name').allInnerTexts()).join('|') !== ownerNames.join('|'))
 
 await browser.close()
 

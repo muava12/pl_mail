@@ -643,6 +643,50 @@ button {
   opacity: 0.4;
 }
 
+/* The chevron is a control of its own, beside the name and not part of it: the
+   reference learned that a row that toggles leaves no way to ask for the account
+   itself. Narrow, so the name keeps its room. */
+.account-toggle {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  background: none;
+  border-radius: var(--radius-sm);
+  color: var(--ink-faint);
+  cursor: pointer;
+}
+
+.account-toggle:hover {
+  color: var(--ink);
+}
+
+.account-chevron {
+  display: flex;
+  transition: transform var(--motion-fast) var(--ease-standard);
+}
+
+.account-chevron.is-open {
+  transform: rotate(90deg);
+}
+
+/* An account's folders, under its own row and never inside the pill. The rows are
+   the sidebar's own folder rows, so a folder looks the same under an account as it
+   does in the FOLDERS section. */
+.account-folders {
+  margin: 0;
+  padding: 0 0 0 8px;
+  list-style: none;
+}
+
+.account-folders[hidden] {
+  display: none;
+}
+
 /* ---------- first import (#75) ---------- */
 
 /* The strip that says what the first import is doing. It sits under the top bar
