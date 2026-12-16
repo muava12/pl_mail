@@ -381,16 +381,23 @@ func send(t *testing.T, s *store.Store, accountID int32, rawID string, blobs *bl
 	return ""
 }
 
-// captureSender records what the queue handed over.
+// captureSender records what the queue handed over, and to which server: a
+// second account is proven by the host its message went through, not only by the
+// bytes (#218).
 type captureSender struct {
 	mu       sync.Mutex
 	messages []string
+	hosts    map[string]string
 }
 
-func (c *captureSender) Send(_ context.Context, _ smtp.Config, raw []byte) error {
+func (c *captureSender) Send(_ context.Context, cfg smtp.Config, raw []byte) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.messages = append(c.messages, string(raw))
+	if c.hosts == nil {
+		c.hosts = map[string]string{}
+	}
+	c.hosts[string(raw)] = cfg.Host
 	return nil
 }
 
@@ -398,6 +405,13 @@ func (c *captureSender) all() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return append([]string{}, c.messages...)
+}
+
+// hostOf is the server one captured message was handed to.
+func (c *captureSender) hostOf(message string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.hosts[message]
 }
 
 // partsOf splits the sent message into its text part and its file parts.
@@ -466,4 +480,173 @@ func addressesOf(t *testing.T, value any) string {
 // message carries CRLF, and the signature the settings screen saved does not.
 func normalise(raw string) string {
 	return strings.ReplaceAll(raw, "\r\n", "\n")
+}
+
+// TwoAccounts is a person with a second mail account of their own: the row the
+// composer offers as a second From identity, and the mailbox a draft is filed in
+// when that identity is chosen (#218).
+//
+// It is created here rather than borrowed from a real host: these credentials do
+// not exist on the owner's second mailbox, and the point of the test is the
+// wiring, not a server.
+func twoAccounts(t *testing.T, s *store.Store, first int32) (int32, string) {
+	t.Helper()
+	ctx := context.Background()
+
+	var userID int32
+	if err := s.DB().QueryRow(ctx, `SELECT usr_id FROM account WHERE id = $1`, first).Scan(&userID); err != nil {
+		t.Fatalf("user of account %d: %v", first, err)
+	}
+	email := fmt.Sprintf("second-%d@plmail.test", time.Now().UnixNano())
+
+	var id int32
+	if err := s.DB().QueryRow(ctx, `
+		INSERT INTO account (username, email, auth_type, created_at, updated_at, usr_id,
+		                     is_primary, graph_delta_links, incoming_protocol, smtp_host,
+		                     smtp_port, smtp_username, smtp_encryption)
+		VALUES ($1, $2, 'password', now(), now(), $3, false, '{}', 'imap',
+		        'smtp.second.test', 587, $1, 'starttls')
+		RETURNING id`, email, email, userID).Scan(&id); err != nil {
+		t.Fatalf("insert second account: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = s.DB().Exec(ctx, `DELETE FROM mailbox WHERE account_id = $1`, id)
+		_, _ = s.DB().Exec(ctx, `DELETE FROM message WHERE account_id = $1`, id)
+		_, _ = s.DB().Exec(ctx, `DELETE FROM account WHERE id = $1`, id)
+	})
+	return id, email
+}
+
+// TestTwoAccountsOfferTwoIdentitiesAndSendFromTheChosenOne is the ticket's second
+// acceptance criterion: the composer offers one identity per account, and a
+// message written on the second one leaves from that account's address over that
+// account's SMTP server.
+func TestTwoAccountsOfferTwoIdentitiesAndSendFromTheChosenOne(t *testing.T) {
+	s, first, _, firstEmail := composeFixture(t)
+	second, secondEmail := twoAccounts(t, s, first)
+	blobs := &blob.Store{Dir: t.TempDir()}
+
+	// The resolver main builds: the account the request names when this person
+	// owns it, the first one otherwise.
+	owned := map[string]int32{"": first, strconv.Itoa(int(first)): first, strconv.Itoa(int(second)): second}
+	drafts := &Drafts{
+		Mail:  &Handler{Store: s, DefaultAccount: first, Blobs: blobs},
+		Blobs: blobs,
+		Account: func(r *http.Request) (int32, bool) {
+			id, ok := owned[r.URL.Query().Get("account")]
+			return id, ok
+		},
+	}
+	mux := http.NewServeMux()
+	drafts.Register(mux)
+	drafts.RegisterCompose(mux)
+
+	// One identity per account: the address is the account's, and it is the one
+	// the window draws in its From.
+	for _, step := range []struct {
+		query string
+		want  string
+	}{
+		{"", firstEmail},
+		{"?account=" + strconv.Itoa(int(second)), secondEmail},
+	} {
+		status, answer := request(t, mux, http.MethodGet, "/api/identity"+step.query, nil)
+		if status != http.StatusOK {
+			t.Fatalf("identity%s: status %d: %v", step.query, status, answer)
+		}
+		if answer["email"] != step.want {
+			t.Errorf("identity%s = %v, want %s", step.query, answer["email"], step.want)
+		}
+	}
+
+	// A draft written from the second identity is filed in the second account,
+	// which is what makes the queue put that account's From on the wire.
+	id := createDraftWith(t, mux, "/api/drafts?account="+strconv.Itoa(int(second)), map[string]any{
+		"subject": "from the second mailbox",
+		"to":      []map[string]string{{"name": "Zoe", "email": "zoe@plmail.test"}},
+		"body":    "hello from the second mailbox",
+	})
+	var filedIn int32
+	if err := s.DB().QueryRow(context.Background(),
+		`SELECT account_id FROM message WHERE id = $1`, id).Scan(&filedIn); err != nil {
+		t.Fatalf("read the draft's account: %v", err)
+	}
+	if filedIn != second {
+		t.Fatalf("draft filed in account %d, want the chosen %d", filedIn, second)
+	}
+
+	// The same draft is not readable through the first account.
+	if status, _ := request(t, mux, http.MethodGet, "/api/drafts/"+strconv.Itoa(int(id)), nil); status == http.StatusOK {
+		t.Fatalf("the second account's draft answered on the first account")
+	}
+
+	// The send is recorded against the second account, and the queue assembles the
+	// message with that account's From and hands it to that account's SMTP server.
+	status, answer := request(t, mux, http.MethodPost,
+		"/api/drafts/"+strconv.Itoa(int(id))+"/send?account="+strconv.Itoa(int(second)), nil)
+	if status != http.StatusOK {
+		t.Fatalf("send: status %d: %v", status, answer)
+	}
+
+	sent := sendFromAccount(t, s, second, strconv.Itoa(int(id)), blobs, "hello from the second mailbox")
+	if !strings.Contains(sent.message, "From: "+secondEmail) {
+		t.Errorf("the message did not leave from the chosen account:\n%s", sent.message)
+	}
+	if sent.host != "smtp.second.test" {
+		t.Errorf("sent through %q, want the chosen account's own SMTP host", sent.host)
+	}
+}
+
+// createDraftWith saves a draft on the account the path names and answers its id.
+func createDraftWith(t *testing.T, mux *http.ServeMux, path string, fields map[string]any) int32 {
+	t.Helper()
+	status, answer := request(t, mux, http.MethodPost, path, fields)
+	if status != http.StatusCreated {
+		t.Fatalf("create draft on %s: status %d: %v", path, status, answer)
+	}
+	draft, _ := answer["draft"].(map[string]any)
+	raw, _ := draft["id"].(string)
+	id, err := strconv.Atoi(raw)
+	if err != nil {
+		t.Fatalf("draft id %q: %v", raw, err)
+	}
+	return int32(id)
+}
+
+// sentMessage is what the queue handed the transport: the assembled message and
+// the server it was handed to.
+type sentMessage struct {
+	message string
+	host    string
+}
+
+// sendFromAccount makes the draft due at once, runs the queue, and answers the one
+// message carrying marker. It is the `send` helper with the account named, so a
+// test reads which server carried it.
+func sendFromAccount(t *testing.T, s *store.Store, accountID int32, rawID string, blobs *blob.Store, marker string) sentMessage {
+	t.Helper()
+	ctx := context.Background()
+
+	id, err := strconv.Atoi(rawID)
+	if err != nil {
+		t.Fatalf("draft id %q: %v", rawID, err)
+	}
+	if err := s.MarkSubmission(ctx, accountID, int32(id), 0); err != nil {
+		t.Fatalf("mark submission: %v", err)
+	}
+
+	sent := &captureSender{}
+	worker := &sendqueue.Worker{Store: s, Sender: sent, Blobs: blobs, Limit: 100}
+	if _, err := worker.RunOnce(ctx); err != nil {
+		t.Fatalf("run queue: %v", err)
+	}
+
+	for _, message := range sent.all() {
+		if strings.Contains(message, marker) {
+			return sentMessage{message: message, host: sent.hostOf(message)}
+		}
+	}
+	t.Fatalf("no sent message carried %q; the queue sent %d", marker, len(sent.all()))
+	return sentMessage{}
 }

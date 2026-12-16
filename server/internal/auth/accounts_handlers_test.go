@@ -60,7 +60,7 @@ func TestAccountsListCarriesNoPassword(t *testing.T) {
 
 // Adding an account must reach the service with the typed secret, answer it
 // masked, and start the import only when the new row is the person's primary one.
-func TestCreateAccountStartsTheImportOnlyForThePrimary(t *testing.T) {
+func TestCreateAccountStartsTheImportForEveryAccount(t *testing.T) {
 	h, svc, cookie := signedInHandler(t)
 	starts := 0
 	h.Import = func(context.Context, int32) error {
@@ -80,10 +80,11 @@ func TestCreateAccountStartsTheImportOnlyForThePrimary(t *testing.T) {
 	if strings.Contains(rec.Body.String(), secret) {
 		t.Fatal("the answer echoes the password")
 	}
-	// The person already has an account, so the new one is not primary and the
-	// import has nothing new to read.
-	if starts != 0 {
-		t.Fatalf("import started %d times for a second account, want 0", starts)
+	// The person already has an account, and the new one is still the moment its
+	// own mailbox can fill (#218): one call starts every account's pass, and the
+	// account that already had one is joined rather than started again.
+	if starts != 1 {
+		t.Fatalf("import started %d times for a second account, want 1: its own pass", starts)
 	}
 
 	// The first account a person adds is primary, and saving it is the moment the
@@ -94,8 +95,8 @@ func TestCreateAccountStartsTheImportOnlyForThePrimary(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d, want 200: %s", rec.Code, rec.Body.String())
 	}
-	if starts != 1 {
-		t.Fatalf("import started %d times for a primary account, want 1", starts)
+	if starts != 2 {
+		t.Fatalf("import started %d times after two saves, want 2", starts)
 	}
 }
 

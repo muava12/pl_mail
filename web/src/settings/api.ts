@@ -325,7 +325,14 @@ export type FilterVocabulary = {
 export type FilterDraft = Omit<FilterRule, 'id' | 'sortOrder'> & { id?: number; sortOrder?: number }
 
 export const filtersApi = {
-  read: () => call<FilterVocabulary>('/api/filters'),
+  /**
+   * The rules, and the folders and labels a rule can name. Both vocabularies are
+   * the account's: a filter that files mail into a folder files it into one of
+   * the mailbox the message arrived in (#218). Left out, the account is the
+   * person's primary one.
+   */
+  read: (accountId?: number) =>
+    call<FilterVocabulary>(accountId === undefined ? '/api/filters' : `/api/filters?account=${accountId}`),
 
   save: (rule: FilterDraft) =>
     call<FilterRule>('/api/filters', {

@@ -26,14 +26,39 @@ func (h *Handler) inboxTabGet(ctx context.Context, accountID int32) (any, error)
 	return map[string]any{"accountId": strconv.Itoa(int(accountID)), "list": list, "notFound": []string{}}, nil
 }
 
-// unifiedInboxGet answers UnifiedInbox/get. The reference reports the accounts
-// one reader sees; this port serves one account, so the list has one entry.
+// unifiedInboxGet answers UnifiedInbox/get: the reader's sidebar groups, each with
+// the accounts whose Inbox it lists (#265, #218).
+//
+// Every account of a person answers with the same groups — the shapes belong to
+// the reader, not to the mailbox the call named — which is what lets one call
+// describe a sidebar whose Inbox row holds two accounts. An account that was
+// never put in a group is in the reader's first one, so a second mailbox appears
+// in the same Inbox without anybody arranging it.
 func (h *Handler) unifiedInboxGet(ctx context.Context, accountID int32) (any, error) {
-	list := []map[string]any{{
-		"id":        strconv.Itoa(int(accountID)),
-		"accountId": strconv.Itoa(int(accountID)),
-		"name":      "Inbox",
-	}}
+	userID, err := h.Store.UserOfAccount(ctx, accountID)
+	if err != nil {
+		return nil, serverFail("UnifiedInbox/get", err)
+	}
+	groups, err := h.Store.UnifiedInboxes(ctx, userID)
+	if err != nil {
+		return nil, serverFail("UnifiedInbox/get", err)
+	}
+
+	list := make([]map[string]any, 0, len(groups))
+	for index, group := range groups {
+		accountIDs := make([]string, 0, len(group.AccountIDs))
+		for _, id := range group.AccountIDs {
+			accountIDs = append(accountIDs, strconv.Itoa(int(id)))
+		}
+		list = append(list, map[string]any{
+			"id":         strconv.Itoa(int(group.ID)),
+			"name":       group.Name,
+			"icon":       group.Icon,
+			"sortOrder":  index,
+			"isOther":    group.IsOther,
+			"accountIds": accountIDs,
+		})
+	}
 	return map[string]any{"accountId": strconv.Itoa(int(accountID)), "list": list, "notFound": []string{}}, nil
 }
 

@@ -208,7 +208,7 @@ func buildMux(ctx context.Context, addr string, ui *webui.Handler) (*http.ServeM
 			if !ok {
 				return 0, false
 			}
-			return viewAccount(r.Context(), authService, user)
+			return viewAccount(r, authService, user)
 		},
 	}
 	attachments.Register(mux)
@@ -273,7 +273,7 @@ func buildMux(ctx context.Context, addr string, ui *webui.Handler) (*http.ServeM
 			if !ok {
 				return 0, false
 			}
-			return viewAccount(r.Context(), authService, user)
+			return viewAccount(r, authService, user)
 		},
 	}
 	drafts.Register(mux)
@@ -291,7 +291,7 @@ func buildMux(ctx context.Context, addr string, ui *webui.Handler) (*http.ServeM
 			if !ok {
 				return 0, false
 			}
-			return viewAccount(r.Context(), authService, user)
+			return viewAccount(r, authService, user)
 		},
 	}
 	folders.Register(mux)
@@ -305,7 +305,7 @@ func buildMux(ctx context.Context, addr string, ui *webui.Handler) (*http.ServeM
 	// cookie and both answer only the accounts that person owns.
 	guard := requireSession(sessions, authService)
 	mux.HandleFunc("GET /api/calendar/events", guard(func(w http.ResponseWriter, r *http.Request, user auth.User) {
-		account, ok := viewAccount(r.Context(), authService, user)
+		account, ok := viewAccount(r, authService, user)
 		if !ok {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "no account to read a calendar for"})
 			return
@@ -329,7 +329,7 @@ func buildMux(ctx context.Context, addr string, ui *webui.Handler) (*http.ServeM
 			if !ok {
 				return 0, false
 			}
-			return viewAccount(r.Context(), authService, user)
+			return viewAccount(r, authService, user)
 		},
 	}).Register(mux)
 	// The mail list's search box reads its rows here, for the reason the month
@@ -340,7 +340,14 @@ func buildMux(ctx context.Context, addr string, ui *webui.Handler) (*http.ServeM
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "no account to read mail for"})
 			return
 		}
-		handleMailSearch(mail.handler(accounts), accounts[0].ID)(w, r)
+		// `?account=N` reads that account of this person; naming somebody else's
+		// is 404 with no rows (#218).
+		account, ok := accountOfRequest(r, accounts)
+		if !ok {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "No such account."})
+			return
+		}
+		handleMailSearch(mail.handler(accounts), account)(w, r)
 	}))
 	// The inbox list and the thread view read their rows here, for the reason the
 	// search box does: they run Mailbox/get, Email/query and Email/get inside this
@@ -352,7 +359,12 @@ func buildMux(ctx context.Context, addr string, ui *webui.Handler) (*http.ServeM
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "no account to read mail for"})
 			return
 		}
-		handleMailList(mail.handler(accounts), st, accounts[0].ID)(w, r)
+		account, ok := accountOfRequest(r, accounts)
+		if !ok {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "No such account."})
+			return
+		}
+		handleMailList(mail.handler(accounts), st, account)(w, r)
 	}))
 	mux.HandleFunc("GET /api/mail/thread", guard(func(w http.ResponseWriter, r *http.Request, user auth.User) {
 		accounts, err := authService.AccountsOf(r.Context(), user.ID)
@@ -360,7 +372,12 @@ func buildMux(ctx context.Context, addr string, ui *webui.Handler) (*http.ServeM
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "no account to read mail for"})
 			return
 		}
-		handleMailThread(mail.handler(accounts), st, accounts[0].ID)(w, r)
+		account, ok := accountOfRequest(r, accounts)
+		if !ok {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "No such account."})
+			return
+		}
+		handleMailThread(mail.handler(accounts), st, account)(w, r)
 	}))
 	// The composer's address autocomplete reads the contact tables the CardDAV
 	// importer wrote, for the reason the search box is a route of its own: the

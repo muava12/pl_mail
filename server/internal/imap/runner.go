@@ -24,6 +24,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
+	"strings"
 	stdsync "sync"
 	"time"
 
@@ -47,9 +49,25 @@ const (
 // there is nothing to start and nothing to report.
 var ErrNoAccount = errors.New("this account has no mailbox to import")
 
+// ErrForeignAccount means the id named an account this person does not own. A
+// row somebody else owns and a row that does not exist are one answer on purpose.
+var ErrForeignAccount = errors.New("no such account for this person")
+
+// Account is one mail account the import screen draws, and its INBOX row when one
+// exists. A zero MailboxID is normal: setup makes no mailbox, and the row appears
+// when something first imports.
+type Account struct {
+	ID        int32
+	Email     string
+	MailboxID int32
+}
+
 // State is what the screen shows for one account's import: where the ledger is,
 // and what went wrong if the last run failed.
 type State struct {
+	// AccountID is the row this state belongs to, so a screen that draws one strip
+	// per account can put each beside its own row (#218).
+	AccountID int32 `json:"accountId"`
 	// Account is the address the import fills, so the error sits next to the
 	// account it belongs to and not in a log somewhere else.
 	Account string `json:"account"`
@@ -104,37 +122,98 @@ type Runner struct {
 type run struct {
 	state string
 	err   string
+	// active says a goroutine of THIS process is in flight for the mailbox. A
+	// pass another process holds the claim for is not one of ours: its ledger
+	// moves, but this process must still be able to start a pass once that claim
+	// is given back, which a flag read from the claim alone would never allow.
+	active bool
 }
 
-// StartForUser starts the import of the signed-in person's inbox, or resumes the
-// one the ledger says is unfinished. Setup calls it once it has made the account,
-// and the retry button calls it again; both get the same answer, and running it
-// twice does not import twice.
+// StartForUser starts the import of every account the signed-in person owns, or
+// resumes the one each ledger says is unfinished (#218). Setup calls it once it
+// has made the account, and the retry button calls it again; both get the same
+// answer, and running it twice does not import twice.
+//
+// One account is one worker: each run is its own goroutine over its own mailbox
+// claim, so a mailbox that is slow, failing or huge carries its own state and the
+// next account's import is not queued behind it.
 func (r *Runner) StartForUser(ctx context.Context, userID int32) error {
-	accountID, _, mailboxID, err := r.accountOf(ctx, userID)
+	accounts, err := r.accountsOf(ctx, userID)
 	if err != nil {
 		return err
 	}
+	if len(accounts) == 0 {
+		return ErrNoAccount
+	}
+	var errs []error
+	for _, account := range accounts {
+		if err := r.startAccount(ctx, account); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// StartAccountForUser starts one account's import, for the row's own retry
+// button. An id this person does not own is ErrForeignAccount.
+func (r *Runner) StartAccountForUser(ctx context.Context, userID, accountID int32) error {
+	account, err := r.accountFor(ctx, userID, accountID)
+	if err != nil {
+		return err
+	}
+	return r.startAccount(ctx, account)
+}
+
+// startAccount makes the INBOX row when it is missing and starts the pass.
+func (r *Runner) startAccount(ctx context.Context, account Account) error {
+	mailboxID := account.MailboxID
 	if mailboxID == 0 {
-		if mailboxID, err = r.Store.EnsureInboxMailbox(ctx, accountID); err != nil {
+		var err error
+		if mailboxID, err = r.Store.EnsureInboxMailbox(ctx, account.ID); err != nil {
 			return err
 		}
 	}
-	return r.start(ctx, accountID, mailboxID)
+	return r.start(ctx, account.ID, mailboxID)
 }
 
-// StateForUser answers what the screen draws for the signed-in person.
-func (r *Runner) StateForUser(ctx context.Context, userID int32) (State, error) {
-	accountID, email, mailboxID, err := r.accountOf(ctx, userID)
+// StatesForUser answers what the screen draws for the signed-in person: one state
+// per account, the primary one first.
+func (r *Runner) StatesForUser(ctx context.Context, userID int32) ([]State, error) {
+	accounts, err := r.accountsOf(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if len(accounts) == 0 {
+		return nil, ErrNoAccount
+	}
+	out := make([]State, 0, len(accounts))
+	for _, account := range accounts {
+		state, err := r.stateOf(ctx, account)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, state)
+	}
+	return out, nil
+}
+
+// StateForAccount answers one account's state, for the row that asked for it.
+func (r *Runner) StateForAccount(ctx context.Context, userID, accountID int32) (State, error) {
+	account, err := r.accountFor(ctx, userID, accountID)
 	if err != nil {
 		return State{}, err
 	}
-	if mailboxID == 0 {
+	return r.stateOf(ctx, account)
+}
+
+// stateOf is one account's screen answer, read from its own ledger.
+func (r *Runner) stateOf(ctx context.Context, account Account) (State, error) {
+	if account.MailboxID == 0 {
 		// No ledger row yet: nothing has asked for an import, which is idle and
 		// not an error. The screen offers the button that creates the row.
-		return State{Account: email, State: StateIdle}, nil
+		return State{AccountID: account.ID, Account: account.Email, State: StateIdle}, nil
 	}
-	return r.state(ctx, accountID, mailboxID, email)
+	return r.state(ctx, account.ID, account.MailboxID, account.Email)
 }
 
 // WritebackResult is what one write-back pass did, and what is still waiting.
@@ -146,43 +225,53 @@ type WritebackResult struct {
 	Refused  []string `json:"refused,omitempty"`
 }
 
-// PushForUser carries the signed-in person's local changes to their mail server
-// and answers what happened (#141).
+// PushForUser carries the signed-in person's local changes to whichever servers
+// their accounts speak, and answers what happened (#141, #218).
 //
 // It runs on the request's own goroutine with a bound rather than in the
 // background: a person pressed "send again" and wants the answer, and the pass
 // is a handful of STORE and MOVE commands, not an import. The bound is the
 // write-back's own, so a press and a tick wait the same time for a sleeping
 // server.
+//
+// One pass per account, because a change belongs to the account the message is
+// in. The counts add up; a refusal keeps the address it belongs to, so a second
+// mailbox's refusal cannot read as the first one's.
 func (r *Runner) PushForUser(ctx context.Context, userID int32) (WritebackResult, error) {
-	accountID, _, _, err := r.accountOf(ctx, userID)
+	accounts, err := r.accountsOf(ctx, userID)
 	if err != nil {
 		return WritebackResult{}, err
 	}
-	result, err := r.writer().Run(ctx, accountID)
-	if err != nil {
-		// A failure that is not the provider refusing one message leaves every
-		// marker set, so the next press tries again; the screen gets the sentence.
-		// A pass already in flight answers ErrBusy, which says the same thing a
-		// person needs to know: nothing was carried by this press.
-		return WritebackResult{}, err
+	if len(accounts) == 0 {
+		return WritebackResult{}, ErrNoAccount
 	}
 
-	refused := make([]string, 0, len(result.Refusals))
-	for _, refusal := range result.Refusals {
-		refused = append(refused, refusal.Sentence())
-	}
+	answer := WritebackResult{}
+	var errs []error
+	for _, account := range accounts {
+		result, err := r.writer().Run(ctx, account.ID)
+		if err != nil {
+			// A failure that is not the provider refusing one message leaves every
+			// marker set, so the next press tries again; the screen gets the sentence.
+			// A pass already in flight answers ErrBusy, which says the same thing a
+			// person needs to know: nothing was carried by this press. One account's
+			// refusal does not stop the next account's pass.
+			errs = append(errs, fmt.Errorf("%s: %w", account.Email, err))
+			continue
+		}
+		answer.Pushed += result.Flags
+		answer.Moves += result.Moves
+		for _, refusal := range result.Refusals {
+			answer.Refused = append(answer.Refused, account.Email+": "+refusal.Sentence())
+		}
 
-	pending, err := r.Store.PendingWriteback(ctx, accountID)
-	if err != nil {
-		return WritebackResult{}, err
+		pending, err := r.Store.PendingWriteback(ctx, account.ID)
+		if err != nil {
+			return WritebackResult{}, err
+		}
+		answer.Unsynced += pending
 	}
-	return WritebackResult{
-		Pushed:   result.Flags,
-		Moves:    result.Moves,
-		Unsynced: pending,
-		Refused:  refused,
-	}, nil
+	return answer, errors.Join(errs...)
 }
 
 // Push carries one account's pending changes over the stored IMAP connection, so
@@ -237,64 +326,83 @@ func (r *Runner) pendingWriteback(ctx context.Context, accountID int32) (int, st
 // accountOf is the signed-in person's primary account, its address, and its INBOX
 // row if one exists. A zero mailbox id is normal: setup makes no mailbox, and the
 // row appears when something first imports.
-func (r *Runner) accountOf(ctx context.Context, userID int32) (int32, string, int32, error) {
-	var (
-		accountID int32
-		email     string
-		mailboxID int32
-	)
-	err := r.Store.DB().QueryRow(ctx, `
+// accountsOf lists every mail account of one person, the primary one first, with
+// each account's INBOX row when one exists. A zero mailbox id is normal: setup
+// makes no mailbox, and the row appears when something first imports.
+func (r *Runner) accountsOf(ctx context.Context, userID int32) ([]Account, error) {
+	rows, err := r.Store.DB().Query(ctx, `
 		SELECT a.id, COALESCE(a.email, a.username),
 		       COALESCE((SELECT m.id FROM mailbox m
 		                  WHERE m.account_id = a.id AND m.full_path = 'INBOX'
 		                  ORDER BY m.id LIMIT 1), 0)
 		FROM account a
 		WHERE a.usr_id = $1
-		ORDER BY a.is_primary DESC, a.id
-		LIMIT 1`, userID).Scan(&accountID, &email, &mailboxID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, "", 0, ErrNoAccount
-	}
+		ORDER BY a.is_primary DESC, a.id`, userID)
 	if err != nil {
-		return 0, "", 0, fmt.Errorf("find account of user %d: %w", userID, err)
+		return nil, fmt.Errorf("find accounts of user %d: %w", userID, err)
 	}
-	return accountID, email, mailboxID, nil
+	defer rows.Close()
+
+	out := []Account{}
+	for rows.Next() {
+		var a Account
+		if err := rows.Scan(&a.ID, &a.Email, &a.MailboxID); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }
 
-// Register puts the two routes the setup screen and the progress strip call on
-// the server's mux. userOf answers the signed-in person's id; neither route names
-// an account itself, so one person cannot start or watch another's import.
+// accountFor is one account of this person, or ErrForeignAccount: an id somebody
+// else owns and an id that names nothing are the same answer.
+func (r *Runner) accountFor(ctx context.Context, userID, accountID int32) (Account, error) {
+	accounts, err := r.accountsOf(ctx, userID)
+	if err != nil {
+		return Account{}, err
+	}
+	for _, account := range accounts {
+		if account.ID == accountID {
+			return account, nil
+		}
+	}
+	return Account{}, fmt.Errorf("account %d of user %d: %w", accountID, userID, ErrForeignAccount)
+}
+
+// Register puts the routes the setup screen and the progress strip call on the
+// server's mux. userOf answers the signed-in person's id; no route trusts an
+// account id from the body, only one it has checked against that person (#218).
+//
+// The envelope is one shape for both methods: `accounts` holds a state per
+// account, the primary one first. `?account=N` narrows it to one account, which
+// is the row's own retry button and its own strip.
 func (r *Runner) Register(mux *http.ServeMux, userOf func(*http.Request) (int32, bool)) {
 	mux.HandleFunc("GET /api/mail/import", func(w http.ResponseWriter, req *http.Request) {
 		userID, ok := signedIn(w, req, userOf)
 		if !ok {
 			return
 		}
-		state, err := r.StateForUser(req.Context(), userID)
-		if err != nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
-			return
-		}
-		writeJSON(w, http.StatusOK, state)
+		r.writeImport(w, req, userID)
 	})
 
-	// The retry is the same call the setup form makes. It resumes from the
-	// ledger, so a mailbox that failed on page 40 starts at page 40.
+	// The retry is the same call the setup form makes. It resumes from each
+	// account's ledger, so a mailbox that failed on page 40 starts at page 40.
 	mux.HandleFunc("POST /api/mail/import", func(w http.ResponseWriter, req *http.Request) {
 		userID, ok := signedIn(w, req, userOf)
 		if !ok {
 			return
 		}
-		if err := r.StartForUser(req.Context(), userID); err != nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
-			return
+		var err error
+		if accountID, named := namedAccount(req); named {
+			err = r.StartAccountForUser(req.Context(), userID, accountID)
+		} else {
+			err = r.StartForUser(req.Context(), userID)
 		}
-		state, err := r.StateForUser(req.Context(), userID)
 		if err != nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
 			return
 		}
-		writeJSON(w, http.StatusOK, state)
+		r.writeImport(w, req, userID)
 	})
 
 	// What the write-back still owes the server, and the provider's own sentence
@@ -305,12 +413,19 @@ func (r *Runner) Register(mux *http.ServeMux, userOf func(*http.Request) (int32,
 		if !ok {
 			return
 		}
-		wstate, err := r.StateForUser(req.Context(), userID)
+		states, err := r.StatesForUser(req.Context(), userID)
 		if err != nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
 			return
 		}
-		writeJSON(w, http.StatusOK, WritebackResult{Unsynced: wstate.Unsynced, Refused: refusalList(wstate.Writeback)})
+		answer := WritebackResult{}
+		for _, state := range states {
+			answer.Unsynced += state.Unsynced
+			if state.Writeback != "" {
+				answer.Refused = append(answer.Refused, state.Account+": "+state.Writeback)
+			}
+		}
+		writeJSON(w, http.StatusOK, answer)
 	})
 
 	// The button that tries the changes again. Idempotent: it asserts the state
@@ -334,19 +449,57 @@ func (r *Runner) Register(mux *http.ServeMux, userOf func(*http.Request) (int32,
 	})
 }
 
+// importAnswer is the one envelope both import routes answer with.
+type importAnswer struct {
+	Accounts []State `json:"accounts"`
+}
+
+// writeImport answers the states of the person's accounts, or of the one the
+// request named. A foreign id is 404 and its own sentence, never somebody's state.
+func (r *Runner) writeImport(w http.ResponseWriter, req *http.Request, userID int32) {
+	answer, err := r.statesFor(req, userID)
+	if err != nil {
+		status := http.StatusServiceUnavailable
+		if errors.Is(err, ErrForeignAccount) {
+			status = http.StatusNotFound
+		}
+		writeJSON(w, status, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, importAnswer{Accounts: answer})
+}
+
+// statesFor is what writeImport answers: one state per account, or the one the
+// request named.
+func (r *Runner) statesFor(req *http.Request, userID int32) ([]State, error) {
+	if accountID, named := namedAccount(req); named {
+		state, err := r.StateForAccount(req.Context(), userID, accountID)
+		if err != nil {
+			return nil, err
+		}
+		return []State{state}, nil
+	}
+	return r.StatesForUser(req.Context(), userID)
+}
+
+// namedAccount reads `?account=N`, the account a row of the screen acts on. An
+// absent or unreadable value names none, which means every account.
+func namedAccount(r *http.Request) (int32, bool) {
+	raw := strings.TrimSpace(r.URL.Query().Get("account"))
+	if raw == "" {
+		return 0, false
+	}
+	id, err := strconv.ParseInt(raw, 10, 32)
+	if err != nil || id <= 0 {
+		return 0, false
+	}
+	return int32(id), true
+}
+
 // writebackTimeout bounds one pass. A mailbox server answers these commands in
 // milliseconds; a NAS that is asleep answers nothing, and the person gets the
 // retry button back rather than a spinner.
 const writebackTimeout = 30 * time.Second
-
-// refusalList turns the remembered sentence into the list the JSON carries, so a
-// client reads one shape from both routes.
-func refusalList(sentence string) []string {
-	if sentence == "" {
-		return nil
-	}
-	return []string{sentence}
-}
 
 // signedIn answers the session's user id, and writes the 401 itself so neither
 // route body repeats the sentence.
@@ -371,11 +524,11 @@ func (r *Runner) start(ctx context.Context, accountID, mailboxID int32) error {
 	if r.runs == nil {
 		r.runs = map[int32]*run{}
 	}
-	if cur, ok := r.runs[mailboxID]; ok && cur.state == StateRunning {
+	if cur, ok := r.runs[mailboxID]; ok && cur.active {
 		r.mu.Unlock()
 		return nil
 	}
-	r.runs[mailboxID] = &run{state: StateRunning}
+	r.runs[mailboxID] = &run{state: StateRunning, active: true}
 	r.mu.Unlock()
 
 	// The request's context ends with the response, and the import outlives it.
@@ -405,10 +558,14 @@ func (r *Runner) finish(mailboxID int32, err error) {
 		cur = &run{}
 		r.runs[mailboxID] = cur
 	}
+	cur.active = false
 	switch {
 	case err == nil:
 		cur.state, cur.err = StateDone, ""
 	case errors.Is(err, sync.ErrHeld):
+		// Another worker holds the claim and is importing this mailbox. The
+		// screen keeps reading a ledger that is moving, and this process may try
+		// again once that claim is free.
 		cur.state = StateRunning
 	default:
 		cur.state, cur.err = StateFailed, err.Error()
@@ -431,7 +588,7 @@ func (r *Runner) state(ctx context.Context, accountID, mailboxID int32, account 
 	cur := r.runs[mailboxID]
 	r.mu.Unlock()
 
-	out := State{Account: account, Total: int(ledger.ImportTotal), Remaining: int(ledger.ImportRemaining), Stored: stored}
+	out := State{AccountID: accountID, Account: account, Total: int(ledger.ImportTotal), Remaining: int(ledger.ImportRemaining), Stored: stored}
 	unsynced, refused, err := r.pendingWriteback(ctx, accountID)
 	if err != nil {
 		return State{}, err
@@ -441,7 +598,10 @@ func (r *Runner) state(ctx context.Context, accountID, mailboxID int32, account 
 	switch {
 	case cur != nil && cur.state == StateFailed:
 		out.State, out.Error = StateFailed, cur.err
-	case cur != nil && cur.state == StateRunning:
+	case cur != nil && cur.active:
+		out.State = StateRunning
+	case cur != nil && cur.state == StateRunning && !cur.active:
+		// Another worker holds the claim. The ledger is the progress.
 		out.State = StateRunning
 	case cur != nil && cur.state == StateDone:
 		// A mailbox that held no messages closes its ledger with nothing in it, so

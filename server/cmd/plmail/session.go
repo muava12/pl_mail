@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/muava12/pl_mail/server/internal/auth"
@@ -13,13 +14,60 @@ import (
 // for the browser, an app password for a JMAP client. Neither opens the other's
 // surface, and both resolve the account from the credential rather than a parameter.
 
-// viewAccount is the account a signed-in person's view routes read.
-func viewAccount(ctx context.Context, svc *auth.Service, user auth.User) (int32, bool) {
-	accounts, err := svc.AccountsOf(ctx, user.ID)
+// viewAccount is the account a signed-in person's view routes read: the one the
+// request names in `?account=N`, or the primary one when it names none (#218).
+//
+// A named account this person does not own is false, never the primary: falling
+// back would write a draft into the wrong mailbox, and answering "some account"
+// to a request for another person's is data the request had no right to.
+func viewAccount(r *http.Request, svc *auth.Service, user auth.User) (int32, bool) {
+	accounts, err := svc.AccountsOf(r.Context(), user.ID)
 	if err != nil || len(accounts) == 0 {
 		return 0, false
 	}
-	return accounts[0].ID, true
+	named, ok := namedAccountID(r)
+	if !ok {
+		return accounts[0].ID, true
+	}
+	for _, account := range accounts {
+		if account.ID == named {
+			return account.ID, true
+		}
+	}
+	return 0, false
+}
+
+// namedAccountID reads `?account=N`, the account a browser route acts on. An
+// absent or unreadable value names none, which means the primary one.
+func namedAccountID(r *http.Request) (int32, bool) {
+	raw := strings.TrimSpace(r.URL.Query().Get("account"))
+	if raw == "" {
+		return 0, false
+	}
+	id, err := strconv.ParseInt(raw, 10, 32)
+	if err != nil || id <= 0 {
+		return 0, false
+	}
+	return int32(id), true
+}
+
+// accountOfRequest is the account a browser view reads among accounts it already
+// holds: the one the request names, else the first. False means the request named
+// an account this person does not own, and nothing may be read for it.
+func accountOfRequest(r *http.Request, accounts []auth.Account) (int32, bool) {
+	if len(accounts) == 0 {
+		return 0, false
+	}
+	named, ok := namedAccountID(r)
+	if !ok {
+		return accounts[0].ID, true
+	}
+	for _, account := range accounts {
+		if account.ID == named {
+			return account.ID, true
+		}
+	}
+	return 0, false
 }
 
 // authenticate resolves an app password to the one account it may act on.

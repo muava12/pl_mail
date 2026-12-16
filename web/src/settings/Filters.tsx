@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { messageOf } from '../auth/AuthGate'
 import {
+  accountsApi,
   filtersApi,
   type FilterAction,
   type FilterCondition,
   type FilterRule,
   type FilterVocabulary,
+  type MailAccount,
 } from './api'
 import { FieldLabel } from '../ui/FieldLabel'
 
@@ -26,6 +28,12 @@ import { FieldLabel } from '../ui/FieldLabel'
  */
 type Draft = {
   id?: number
+  /**
+   * The account this filter belongs to, or 0 for every account of the person
+   * (#218). A rule on one account is that account's: it reads that account's
+   * folders and labels, and it never touches the other mailbox's mail.
+   */
+  accountId: number
   name: string
   from: string
   subject: string
@@ -37,6 +45,7 @@ type Draft = {
 }
 
 const EMPTY: Draft = {
+  accountId: 0,
   name: '',
   from: '',
   subject: '',
@@ -53,6 +62,7 @@ function draftOf(rule: FilterRule): Draft {
   const label = actions.find((action) => action.type === 'applyLabel')
   return {
     id: rule.id,
+    accountId: rule.accountId ?? 0,
     name: rule.name,
     from: rule.conditions?.from ?? '',
     subject: rule.conditions?.subject ?? '',
@@ -91,14 +101,12 @@ function ruleOf(draft: Draft): {
 
   return {
     id: draft.id,
+    accountId: draft.accountId,
     name: draft.name.trim(),
     conditions,
     actions,
     enabled: true,
     stopProcessing: false,
-    // A rule that covers every account is the useful default: a person with one
-    // mailbox never has to pick.
-    accountId: 0,
   }
 }
 
@@ -109,31 +117,67 @@ export function Filters() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [hint, setSavedHint] = useState('')
+  // The account the screen is showing: a filter names one account's folders and
+  // labels, so the screen reads one account at a time (#218).
+  const [accounts, setAccounts] = useState<MailAccount[]>([])
+  const [account, setAccount] = useState<number | null>(null)
+
+  // One read for the account the screen shows, and one for the accounts the
+  // "Applies to" select offers. The first account is the primary one, which is
+  // what the screen showed before a person had a second.
+  const load = useCallback(async (accountId: number | null) => {
+    try {
+      const stored = await filtersApi.read(accountId ?? undefined)
+      // The body promises three lists. A list the server left out arrives as
+      // null, and the first render maps over it, so the screen goes with it
+      // (#104): an absent list is an empty one here.
+      setData({
+        rules: stored.rules ?? [],
+        mailboxes: stored.mailboxes ?? [],
+        labels: stored.labels ?? [],
+      })
+    } catch (err) {
+      setError(messageOf(err))
+    } finally {
+      setLoaded(true)
+    }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
     void (async () => {
       try {
-        const stored = await filtersApi.read()
+        const list = await accountsApi.list()
         if (cancelled) return
-        // The body promises three lists. A list the server left out arrives as
-        // null, and the first render maps over it, so the screen goes with it
-        // (#104): an absent list is an empty one here.
-        setData({
-          rules: stored.rules ?? [],
-          mailboxes: stored.mailboxes ?? [],
-          labels: stored.labels ?? [],
-        })
-      } catch (err) {
-        if (!cancelled) setError(messageOf(err))
-      } finally {
-        if (!cancelled) setLoaded(true)
+        const known = list.accounts ?? []
+        setAccounts(known)
+        const first = known.find((entry) => entry.primary) ?? known[0]
+        if (first) {
+          setAccount(first.id)
+          setDraft((current) => (current.accountId === 0 ? { ...current, accountId: first.id } : current))
+          void load(first.id)
+          return
+        }
+      } catch {
+        // No list is no choice to offer: the rules are every account's, which is
+        // what the server answers without a parameter.
       }
+      if (!cancelled) void load(null)
     })()
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [load])
+
+  // showAccount switches the screen to another account's rules, folders and
+  // labels, and starts a new rule on that account.
+  function showAccount(accountId: number) {
+    setAccount(accountId)
+    setDraft({ ...EMPTY, accountId })
+    setError('')
+    setSavedHint('')
+    void load(accountId)
+  }
 
   async function save() {
     const rule = ruleOf(draft)
@@ -153,9 +197,9 @@ export function Filters() {
     setError('')
     try {
       const saved = await filtersApi.save(rule)
-      const next = await filtersApi.read()
+      const next = await filtersApi.read(account ?? undefined)
       setData(next)
-      setDraft(EMPTY)
+      setDraft({ ...EMPTY, accountId: account ?? 0 })
       setSavedHint(saved.name)
     } catch (err) {
       setError(messageOf(err))
@@ -169,8 +213,8 @@ export function Filters() {
     setError('')
     try {
       await filtersApi.remove(id)
-      setData(await filtersApi.read())
-      if (draft.id === id) setDraft(EMPTY)
+      setData(await filtersApi.read(account ?? undefined))
+      if (draft.id === id) setDraft({ ...EMPTY, accountId: account ?? 0 })
     } catch (err) {
       setError(messageOf(err))
     } finally {
@@ -201,6 +245,28 @@ export function Filters() {
       {hint && !error ? <p className="pane-note">Saved “{hint}”. It runs on the next message.</p> : null}
 
       <div className="settings-form">
+        {accounts.length > 1 ? (
+          <label className="composer-field">
+            <FieldLabel>Applies to</FieldLabel>
+            {/* One account at a time, because the folders and labels below are
+                that account's (#218). "Every account" is the reference's rule
+                with no account, and it is the only one that reads two mailboxes.
+                A saved rule keeps the account it was made on, so this changes
+                which rules are listed, not what a rule matches. */}
+            <select
+              value={account ?? ''}
+              onChange={(event) => showAccount(Number(event.target.value))}
+              data-testid="filter-account"
+            >
+              {accounts.map((entry) => (
+                <option key={entry.id} value={entry.id}>
+                  {entry.label || entry.email}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+
         <label className="composer-field">
           <FieldLabel>Name</FieldLabel>
           <input
@@ -311,7 +377,7 @@ export function Filters() {
               type="button"
               className="btn-quiet"
               disabled={busy}
-              onClick={() => setDraft(EMPTY)}
+              onClick={() => setDraft({ ...EMPTY, accountId: account ?? 0 })}
             >
               Cancel
             </button>

@@ -70,6 +70,19 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T
 }
 
+/**
+ * The account a call is about (#218). Every draft and identity route takes
+ * `?account=N`: the account the message is written in. The server reads it,
+ * checks that the signed-in person owns it, and files the draft there, so the
+ * From address the queue puts on the wire is that account's own.
+ *
+ * Left out, the server answers for the person's primary account, which is what a
+ * person with one mailbox expects and what every call did before this existed.
+ */
+function forAccount(path: string, accountId?: number): string {
+  return accountId === undefined ? path : `${path}?account=${accountId}`
+}
+
 /** The three fields a draft is written from, or the part of them that changed. */
 export type DraftFields = {
   subject?: string
@@ -86,33 +99,44 @@ export type DraftFields = {
 }
 
 export const drafts = {
-  list: () => call<{ drafts: DraftSummary[] }>('/api/drafts'),
+  list: (accountId?: number) => call<{ drafts: DraftSummary[] }>(forAccount('/api/drafts', accountId)),
 
-  create: (fields: DraftFields) =>
-    call<{ draft: Draft }>('/api/drafts', { method: 'POST', body: JSON.stringify(fields) }),
+  create: (fields: DraftFields, accountId?: number) =>
+    call<{ draft: Draft }>(forAccount('/api/drafts', accountId), {
+      method: 'POST',
+      body: JSON.stringify(fields),
+    }),
 
-  read: (id: string) => call<{ draft: Draft }>(`/api/drafts/${id}`),
+  read: (id: string, accountId?: number) =>
+    call<{ draft: Draft }>(forAccount(`/api/drafts/${id}`, accountId)),
 
-  update: (id: string, fields: DraftFields) =>
-    call<{ draft: Draft }>(`/api/drafts/${id}`, { method: 'PUT', body: JSON.stringify(fields) }),
+  update: (id: string, fields: DraftFields, accountId?: number) =>
+    call<{ draft: Draft }>(forAccount(`/api/drafts/${id}`, accountId), {
+      method: 'PUT',
+      body: JSON.stringify(fields),
+    }),
 
-  send: (id: string) => call<SentSubmission>(`/api/drafts/${id}/send`, { method: 'POST' }),
+  send: (id: string, accountId?: number) =>
+    call<SentSubmission>(forAccount(`/api/drafts/${id}/send`, accountId), { method: 'POST' }),
 
   /** The undo. The server cancels the submission, so the queue never takes it. */
-  unsend: (id: string) => call<{ undoStatus: string }>(`/api/drafts/${id}/send`, { method: 'DELETE' }),
+  unsend: (id: string, accountId?: number) =>
+    call<{ undoStatus: string }>(forAccount(`/api/drafts/${id}/send`, accountId), { method: 'DELETE' }),
 
-  attachments: (id: string) =>
-    call<{ attachments: Attachment[] }>(`/api/drafts/${id}/attachments`),
+  attachments: (id: string, accountId?: number) =>
+    call<{ attachments: Attachment[] }>(forAccount(`/api/drafts/${id}/attachments`, accountId)),
 
   /** Hangs one uploaded file on the draft. The upload itself is `blobs.upload`. */
-  attach: (id: string, blob: UploadedBlob) =>
-    call<{ attachment: Attachment }>(`/api/drafts/${id}/attachments`, {
+  attach: (id: string, blob: UploadedBlob, accountId?: number) =>
+    call<{ attachment: Attachment }>(forAccount(`/api/drafts/${id}/attachments`, accountId), {
       method: 'POST',
       body: JSON.stringify({ blobId: blob.blobId, name: blob.name }),
     }),
 
-  detach: (id: string, partId: number) =>
-    call<{ removed: boolean }>(`/api/drafts/${id}/attachments/${partId}`, { method: 'DELETE' }),
+  detach: (id: string, partId: number, accountId?: number) =>
+    call<{ removed: boolean }>(forAccount(`/api/drafts/${id}/attachments/${partId}`, accountId), {
+      method: 'DELETE',
+    }),
 }
 
 /** The three answers a message can be given, in the order the buttons show them. */
@@ -158,19 +182,25 @@ export type UploadedBlob = {
 }
 
 export const compose = {
-  /** Seeds the window from the message being answered. */
-  reply: (messageId: string, mode: ComposeMode) =>
-    call<ComposeSeed>('/api/compose/reply', {
+  /**
+   * Seeds the window from the message being answered. The account is the one the
+   * message is filed in, so the answer leaves from the address it arrived at.
+   */
+  reply: (messageId: string, mode: ComposeMode, accountId?: number) =>
+    call<ComposeSeed>(forAccount('/api/compose/reply', accountId), {
       method: 'POST',
       body: JSON.stringify({ messageId, mode }),
     }),
 }
 
 export const identity = {
-  read: () => call<Identity>('/api/identity'),
+  read: (accountId?: number) => call<Identity>(forAccount('/api/identity', accountId)),
 
-  save: (signature: string) =>
-    call<Identity>('/api/identity', { method: 'PUT', body: JSON.stringify({ signature }) }),
+  save: (signature: string, accountId?: number) =>
+    call<Identity>(forAccount('/api/identity', accountId), {
+      method: 'PUT',
+      body: JSON.stringify({ signature }),
+    }),
 }
 
 export const blobs = {
@@ -190,9 +220,9 @@ export const blobs = {
  * attachmentsOf reads the strip after a write. A draft that was never saved has
  * none, and asking for them would be a request the server answers 404.
  */
-export async function attachmentsOf(id: string | null): Promise<Attachment[]> {
+export async function attachmentsOf(id: string | null, accountId?: number): Promise<Attachment[]> {
   if (id === null) return []
-  const answer = await drafts.attachments(id)
+  const answer = await drafts.attachments(id, accountId)
   return answer.attachments ?? []
 }
 

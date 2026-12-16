@@ -26,6 +26,7 @@ import {
   type ReactNode,
 } from 'react'
 import { ApiError } from '../auth/api'
+import { accountsApi, type MailAccount } from '../settings/api'
 import { AddressField } from './autocomplete'
 import {
   attachmentsOf,
@@ -46,6 +47,13 @@ import { FieldLabel } from '../ui/FieldLabel'
 type Editor = {
   /** The row this editor writes to, or null for a draft that does not exist yet. */
   id: string | null
+  /**
+   * The mail account this message is written in, and so the address it leaves
+   * from (#218). Chosen on a new message, and fixed once the window answers a
+   * message or reopens a draft: a reply goes out of the mailbox it came into, and
+   * a saved draft belongs to the account that holds it.
+   */
+  accountId: number
   /** Which of the three answers this is, or "new" for a message written from scratch. */
   mode: ComposeMode | 'new'
   /**
@@ -71,9 +79,9 @@ type Status =
 
 type ComposeValue = {
   openBlank: () => void
-  openDraft: (draft: Draft) => void
+  openDraft: (draft: Draft, accountId?: number) => void
   /** Seeds the window from a message: Reply, Reply all or Forward. */
-  openReply: (messageId: string, mode: ComposeMode) => Promise<void>
+  openReply: (messageId: string, mode: ComposeMode, accountId?: number) => Promise<void>
   close: () => void
   /** Bumped after every write, so a list can refetch what the server holds. */
   version: number
@@ -92,26 +100,59 @@ const messageOf = (err: unknown) =>
 
 export function ComposeProvider({ children }: { children: ReactNode }) {
   const [editor, setEditor] = useState<Editor | null>(null)
+  // One identity per mail account (#218): the composer offers them, and the one
+  // it sends from is the account, because the queue reads the From address and
+  // the SMTP credentials off the account the draft is filed in.
+  const [accounts, setAccounts] = useState<MailAccount[]>([])
+  const primary = accounts.find((account) => account.primary) ?? accounts[0]
   const [status, setStatus] = useState<Status>({ kind: 'editing' })
   const [signature, setSignature] = useState('')
   const [error, setError] = useState('')
   const [version, setVersion] = useState(0)
 
+  // The accounts are read once per session, not per window: they change on the
+  // settings screen, and a window opened after that reads the new list.
+  useEffect(() => {
+    let live = true
+    void accountsApi
+      .list()
+      .then((list) => {
+        if (live) setAccounts(list.accounts)
+      })
+      .catch(() => {
+        // No list is one identity fewer offered, never a window that will not open.
+        if (live) setAccounts([])
+      })
+    return () => {
+      live = false
+    }
+  }, [])
+
   const openBlank = useCallback(() => {
-    setEditor({ id: null, mode: 'new', messageId: '', to: '', cc: '', subject: '', body: '' })
+    setEditor({
+      id: null,
+      accountId: primary?.id ?? 0,
+      mode: 'new',
+      messageId: '',
+      to: '',
+      cc: '',
+      subject: '',
+      body: '',
+    })
     setStatus({ kind: 'editing' })
     setError('')
     // The sign-off is read once per window rather than stored in the bundle: it is
     // the signed-in person's, and the settings screen may have just changed it.
     void identity
-      .read()
+      .read(primary?.id)
       .then((who) => setSignature(who.signature))
       .catch(() => setSignature(''))
-  }, [])
+  }, [primary?.id])
 
-  const openDraft = useCallback((draft: Draft) => {
+  const openDraft = useCallback((draft: Draft, accountId?: number) => {
     setEditor({
       id: draft.id,
+      accountId: accountId ?? primary?.id ?? 0,
       mode: 'new',
       // The row already holds the chain the seed wrote, so reopening a saved
       // reply does not have to name its parent again.
@@ -124,18 +165,20 @@ export function ComposeProvider({ children }: { children: ReactNode }) {
     setStatus({ kind: 'editing' })
     setError('')
     void identity
-      .read()
+      .read(accountId ?? primary?.id)
       .then((who) => setSignature(who.signature))
       .catch(() => setSignature(''))
-  }, [])
+  }, [primary?.id])
 
-  const openReply = useCallback(async (messageId: string, mode: ComposeMode) => {
+  const openReply = useCallback(async (messageId: string, mode: ComposeMode, accountId?: number) => {
     setStatus({ kind: 'editing' })
     setError('')
+    const account = accountId ?? primary?.id
     try {
-      const seed = await compose.reply(messageId, mode)
+      const seed = await compose.reply(messageId, mode, account)
       setEditor({
         id: null,
+        accountId: account ?? 0,
         mode,
         // A forward starts its own conversation, so it names no message to
         // answer; a reply does, from the seed the server answered.
@@ -152,7 +195,7 @@ export function ComposeProvider({ children }: { children: ReactNode }) {
       setEditor(null)
       setError(messageOf(err))
     }
-  }, [])
+  }, [primary?.id])
 
   const close = useCallback(() => {
     setEditor(null)
@@ -170,6 +213,7 @@ export function ComposeProvider({ children }: { children: ReactNode }) {
       {children}
       {editor ? (
         <Composer
+          accounts={accounts}
           editor={editor}
           setEditor={setEditor}
           status={status}
@@ -191,6 +235,7 @@ export function ComposeProvider({ children }: { children: ReactNode }) {
 }
 
 type Props = {
+  accounts: MailAccount[]
   editor: Editor
   setEditor: (editor: Editor) => void
   status: Status
@@ -210,6 +255,7 @@ const TITLES: Record<Editor['mode'], string> = {
 }
 
 function Composer({
+  accounts,
   editor,
   setEditor,
   status,
@@ -232,7 +278,7 @@ function Composer({
   // has no row, so it has no attachments: the server hangs them on one.
   useEffect(() => {
     let live = true
-    void attachmentsOf(editor.id)
+    void attachmentsOf(editor.id, editor.accountId || undefined)
       .then((list) => {
         if (live) setAttachments(list)
       })
@@ -242,15 +288,18 @@ function Composer({
     return () => {
       live = false
     }
-  }, [editor.id])
+  }, [editor.id, editor.accountId])
 
   async function save(): Promise<string | null> {
     setStatus({ kind: 'saving' })
     setError('')
     const fields = savePayload(editor)
     try {
+      const account = editor.accountId || undefined
       const answer =
-        editor.id === null ? await drafts.create(fields) : await drafts.update(editor.id, fields)
+        editor.id === null
+          ? await drafts.create(fields, account)
+          : await drafts.update(editor.id, fields, account)
       setEditor({ ...editor, id: answer.draft.id })
       setStatus({ kind: 'saved' })
       onWritten()
@@ -278,9 +327,9 @@ function Composer({
       if (!id) return
       for (const file of picked) {
         const uploaded = await blobs.upload(file)
-        await drafts.attach(id, uploaded)
+        await drafts.attach(id, uploaded, editor.accountId || undefined)
       }
-      setAttachments(await attachmentsOf(id))
+      setAttachments(await attachmentsOf(id, editor.accountId || undefined))
       onWritten()
     } catch (err) {
       setError(messageOf(err))
@@ -294,8 +343,8 @@ function Composer({
     if (editor.id === null) return
     setError('')
     try {
-      await drafts.detach(editor.id, partId)
-      setAttachments(await attachmentsOf(editor.id))
+      await drafts.detach(editor.id, partId, editor.accountId || undefined)
+      setAttachments(await attachmentsOf(editor.id, editor.accountId || undefined))
       onWritten()
     } catch (err) {
       setError(messageOf(err))
@@ -309,7 +358,7 @@ function Composer({
     setStatus({ kind: 'saving' })
     setError('')
     try {
-      const answer = await drafts.send(id)
+      const answer = await drafts.send(id, editor.accountId || undefined)
       setStatus({ kind: 'pending', submissionId: answer.submissionId, secondsLeft: answer.undoSeconds })
       onWritten()
     } catch (err) {
@@ -322,7 +371,7 @@ function Composer({
     if (editor.id === null) return
     setError('')
     try {
-      await drafts.unsend(editor.id)
+      await drafts.unsend(editor.id, editor.accountId || undefined)
       setStatus({ kind: 'cancelled' })
       onWritten()
     } catch (err) {
@@ -338,6 +387,28 @@ function Composer({
           <Icons.Xmark />
         </button>
       </header>
+
+      {accounts.length > 1 ? (
+        <label className="composer-field">
+          <FieldLabel>From</FieldLabel>
+          {/* One identity per account (#218). Disabled once the window answers a
+              message or holds a saved draft: a reply leaves from the mailbox it
+              came into, and a draft belongs to the account that holds it. */}
+          <select
+            name="from"
+            data-testid="compose-from"
+            value={editor.accountId}
+            disabled={locked || editor.id !== null || editor.mode !== 'new'}
+            onChange={(event) => field({ accountId: Number(event.target.value) })}
+          >
+            {accounts.map((account) => (
+              <option key={account.id} value={account.id}>
+                {account.label || account.email}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
 
       <label className="composer-field">
         <FieldLabel>To</FieldLabel>

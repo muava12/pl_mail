@@ -83,7 +83,7 @@ func TestSaveStartsOnTheExistingClaim(t *testing.T) {
 	if err := runner.StartForUser(ctx, f.userID); err != nil {
 		t.Fatalf("start without a host: %v", err)
 	}
-	stuck := waitFor(t, runner, f.userID, imap.StateFailed)
+	stuck := waitFor(t, runner, f.userID, f.account, imap.StateFailed)
 	if !strings.Contains(stuck.Error, "has no IMAP host") {
 		t.Fatalf("error = %q, want the missing-host sentence", stuck.Error)
 	}
@@ -113,7 +113,7 @@ func TestSaveStartsOnTheExistingClaim(t *testing.T) {
 	}
 
 	close(release)
-	done := waitFor(t, runner, f.userID, imap.StateDone)
+	done := waitFor(t, runner, f.userID, f.account, imap.StateDone)
 	if done.Stored != 10 {
 		t.Fatalf("stored = %d, want 10: two runners imported the same mailbox", done.Stored)
 	}

@@ -198,6 +198,8 @@ export function moveMessage(emailId: string, mailboxId: string): Promise<{ email
  * the run, and `pages`, `total`, `remaining` and `stored` from the database.
  */
 export type ImportState = {
+  /** The mail account row this state belongs to, so a row draws its own strip. */
+  accountId: number
   account: string
   state: 'idle' | 'running' | 'done' | 'failed'
   pages: number
@@ -223,15 +225,24 @@ export type WritebackResult = {
   refused?: string[]
 }
 
-/** The ledger as the progress strip and the settings screen read it. */
-export function readImport(): Promise<ImportState> {
-  return read<ImportState>('/api/mail/import')
+/**
+ * The ledgers as the progress strips and the settings screen read them: one state
+ * per account the person owns, the primary one first (#218). `accountId` narrows
+ * the answer to one account, which is a single row's own strip.
+ */
+export function readImport(accountId?: number): Promise<ImportState[]> {
+  const suffix = accountId === undefined ? '' : `?account=${accountId}`
+  return read<ImportAnswer>(`/api/mail/import${suffix}`).then((answer) => answer.accounts ?? [])
 }
 
-/** The retry button: the same call setup makes, and it resumes from the ledger. */
-export function startImport(): Promise<ImportState> {
-  return send<ImportState>('/api/mail/import', 'POST', {})
+/** The retry button: the same call setup makes, and it resumes from each ledger. */
+export function startImport(accountId?: number): Promise<ImportState[]> {
+  const suffix = accountId === undefined ? '' : `?account=${accountId}`
+  return send<ImportAnswer>(`/api/mail/import${suffix}`, 'POST', {}).then((answer) => answer.accounts ?? [])
 }
+
+/** The one envelope both import routes answer with. */
+export type ImportAnswer = { accounts: ImportState[] }
 
 /**
  * Sends the changes the mail server has not confirmed. Idempotent: the server
