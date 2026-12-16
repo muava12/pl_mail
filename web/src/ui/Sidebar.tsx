@@ -1,4 +1,5 @@
 import { NavLink } from 'react-router-dom'
+import { AccountList } from './AccountList'
 import { FolderTree } from './FolderTree'
 import { Icons } from './icons'
 import { MAILBOX_SCREENS, type MailboxScreen } from './mailboxScreen'
@@ -54,13 +55,10 @@ export function Sidebar({ onCompose }: { onCompose?: () => void }) {
         <p className="side-empty">No labels yet</p>
       </section>
 
-      <section className="side-section">
-        <header>
-          <Icons.ChevronDown size={12} />
-          <span className="side-heading">Accounts</span>
-        </header>
-        <p className="side-empty side-empty-italic">No accounts yet</p>
-      </section>
+      {/* One row per account of the signed-in person (#246), the port of the
+          reference's ACCOUNTS section: the name opens that account, the chevron
+          opens its folders, and the URL says which account the page is on. */}
+      <AccountList />
     </aside>
   )
 }

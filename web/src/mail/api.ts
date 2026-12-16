@@ -90,9 +90,19 @@ async function read<T>(path: string, signal?: AbortSignal): Promise<T> {
   return body as T
 }
 
+/**
+ * scoped adds `?account=N` to a view path (#246). Every view route already answers
+ * a named account (ADR 0005) and answers the primary one when none is named, which
+ * is what the sidebar's highlighted row is decided from too.
+ */
+function scoped(path: string, account: number | null | undefined): string {
+  if (account === null || account === undefined) return path
+  return `${path}${path.includes('?') ? '&' : '?'}account=${account}`
+}
+
 /** The signed-in person's inbox: the newest page of rows, or none. */
-export function listInbox(signal?: AbortSignal): Promise<InboxAnswer> {
-  return read<InboxAnswer>('/api/mail/list', signal)
+export function listInbox(signal?: AbortSignal, account?: number | null): Promise<InboxAnswer> {
+  return read<InboxAnswer>(scoped('/api/mail/list', account), signal)
 }
 
 /**
@@ -100,8 +110,8 @@ export function listInbox(signal?: AbortSignal): Promise<InboxAnswer> {
  * sidebar's Starred row draws this: the flag lives on the message, so no folder
  * id can name the pile and the server picks the rows by their keyword.
  */
-export function listStarred(signal?: AbortSignal): Promise<InboxAnswer> {
-  return read<InboxAnswer>('/api/mail/list?starred=1', signal)
+export function listStarred(signal?: AbortSignal, account?: number | null): Promise<InboxAnswer> {
+  return read<InboxAnswer>(scoped('/api/mail/list?starred=1', account), signal)
 }
 
 /**
@@ -109,8 +119,8 @@ export function listStarred(signal?: AbortSignal): Promise<InboxAnswer> {
  * the list of each folder, and the route answers the same shape the inbox does,
  * with that folder's own counters.
  */
-export function listFolder(folderId: string, signal?: AbortSignal): Promise<InboxAnswer> {
-  return read<InboxAnswer>(`/api/mail/list?mailbox=${encodeURIComponent(folderId)}`, signal)
+export function listFolder(folderId: string, signal?: AbortSignal, account?: number | null): Promise<InboxAnswer> {
+  return read<InboxAnswer>(scoped(`/api/mail/list?mailbox=${encodeURIComponent(folderId)}`, account), signal)
 }
 
 /**
@@ -118,8 +128,8 @@ export function listFolder(folderId: string, signal?: AbortSignal): Promise<Inbo
  * bodies from the store because the JMAP surface publishes none yet; the answer
  * is shaped so the view draws it without reading anything else.
  */
-export function readThread(threadId: string, signal?: AbortSignal): Promise<ThreadAnswer> {
-  return read<ThreadAnswer>(`/api/mail/thread?threadId=${encodeURIComponent(threadId)}`, signal)
+export function readThread(threadId: string, signal?: AbortSignal, account?: number | null): Promise<ThreadAnswer> {
+  return read<ThreadAnswer>(scoped(`/api/mail/thread?threadId=${encodeURIComponent(threadId)}`, account), signal)
 }
 
 /**
@@ -161,9 +171,44 @@ export type MailFolder = {
   unread: number
 }
 
-/** The account's folders, flat. The sidebar builds the tree from this. */
-export function listFolders(signal?: AbortSignal): Promise<{ folders: MailFolder[] }> {
-  return read<{ folders: MailFolder[] }>('/api/mail/folders', signal)
+/** The account's folders, flat. The sidebar builds the tree from this, and an
+ *  account's own row reads that account's folders with the same call. */
+export function listFolders(signal?: AbortSignal, account?: number | null): Promise<{ folders: MailFolder[] }> {
+  return read<{ folders: MailFolder[] }>(scoped('/api/mail/folders', account), signal)
+}
+
+/**
+ * One account of the sidebar's ACCOUNTS section (#246): the row's name and
+ * address, the identity colour its dot wears, whether the account is switched on,
+ * and whether its folder list is open.
+ */
+export type SidebarAccount = {
+  id: number
+  label: string
+  address: string
+  primary: boolean
+  colorIndex: number
+  customColor?: string
+  mailEnabled: boolean
+  expanded: boolean
+}
+
+/**
+ * listSidebarAccounts reads every account of the signed-in person, primary first.
+ * The expanded flags come back with the rows, so a reload draws the accounts the
+ * server has open already open instead of opening them after the first paint.
+ */
+export function listSidebarAccounts(signal?: AbortSignal): Promise<{ accounts: SidebarAccount[] }> {
+  return read<{ accounts: SidebarAccount[] }>('/api/mail/sidebar/accounts', signal)
+}
+
+/**
+ * setAccountExpanded remembers that one account's folder list is open or closed.
+ * The server keeps it on the person's own row, so the state is the same in every
+ * browser and survives a reload.
+ */
+export function setAccountExpanded(account: number, expanded: boolean): Promise<{ ok: boolean }> {
+  return send<{ ok: boolean }>('/api/mail/sidebar/account-expanded', 'POST', { account, expanded })
 }
 
 /**

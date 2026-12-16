@@ -18,8 +18,10 @@
  * answered.
  */
 import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { ApiError } from '../auth/api'
 import { listFolder, listFolders, listStarred, type InboxAnswer } from '../mail/api'
+import { accountFromParam } from './accountScope'
 import { rowData } from './InboxList'
 import { MailList } from './MailList'
 import type { MailRowData } from './MailRow'
@@ -36,12 +38,16 @@ export function MailboxList({ screen, query = '' }: Props) {
   const [rows, setRows] = useState<MailRowData[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  // The account the address names (#246): the folder roles and the rows are one
+  // account's, and the sidebar highlights the same one.
+  const [params] = useSearchParams()
+  const account = accountFromParam(params.get('account'))
 
   useEffect(() => {
     const controller = new AbortController()
     void (async () => {
       try {
-        const answer = await readScreen(screen, controller.signal)
+        const answer = await readScreen(screen, controller.signal, account)
         if (controller.signal.aborted) return
         setRows(answer.emails.map(rowData))
         setError('')
@@ -56,7 +62,7 @@ export function MailboxList({ screen, query = '' }: Props) {
 
     return () => controller.abort()
     // One read per screen: the address is the state, so navigating remounts this.
-  }, [screen])
+  }, [screen, account])
 
   const empty = loading ? 'Loading…' : error !== '' ? error : screen.empty
 
@@ -71,14 +77,14 @@ export function MailboxList({ screen, query = '' }: Props) {
  * account with no folder for the screen's role holds nothing there, so the
  * answer is an empty one and the list draws the screen's empty state.
  */
-async function readScreen(screen: MailboxScreen, signal: AbortSignal): Promise<InboxAnswer> {
-  if (screen.starred === true) return listStarred(signal)
+async function readScreen(screen: MailboxScreen, signal: AbortSignal, account: number | null): Promise<InboxAnswer> {
+  if (screen.starred === true) return listStarred(signal, account)
 
-  const { folders } = await listFolders(signal)
+  const { folders } = await listFolders(signal, account)
   const folder = mailboxForRole(folders, screen.role ?? '')
   if (folder === undefined) {
     return { mailbox: { id: '', name: screen.label, total: 0, unread: 0 }, total: 0, emails: [] }
   }
 
-  return listFolder(folder.id, signal)
+  return listFolder(folder.id, signal, account)
 }

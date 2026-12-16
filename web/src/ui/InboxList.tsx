@@ -15,10 +15,11 @@
  * shows the prompt with a link to Settings → Mail server instead (#83).
  */
 import { useEffect, useState } from 'react'
-import { NavLink } from 'react-router-dom'
+import { NavLink, useSearchParams } from 'react-router-dom'
 import { ApiError } from '../auth/api'
 import { listFolder, listInbox, type InboxRow } from '../mail/api'
 import { accountsApi } from '../settings/api'
+import { accountFromParam } from './accountScope'
 import { MailList } from './MailList'
 import { MAIL_SERVER_PROMPT, MAIL_SERVER_ROUTE, needsMailServer } from './mailServerPrompt'
 import type { MailRowData } from './MailRow'
@@ -52,6 +53,10 @@ export function InboxList({ query = '', mailbox }: Props) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [noMailServer, setNoMailServer] = useState(false)
+  // The account the address names (#246). Every view route answers it, and the
+  // sidebar's highlighted row is read from the same query.
+  const [params] = useSearchParams()
+  const account = accountFromParam(params.get('account'))
 
   useEffect(() => {
     const controller = new AbortController()
@@ -74,7 +79,10 @@ export function InboxList({ query = '', mailbox }: Props) {
       }
 
       try {
-        const answer = mailbox === undefined ? await listInbox(controller.signal) : await listFolder(mailbox, controller.signal)
+        const answer =
+          mailbox === undefined
+            ? await listInbox(controller.signal, account)
+            : await listFolder(mailbox, controller.signal, account)
         if (controller.signal.aborted) return
         setRows(answer.emails.map(rowData))
         setError('')
@@ -88,7 +96,7 @@ export function InboxList({ query = '', mailbox }: Props) {
     })()
 
     return () => controller.abort()
-  }, [mailbox])
+  }, [mailbox, account])
 
   // The prompt takes the list's place, so no empty state stands beside it.
   if (noMailServer) return <MailServerPrompt />
