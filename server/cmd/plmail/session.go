@@ -41,15 +41,23 @@ func authenticate(ctx context.Context, st *store.Store, svc *auth.Service, usern
 // server runs has to answer on the next call (issue #52), and a credential whose
 // user owns no account answers 401 rather than somebody else's mail.
 func ownedAccounts(ctx context.Context, st *store.Store, svc *auth.Service, username, token string) ([]auth.Account, bool) {
+	_, accounts, ok := ownedUser(ctx, st, svc, username, token)
+	return accounts, ok
+}
+
+// ownedUser is ownedAccounts with the user it proved, for the surfaces scoped to a
+// person rather than to an account: a push subscription belongs to the user
+// (RFC 8620 §7.2), and one device hears about every account they own (#217).
+func ownedUser(ctx context.Context, st *store.Store, svc *auth.Service, username, token string) (int32, []auth.Account, bool) {
 	userID, ok, err := st.AuthAppPassword(ctx, username, token)
 	if err != nil || !ok {
-		return nil, false
+		return 0, nil, false
 	}
 	accounts, err := svc.AccountsOf(ctx, userID)
 	if err != nil || len(accounts) == 0 {
-		return nil, false
+		return 0, nil, false
 	}
-	return accounts, true
+	return userID, accounts, true
 }
 
 // credentialPair reads the credential pair the JMAP library reads
