@@ -277,12 +277,28 @@ func (m *MailSettings) writeVacation(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// session resolves the cookie and the account both screens write to. A signed-out
-// request or a person with no account gets false, and the handler says which.
+// session resolves the cookie and the account both screens write to: the one the
+// request names in `?account=N`, or the primary one when it names none (#218).
+//
+// A named account this person does not own is false, never the primary: a filter
+// built against another account's folders would file mail into a mailbox its
+// author cannot see, and the vocabulary the screen offers would be somebody
+// else's.
 func (m *MailSettings) session(r *http.Request) (auth.Session, int32, bool) {
 	sess, ok := sessionOf(m.Store, m.Sessions, r)
 	if !ok {
 		return auth.Session{}, 0, false
+	}
+	named := strings.TrimSpace(r.URL.Query().Get("account"))
+	if named != "" {
+		id, err := strconv.ParseInt(named, 10, 32)
+		if err != nil || id <= 0 {
+			return auth.Session{}, 0, false
+		}
+		if _, err := m.Store.AccountOfUser(r.Context(), sess.UserID, int32(id)); err != nil {
+			return auth.Session{}, 0, false
+		}
+		return sess, int32(id), true
 	}
 	account, err := m.Store.PrimaryAccount(r.Context(), sess.UserID)
 	if err != nil && !errors.Is(err, store.ErrNoAccountSetting) {

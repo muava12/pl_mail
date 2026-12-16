@@ -52,6 +52,7 @@ const FIELDS = {
         'Mail password': 'optional',
     },
     'compose/Composer.tsx': {
+        From: 'required',
         To: 'required',
         Cc: 'optional',
         Subject: 'optional',
@@ -95,6 +96,7 @@ const FIELDS = {
         'Their public key': 'required',
     },
     'settings/Filters.tsx': {
+        'Applies to': 'required',
         Name: 'required',
         'Sender contains': 'optional',
         'Subject contains': 'optional',
