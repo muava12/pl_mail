@@ -19,7 +19,9 @@
 //   4. the chevron opens that account's folders and leaves the other account
 //      closed — and the folders are read when it is pressed, not before;
 //   5. the open state is the server's, not this tab's: a reload draws the same two
-//      accounts open, and a second browser sees them open too.
+//      accounts open, and a second browser sees them open too;
+//   6. a keyboard alone reaches both controls: the name is a link, the chevron is a
+//      button with a name of its own, and Tab then Enter (or Space) is all it takes.
 //
 // Env:
 //   GO_BASE        default http://127.0.0.1:8099
@@ -189,6 +191,66 @@ const closed = await page.evaluate(async () => {
   return body.accounts.map((account) => `${account.id}:${account.expanded}`).join(',')
 })
 check('closing one account is stored, and leaves the other open', closed === '1:true,2:false', closed)
+
+// 6. Keyboard only. Nothing here uses the mouse: Tab moves the focus, Enter follows
+// the name, Space presses the chevron.
+await page.goto(`${GO}/?account=1`, { waitUntil: 'domcontentloaded' })
+await section.locator('.account-row').first().waitFor({ timeout: 20000 })
+
+/** tabUntil presses Tab until the focused element names `match`. */
+async function tabUntil(match, limit = 150) {
+  for (let press = 0; press < limit; press++) {
+    await page.keyboard.press('Tab')
+    const named = await page.evaluate((wanted) => {
+      const element = document.activeElement
+      if (element === null) return false
+      const label = element.getAttribute('aria-label') ?? element.textContent ?? ''
+      return label.includes(wanted)
+    }, match)
+    if (named) return true
+  }
+  return false
+}
+
+/** focused is what the page's focus is on, as the attributes a reader would hear. */
+const focused = () =>
+  page.evaluate(() => {
+    const element = document.activeElement
+    if (element === null) return { role: '', label: '', outline: '', tag: '' }
+    const style = getComputedStyle(element)
+    return {
+      role: element.getAttribute('role') ?? element.tagName.toLowerCase(),
+      label: element.getAttribute('aria-label') ?? element.textContent ?? '',
+      outline: style.outlineStyle === 'none' ? '0px' : style.outlineWidth,
+      tag: element.tagName.toLowerCase(),
+    }
+  })
+
+check('the row is a link a screen reader finds by its name', (await page.getByRole('link', { name: 'Open the mail of Sidebar Work' }).count()) === 1)
+check('the chevron is a button with a name of its own', (await page.getByRole('button', { name: 'Show the folders of Sidebar Work' }).count()) === 1)
+
+check('Tab reaches the account name', await tabUntil('Open the mail of Sidebar Work'))
+const onName = await focused()
+check('the name is an anchor, not a button', onName.tag === 'a', onName.tag)
+check('the focused row shows a focus ring', onName.outline !== '0px', onName.outline)
+
+await page.keyboard.press('Enter')
+await page.waitForFunction(() => new URLSearchParams(location.search).get('account') === '2', null, { timeout: 10000 })
+check('Enter on the name opens that account', new URL(page.url()).search.includes('account=2'), page.url())
+
+await section.locator('.account-row').first().waitFor({ timeout: 20000 })
+check('Tab reaches the chevron after it', await tabUntil('Show the folders of Sidebar Work'))
+const onToggle = await focused()
+check('the chevron is a button, and is a different control from the name', onToggle.tag === 'button', onToggle.tag)
+check('the focused chevron shows a focus ring', onToggle.outline !== '0px', onToggle.outline)
+
+await page.keyboard.press('Space')
+await section.locator('#account-folders-2 .tree-row, #account-folders-2 .side-empty').first().waitFor({ timeout: 10000 })
+check('Space presses the chevron', (await page.locator('button[data-account-toggle="2"]').getAttribute('aria-expanded')) === 'true')
+check(
+  'the button says what pressing it again does',
+  (await page.locator('button[data-account-toggle="2"]').getAttribute('aria-label')) === 'Hide the folders of Sidebar Work',
+)
 
 await browser.close()
 

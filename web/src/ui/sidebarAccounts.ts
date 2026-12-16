@@ -79,6 +79,13 @@ export function accountColor(account: SidebarAccount): number {
   return index >= ACCOUNT_COLORS ? ACCOUNT_COLORS - 1 : index
 }
 
+/** accountToggleLabel is what the chevron is called: the account it belongs to and
+ *  what pressing it does. Every account renders one of these, so a name without
+ *  the account is three controls a screen reader cannot tell apart. */
+export function accountToggleLabel(name: string, expanded: boolean): string {
+  return `${expanded ? 'Hide' : 'Show'} the folders of ${name}`
+}
+
 /** accountHref is where the name goes. The account travels in the URL, which is
  *  the shape every view route already answers (`?account=N`, ADR 0005), so the
  *  address can be shared and the row it highlights is the one it names. */
@@ -108,7 +115,7 @@ export function accountRows(accounts: SidebarAccount[], currentId: number | null
       customColor: account.customColor,
       dim: !account.mailEnabled,
       openLabel: `Open the mail of ${name}`,
-      toggleLabel: `${account.expanded ? 'Hide' : 'Show'} the folders of ${name}`,
+      toggleLabel: accountToggleLabel(name, account.expanded),
       foldersId: `account-folders-${account.id}`,
     }
   })

@@ -15,6 +15,7 @@ import {
   accountHref,
   accountName,
   accountRows,
+  accountToggleLabel,
   expandedIds,
 } from './sidebarAccounts.ts'
 
@@ -101,6 +102,13 @@ test('each control names its own account, and each folder list has its own id', 
     ['account-folders-1', 'account-folders-2'],
   )
   assert.notEqual(rows[0].foldersId, rows[1].foldersId)
+})
+
+test('the chevron\'s name follows the state the page is drawing, not the stored one', () => {
+  // The label is built from what the chevron shows now, so pressing it changes what
+  // a screen reader hears on the next press.
+  assert.equal(accountToggleLabel('Main', false), 'Show the folders of Main')
+  assert.equal(accountToggleLabel('Main', true), 'Hide the folders of Main')
 })
 
 test('the open accounts come back with the rows, so a reload draws them open', () => {

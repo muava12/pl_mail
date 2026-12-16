@@ -35,7 +35,7 @@ import {
 import { accountFromParam, currentAccount, withAccount } from './accountScope'
 import { buildFolderTree, flattenTree } from './folderTree'
 import { Icons } from './icons'
-import { accountRows } from './sidebarAccounts'
+import { accountRows, accountToggleLabel } from './sidebarAccounts'
 
 /** ACCOUNTS_CHANGED wakes the section after something outside it wrote — an
  *  account added in Settings, or an import that changed what a row says. */
@@ -212,7 +212,7 @@ export function AccountList() {
                 <button
                   type="button"
                   className="account-toggle"
-                  aria-label={row.toggleLabel}
+                  aria-label={accountToggleLabel(row.name, expanded)}
                   aria-expanded={expanded}
                   aria-controls={row.foldersId}
                   data-account-toggle={row.id}
