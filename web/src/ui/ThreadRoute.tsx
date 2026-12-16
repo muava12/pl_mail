@@ -12,10 +12,11 @@
  * the sender never wrote.
  */
 import { useEffect, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import { ApiError } from '../auth/api'
 import { useCompose } from '../compose/Composer'
 import { readThread, type ThreadAnswer } from '../mail/api'
+import { accountFromParam } from './accountScope'
 import { formatRowDate, senderInitial, senderShade } from './MailRow'
 import { signatureOf } from './signature'
 import { ThreadView, type ThreadMessage } from './ThreadView'
@@ -46,20 +47,24 @@ export function threadMessages(answer: ThreadAnswer, now = new Date()): ThreadMe
 
 export function ThreadRoute() {
   const { id = '' } = useParams()
+  // The account the address names (#246): a conversation is one account's mail,
+  // and the sidebar's highlight is read from the same query.
+  const [params] = useSearchParams()
+  const account = accountFromParam(params.get('account'))
   const { openReply } = useCompose()
   const [answer, setAnswer] = useState<ThreadAnswer | null>(null)
   const [error, setError] = useState('')
 
   useEffect(() => {
     const controller = new AbortController()
-    readThread(id, controller.signal)
+    readThread(id, controller.signal, account)
       .then(setAnswer)
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return
         setError(cause instanceof ApiError ? cause.message : 'That conversation could not be read.')
       })
     return () => controller.abort()
-  }, [id])
+  }, [id, account])
 
   if (error !== '') {
     return (

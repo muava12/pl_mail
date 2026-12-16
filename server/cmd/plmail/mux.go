@@ -379,6 +379,16 @@ func buildMux(ctx context.Context, addr string, ui *webui.Handler) (*http.ServeM
 		}
 		handleMailThread(mail.handler(accounts), st, account)(w, r)
 	}))
+	// The sidebar's ACCOUNTS section (#246): one row per account of this person,
+	// and the one write that remembers which of them are open. Both read the
+	// person's own row and their own account rows, never mail, which is why they
+	// are apart from the list routes above.
+	mux.HandleFunc("GET /api/mail/sidebar/accounts", guard(func(w http.ResponseWriter, r *http.Request, user auth.User) {
+		handleSidebarAccounts(st, user)(w, r)
+	}))
+	mux.HandleFunc("POST /api/mail/sidebar/account-expanded", guard(func(w http.ResponseWriter, r *http.Request, user auth.User) {
+		handleSidebarAccountExpanded(st, user)(w, r)
+	}))
 	// The composer's address autocomplete reads the contact tables the CardDAV
 	// importer wrote, for the reason the search box is a route of its own: the
 	// browser holds no app password, so the JMAP surface cannot be its source.

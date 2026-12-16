@@ -10,7 +10,8 @@
  * posts nothing itself, so both of those are the caller's to answer.
  */
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
+import { accountFromParam, withAccount } from './accountScope'
 import type { FolderNode } from './folderTree'
 import { Icons } from './icons'
 import { usePresence } from './presence'
@@ -160,6 +161,11 @@ type Props = {
 }
 
 export function MailRow({ row, now = new Date(), hour12 = true, moveTargets, onMove }: Props) {
+  // The account the page is on (#246): a conversation is one account's mail, so
+  // opening a row keeps the reader in the mailbox it came from.
+  const [params] = useSearchParams()
+  const account = accountFromParam(params.get('account'))
+
   const unread = row.unread === true
   const count = row.count ?? 1
   const labels = row.labels ?? []
@@ -208,7 +214,7 @@ export function MailRow({ row, now = new Date(), hour12 = true, moveTargets, onM
       {row.threadId === undefined ? null : (
         <Link
           className="row-open"
-          to={`/threads/${row.threadId}`}
+          to={withAccount(`/threads/${row.threadId}`, account)}
           aria-label={`Open ${row.subject || 'message'} from ${row.sender}`}
         />
       )}

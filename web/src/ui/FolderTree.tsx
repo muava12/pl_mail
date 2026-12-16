@@ -14,10 +14,11 @@
  * so the measured inbox chrome beside it does not move (docs/port/ui-parity.md).
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { NavLink } from 'react-router-dom'
+import { NavLink, useSearchParams } from 'react-router-dom'
 
 import { createFolder, deleteFolder, listFolders, renameFolder, type MailFolder } from '../mail/api'
 import { ApiError } from '../auth/api'
+import { accountFromParam, withAccount } from './accountScope'
 import { buildFolderTree, flattenTree, systemFolder, treeFolders, type FolderNode } from './folderTree'
 import { Icons } from './icons'
 import { usePresence } from './presence'
@@ -40,6 +41,12 @@ export function announceFolders(): void {
  * nothing, so a list nobody can file from costs no request.
  */
 export function useFolders(enabled = true): { folders: MailFolder[]; error: string } {
+  return useFoldersFor(null, enabled)
+}
+
+/** useFoldersFor is useFolders for one account: the tree of the account the page
+ *  is on (#246), never the primary account's tree beside another account's mail. */
+export function useFoldersFor(account: number | null, enabled = true): { folders: MailFolder[]; error: string } {
   const [folders, setFolders] = useState<MailFolder[]>([])
   const [error, setError] = useState('')
   const [version, setVersion] = useState(0)
@@ -49,7 +56,7 @@ export function useFolders(enabled = true): { folders: MailFolder[]; error: stri
     const controller = new AbortController()
     void (async () => {
       try {
-        const answer = await listFolders(controller.signal)
+        const answer = await listFolders(controller.signal, account)
         if (controller.signal.aborted) return
         setFolders(answer.folders)
         setError('')
@@ -59,7 +66,7 @@ export function useFolders(enabled = true): { folders: MailFolder[]; error: stri
       }
     })()
     return () => controller.abort()
-  }, [version, enabled])
+  }, [version, enabled, account])
 
   useEffect(() => {
     const wake = () => setVersion((value) => value + 1)
@@ -78,7 +85,9 @@ type Draft =
   | { kind: 'delete'; node: FolderNode }
 
 export function FolderTree() {
-  const { folders, error } = useFolders()
+  const [params] = useSearchParams()
+  const account = accountFromParam(params.get('account'))
+  const { folders, error } = useFoldersFor(account)
   const [draft, setDraft] = useState<Draft>({ kind: 'idle' })
   // The folder whose menu is open, so the three actions do not stand under every
   // row of a narrow column.
@@ -218,7 +227,7 @@ export function FolderTree() {
                 </form>
               ) : (
                 <>
-                  <NavLink className="tree-row" to={`/folders/${node.id}`} title={node.name}>
+                  <NavLink className="tree-row" to={withAccount(`/folders/${node.id}`, account)} title={node.name}>
                     <Icons.Folder size={14} />
                     <span className="tree-name">{node.name}</span>
                     {node.unread > 0 ? (
