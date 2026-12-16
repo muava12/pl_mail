@@ -17,7 +17,9 @@
 //   3. the name goes to that account, so the URL carries it and the highlight
 //      follows it after a reload;
 //   4. the chevron opens that account's folders and leaves the other account
-//      closed — and the folders are read when it is pressed, not before.
+//      closed — and the folders are read when it is pressed, not before;
+//   5. the open state is the server's, not this tab's: a reload draws the same two
+//      accounts open, and a second browser sees them open too.
 //
 // Env:
 //   GO_BASE        default http://127.0.0.1:8099
@@ -145,6 +147,48 @@ check('the second account draws its own folders', ownerNames.length > 0, ownerNa
 check('its folders were read for its own account', folderRequests.length === 1 && folderRequests[0].includes('account=1'), folderRequests.join(' '))
 check('the first account is still open', (await workToggle.getAttribute('aria-expanded')) === 'true')
 check('one account\'s folders never appear under the other', (await workRow.locator('ul.account-folders .tree-name').allInnerTexts()).join('|') !== ownerNames.join('|'))
+
+// 5. The state is the server's: a reload draws both accounts open without a press.
+const stored = await page.evaluate(async () => {
+  const answer = await fetch('/api/mail/sidebar/accounts', { credentials: 'same-origin' })
+  const body = await answer.json()
+  return body.accounts.map((account) => `${account.id}:${account.expanded}`).join(',')
+})
+check('the server stores both accounts open', stored === '1:true,2:true', stored)
+
+await page.reload({ waitUntil: 'domcontentloaded' })
+await section.locator('.account-row').first().waitFor({ timeout: 20000 })
+await section.locator('#account-folders-2 .tree-row').first().waitFor({ timeout: 10000 })
+check('a reload draws the first account open', (await section.locator('button[data-account-toggle="1"]').getAttribute('aria-expanded')) === 'true')
+check('a reload draws the second account open', (await section.locator('button[data-account-toggle="2"]').getAttribute('aria-expanded')) === 'true')
+check(
+  'the open account draws its folders without another press',
+  (await section.locator('#account-folders-2 .tree-name').allInnerTexts()).includes('Archive'),
+)
+
+// Another browser, no local state of its own: the same two accounts are open,
+// because the state lives on the person's row rather than in this tab.
+const other = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage()
+await other.goto(`${GO}/`, { waitUntil: 'domcontentloaded' })
+await other.waitForSelector('form.auth-form input[name="email"], input[aria-label="Search mail"]', { timeout: 20000 })
+if ((await other.locator('form.auth-form input[name="email"]').count()) > 0) {
+  await other.locator('form.auth-form input[name="email"]').fill(EMAIL)
+  await other.locator('form.auth-form input[name="password"]').fill(PASSWORD)
+  await other.locator('form.auth-form button[type="submit"]').click()
+}
+await other.waitForSelector('section[aria-label="Accounts"] .account-row', { timeout: 20000 })
+check('a second browser draws them open too', (await other.locator('button[data-account-toggle="2"]').getAttribute('aria-expanded')) === 'true')
+await other.close()
+
+// Closing is remembered the same way.
+await section.locator('button[data-account-toggle="2"]').click()
+await page.waitForTimeout(300)
+const closed = await page.evaluate(async () => {
+  const answer = await fetch('/api/mail/sidebar/accounts', { credentials: 'same-origin' })
+  const body = await answer.json()
+  return body.accounts.map((account) => `${account.id}:${account.expanded}`).join(',')
+})
+check('closing one account is stored, and leaves the other open', closed === '1:true,2:false', closed)
 
 await browser.close()
 

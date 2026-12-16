@@ -21,11 +21,17 @@
  * beside it cannot disagree, and a link can be shared. Every view route answers a
  * named account already (ADR 0005).
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 
 import { ApiError } from '../auth/api'
-import { listFolders, listSidebarAccounts, type MailFolder, type SidebarAccount } from '../mail/api'
+import {
+  listFolders,
+  listSidebarAccounts,
+  setAccountExpanded,
+  type MailFolder,
+  type SidebarAccount,
+} from '../mail/api'
 import { accountFromParam, currentAccount, withAccount } from './accountScope'
 import { buildFolderTree, flattenTree } from './folderTree'
 import { Icons } from './icons'
@@ -98,15 +104,17 @@ export function AccountList() {
   const [folders, setFolders] = useState<Record<number, MailFolder[]>>({})
   const [failure, setFailure] = useState('')
 
-  useEffect(() => {
-    setOpen(accounts.filter((account) => account.expanded).map((account) => account.id))
-  }, [accounts])
+  // Every account whose folders this page has asked for, so a read that failed is
+  // not retried on every render: one message is the answer to a server that is
+  // down, not a request per frame.
+  const asked = useRef<number[]>([])
 
   // The row the address names is the highlighted one; with nothing named it is the
   // primary account, which is what the server answers to a request that names none.
   const rows = accountRows(accounts, currentAccount(params.get('account'), accounts))
 
   const readFolders = useCallback(async (id: number) => {
+    if (!asked.current.includes(id)) asked.current.push(id)
     try {
       const answer = await listFolders(undefined, id)
       setFolders((current) => ({ ...current, [id]: answer.folders }))
@@ -116,16 +124,41 @@ export function AccountList() {
     }
   }, [])
 
+  // The accounts the server has open are drawn open, with the folders it already
+  // knows they hold: the reference renders those rows in the same response, so the
+  // list never arrives one request later and blinks on every visit.
+  useEffect(() => {
+    const openIDs = accounts.filter((account) => account.expanded).map((account) => account.id)
+    setOpen(openIDs)
+    for (const id of openIDs) {
+      if (!asked.current.includes(id)) void readFolders(id)
+    }
+  }, [accounts, readFolders])
+
+
+  // persist remembers the toggle on the person's own row, so the list is open
+  // again at the next load and in every browser. A write that fails says so: a
+  // chevron that looks saved and comes back closed is worse than a message.
+  const persist = useCallback(async (id: number, expanded: boolean) => {
+    try {
+      await setAccountExpanded(id, expanded)
+    } catch (cause) {
+      setFailure(cause instanceof ApiError ? cause.message : 'The sidebar could not be saved.')
+    }
+  }, [])
+
   // toggle opens or closes one account's folder list. Opening it reads that
   // account's folders the first time and keeps them: the reference's frame is
   // fetched once per open, and a list that reloads on every press blinks.
   const toggle = (id: number) => {
     if (open.includes(id)) {
       setOpen((current) => current.filter((other) => other !== id))
+      void persist(id, false)
       return
     }
     setOpen((current) => [...current, id])
-    if (folders[id] === undefined) void readFolders(id)
+    if (folders[id] === undefined && !asked.current.includes(id)) void readFolders(id)
+    void persist(id, true)
   }
 
   return (
