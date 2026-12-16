@@ -94,7 +94,7 @@ export function Accounts() {
   // and null means no panel.
   const [foldersOf, setFoldersOf] = useState<MailAccount | null>(null)
 
-  const [progress, setProgress] = useState<ImportState | null>(null)
+  const [progress, setProgress] = useState<ImportState[]>([])
   const timer = useRef<number | null>(null)
 
   useEffect(() => {
@@ -111,8 +111,8 @@ export function Accounts() {
       // The ledger is what the strip shows: a save made on another device is the
       // same import this one would watch.
       try {
-        const state = await readImport()
-        if (!cancelled) setProgress(state)
+        const states = await readImport()
+        if (!cancelled) setProgress(states)
       } catch {
         // No ledger yet is the state before the first save, and not an error here.
       }
@@ -141,12 +141,12 @@ export function Accounts() {
     }
   }, [way, integrations])
 
-  // watch follows the ledger while it moves, and stops the moment it settles.
+  // watch follows every ledger while one moves, and stops the moment they settle.
   async function watch() {
     try {
-      const state = await readImport()
-      setProgress(state)
-      if (state.state === 'running') {
+      const states = await readImport()
+      setProgress(states)
+      if (states.some((state) => state.state === 'running')) {
         timer.current = window.setTimeout(() => void watch(), 2000)
       }
     } catch {
@@ -498,15 +498,15 @@ export function Accounts() {
         </form>
       ) : null}
 
-      <ImportProgress state={progress} busy={busy} onResume={() => void resume()} />
+      <ImportProgress states={progress} busy={busy} onResume={(id) => void resume(id)} />
     </section>
   )
 
-  async function resume() {
+  async function resume(accountId: number) {
     setBusy(true)
     setError('')
     try {
-      setProgress(await startImport())
+      setProgress(await startImport(accountId))
       void watch()
     } catch (err) {
       setError(err instanceof ApiError ? err.message : messageOf(err))
@@ -612,19 +612,33 @@ function CheckReport({ result }: { result: CheckResult }) {
 }
 
 /**
- * ImportProgress draws the ledger under the form. It says nothing before the first
- * save: an idle account with no host has already read the note above.
+ * ImportProgress draws one ledger per account under the form (#218). It says
+ * nothing before the first save: an idle account with no host has already read the
+ * note above. Each row's strip names its own account and retries its own pass.
  */
 function ImportProgress({
-  state,
+  states,
   busy,
   onResume,
 }: {
-  state: ImportState | null
+  states: ImportState[]
   busy: boolean
-  onResume: () => void
+  onResume: (accountId: number) => void
 }) {
-  if (state === null || state.state === 'idle') return null
+  const shown = states.filter((state) => state.state !== 'idle')
+  if (shown.length === 0) return null
+  return (
+    <>
+      {shown.map((state) => (
+        <OneImport key={state.accountId} state={state} busy={busy} onResume={() => onResume(state.accountId)} />
+      ))}
+    </>
+  )
+}
+
+/** OneImport is one account's ledger, drawn as the one strip it is. */
+function OneImport({ state, busy, onResume }: { state: ImportState; busy: boolean; onResume: () => void }) {
+  if (state.state === 'idle') return null
 
   if (state.state === 'failed') {
     return (

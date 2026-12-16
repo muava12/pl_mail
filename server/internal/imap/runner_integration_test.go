@@ -89,14 +89,14 @@ func newFixture(t *testing.T, s *store.Store) fixture {
 	return f
 }
 
-// waitFor polls the screen's answer until it reaches want, so a test never sleeps
-// a fixed time and hopes.
-func waitFor(t *testing.T, r *imap.Runner, userID int32, want string) imap.State {
+// waitFor polls one account's answer until it reaches want, so a test never
+// sleeps a fixed time and hopes.
+func waitFor(t *testing.T, r *imap.Runner, userID, accountID int32, want string) imap.State {
 	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
 	var last imap.State
 	for time.Now().Before(deadline) {
-		state, err := r.StateForUser(context.Background(), userID)
+		state, err := r.StateForAccount(context.Background(), userID, accountID)
 		if err != nil {
 			t.Fatalf("state: %v", err)
 		}
@@ -108,6 +108,27 @@ func waitFor(t *testing.T, r *imap.Runner, userID int32, want string) imap.State
 	}
 	t.Fatalf("state stayed %q (%+v), want %q", last.State, last, want)
 	return last
+}
+
+// importStates reads the envelope both import routes answer with: one state per
+// account of the signed-in person.
+func importStates(t *testing.T, base string) []imap.State {
+	t.Helper()
+	resp, err := http.Get(base + "/api/mail/import")
+	if err != nil {
+		t.Fatalf("get import: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/mail/import = %d, want 200", resp.StatusCode)
+	}
+	var answer struct {
+		Accounts []imap.State `json:"accounts"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&answer); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	return answer.Accounts
 }
 
 // TestStartImportsOncePerMailbox is the ticket's first requirement: setup starts
@@ -151,7 +172,7 @@ func TestStartImportsOncePerMailbox(t *testing.T) {
 	deadline := time.Now().Add(15 * time.Second)
 	sawProgress := false
 	for time.Now().Before(deadline) && !sawProgress {
-		state, err := runner.StateForUser(context.Background(), f.userID)
+		state, err := runner.StateForAccount(context.Background(), f.userID, f.account)
 		if err != nil {
 			t.Fatalf("state: %v", err)
 		}
@@ -165,7 +186,7 @@ func TestStartImportsOncePerMailbox(t *testing.T) {
 		t.Fatalf("no running state reported pages and a total from the ledger")
 	}
 
-	done := waitFor(t, runner, f.userID, imap.StateDone)
+	done := waitFor(t, runner, f.userID, f.account, imap.StateDone)
 	if done.Stored != 10 {
 		t.Fatalf("stored = %d after the import, want 10", done.Stored)
 	}
@@ -203,17 +224,11 @@ func TestFailingHostAnswersItsError(t *testing.T) {
 	var got imap.State
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) && got.State != imap.StateFailed {
-		resp, err := http.Get(server.URL + "/api/mail/import")
-		if err != nil {
-			t.Fatalf("get: %v", err)
+		states := importStates(t, server.URL)
+		if len(states) != 1 {
+			t.Fatalf("states = %d, want 1: the person owns one account", len(states))
 		}
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("GET /api/mail/import = %d, want 200", resp.StatusCode)
-		}
-		if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
-			t.Fatalf("decode: %v", err)
-		}
-		resp.Body.Close()
+		got = states[0]
 		time.Sleep(20 * time.Millisecond)
 	}
 
@@ -249,7 +264,7 @@ func TestRetryResumesFromTheLedger(t *testing.T) {
 	if err := runner.StartForUser(ctx, f.userID); err != nil {
 		t.Fatalf("start: %v", err)
 	}
-	failed := waitFor(t, runner, f.userID, imap.StateFailed)
+	failed := waitFor(t, runner, f.userID, f.account, imap.StateFailed)
 	if !strings.Contains(failed.Error, "simulated crash") {
 		t.Fatalf("error = %q, want the source's own failure", failed.Error)
 	}
@@ -261,7 +276,7 @@ func TestRetryResumesFromTheLedger(t *testing.T) {
 	if err := runner.StartForUser(ctx, f.userID); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
-	done := waitFor(t, runner, f.userID, imap.StateDone)
+	done := waitFor(t, runner, f.userID, f.account, imap.StateDone)
 	if done.Stored != 10 {
 		t.Fatalf("stored = %d after the resume, want 10", done.Stored)
 	}
