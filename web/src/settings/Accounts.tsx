@@ -255,12 +255,12 @@ export function Accounts() {
       setEditing(null)
       setCheck(null)
       setSaved(`${answer.account.label} saved.`)
-      // Saving the primary account is the moment its mailbox can fill.
-      if (answer.account.primary) {
-        setProgress(await startImport())
-        if (timer.current !== null) window.clearTimeout(timer.current)
-        void watch()
-      }
+      // Saving an account is the moment its own mailbox can fill (#218): the
+      // call starts every account's pass, and the ones already running are
+      // joined rather than started twice.
+      setProgress(await startImport())
+      if (timer.current !== null) window.clearTimeout(timer.current)
+      void watch()
     } catch (err) {
       const message = err instanceof ApiError ? err.message : messageOf(err)
       // The route answers the sentence for one field, never a map: put it back

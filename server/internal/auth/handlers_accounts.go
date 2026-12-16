@@ -134,10 +134,10 @@ func (h *Handler) accountInput(w http.ResponseWriter, r *http.Request) (AccountI
 	return body.input(), true
 }
 
-// createAccount adds one, then starts the import when it is the person's primary
-// account: that is the row the inbox reads, and a new host is the moment it can
-// fetch. It is the same call setup makes, so a run already in flight is joined
-// rather than started twice.
+// createAccount adds one, then starts the import: a new host is the moment it can
+// fetch, and the account being added is the row about to fill (#218). The call
+// starts every account, and each one's run is joined rather than started twice,
+// so the account that already had one is not imported again.
 
 func (h *Handler) createAccount(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.requireUser(w, r)
@@ -154,14 +154,14 @@ func (h *Handler) createAccount(w http.ResponseWriter, r *http.Request) {
 		h.accountError(w, "create account", err)
 		return
 	}
-	if account.IsPrimary {
-		h.startImport(r, user.ID)
-	}
+	h.startImport(r, user.ID)
 	writeJSON(w, http.StatusOK, map[string]any{"account": toAccountPayload(account)})
 }
 
-// updateAccount saves the form onto one account this person owns. The primary
-// account's save starts the import, the way the IMAP settings save did (#83).
+// updateAccount saves the form onto one account this person owns, and starts the
+// import the way the IMAP settings save did (#83). A host or a password that just
+// changed is the reason the next page is worth fetching, whichever account it is
+// (#218): the runs are joined, so the other accounts keep the one they had.
 
 func (h *Handler) updateAccount(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.requireUser(w, r)
@@ -182,9 +182,7 @@ func (h *Handler) updateAccount(w http.ResponseWriter, r *http.Request) {
 		h.accountError(w, "update account", err)
 		return
 	}
-	if account.IsPrimary {
-		h.startImport(r, user.ID)
-	}
+	h.startImport(r, user.ID)
 	writeJSON(w, http.StatusOK, map[string]any{"account": toAccountPayload(account)})
 }
 
