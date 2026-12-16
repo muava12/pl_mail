@@ -13,6 +13,10 @@ import (
 // are namespaced by their data type, so the prefix is the whole routing rule.
 const methodPrefix = "CalendarEvent/"
 
+// pushMethodPrefix routes the push subscription methods, which are core rather
+// than mail ones (RFC 8620 §7.2) and live in their own package (#217).
+const pushMethodPrefix = "PushSubscription/"
+
 // Router hands one JMAP request to the handler that owns the method.
 //
 // go-jmapserver@v0.1.4 takes exactly one Handler for every method (server.go:66),
@@ -25,11 +29,24 @@ const methodPrefix = "CalendarEvent/"
 // silently remove /jmap/upload/ and break Email/import, which is the kind of
 // breakage a wrapper must not cause.
 type Router struct {
-	// Mail answers every method that is not a calendar method.
+	// Mail answers every method that is not a calendar or push one.
 	Mail MailHandler
 
 	// Calendar answers CalendarEvent/*.
 	Calendar *Handler
+
+	// Push answers PushSubscription/*. Nil leaves those methods to the mail
+	// handler, which refuses them as unknownMethod, which is the answer a server
+	// that does not deliver push should give.
+	Push PushHandler
+}
+
+// PushHandler answers PushSubscription/*: only the contextual call, because these
+// methods take no accountId and advertise no capability of their own — push is
+// part of the core capability (RFC 8620 §7.2), so there is nothing to add to the
+// session document.
+type PushHandler interface {
+	HandleContext(ctx context.Context, method string, args json.RawMessage) (any, error)
 }
 
 // MailHandler is what the router forwards to: a Handler that also takes the
@@ -66,6 +83,9 @@ func (r *Router) Handle(method string, args json.RawMessage) (any, error) {
 func (r *Router) HandleContext(ctx context.Context, method string, args json.RawMessage) (any, error) {
 	if strings.HasPrefix(method, methodPrefix) {
 		return r.Calendar.HandleContext(ctx, method, args)
+	}
+	if r.Push != nil && strings.HasPrefix(method, pushMethodPrefix) {
+		return r.Push.HandleContext(ctx, method, args)
 	}
 	return r.Mail.HandleContext(ctx, method, args)
 }

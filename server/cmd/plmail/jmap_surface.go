@@ -13,6 +13,7 @@ import (
 	"github.com/muava12/pl_mail/server/internal/calendar"
 	calendarjmap "github.com/muava12/pl_mail/server/internal/jmap/calendar"
 	mailjmap "github.com/muava12/pl_mail/server/internal/jmap/mail"
+	"github.com/muava12/pl_mail/server/internal/push"
 	"github.com/muava12/pl_mail/server/internal/store"
 )
 
@@ -39,7 +40,11 @@ type jmapSurface struct {
 	mail      *mailSurface
 	calendars *calendar.Reader
 	hub       *jmapserver.Hub
-	addr      string
+	// pushes is the delivery pass PushSubscription/set registers an endpoint for.
+	// Its guard is the same policy the JMAP method validates against, so a create
+	// that passes and a delivery that is refused cannot disagree (#217).
+	pushes *push.Dispatcher
+	addr   string
 }
 
 func (j *jmapSurface) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -54,7 +59,7 @@ func (j *jmapSurface) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	username, password := credentialPair(r)
-	accounts, ok := ownedAccounts(r.Context(), j.st, j.svc, username, password)
+	userID, accounts, ok := ownedUser(r.Context(), j.st, j.svc, username, password)
 	if !ok {
 		// RFC 8620 has every JMAP error come back as a problem document; a bare
 		// text/plain 401 is what the library answers, and no JMAP client can read
@@ -76,6 +81,9 @@ func (j *jmapSurface) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Writer:      j.st,
 			AccountList: jmapAccounts(accounts),
 		},
+		// Subscriptions belong to the person, not to an account: one device hears
+		// about every account its owner has (RFC 8620 §7.2).
+		Push: j.pushHandler(userID),
 	}
 
 	// An upload is filed under the account its URL names, which is the one thing
@@ -117,6 +125,19 @@ func (j *jmapSurface) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	jmapserver.NewMux(cfg, router, j.hub).ServeHTTP(w, r)
+}
+
+// pushHandler is the PushSubscription surface for the user this credential proved.
+// A server built without a dispatcher still answers the methods, with the default
+// guard and failure ceiling: the rows are readable and a registration is as
+// strictly checked as it is anywhere else.
+func (j *jmapSurface) pushHandler(userID int32) *push.Handler {
+	handler := &push.Handler{Store: j.st, UserID: userID}
+	if j.pushes != nil {
+		handler.Guard = j.pushes.Guard
+		handler.MaxFailures = j.pushes.MaxFailures
+	}
+	return handler
 }
 
 // requestBaseURL is the origin a client used to reach this server: the scheme the

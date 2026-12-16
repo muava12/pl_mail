@@ -22,6 +22,7 @@ import (
 	jmapcalendar "github.com/muava12/pl_mail/server/internal/jmap/calendar"
 	mailjmap "github.com/muava12/pl_mail/server/internal/jmap/mail"
 	mailcrypto "github.com/muava12/pl_mail/server/internal/mailcrypto"
+	"github.com/muava12/pl_mail/server/internal/push"
 	"github.com/muava12/pl_mail/server/internal/selftest"
 	"github.com/muava12/pl_mail/server/internal/sendqueue"
 	"github.com/muava12/pl_mail/server/internal/smtp"
@@ -33,6 +34,17 @@ import (
 // The route wiring: one mux, the JMAP surface, the browser's session routes and the
 // operator's screen. buildMux builds it and its test drives it, so a route added here
 // is a route the test sees.
+
+// pushNotifier is what one change to a mailbox does: wake the open streams, then
+// wake the endpoint pass. Both, from one function, because a client that hears
+// about a change over the event stream and a phone that has to fetch for it are
+// answering the same event (issue #217).
+func pushNotifier(hub *jmapserver.Hub, pushes *push.Dispatcher) func() {
+	return func() {
+		hub.Notify()
+		pushes.Wake()
+	}
+}
 
 // requireUsableKey refuses a key that is set and cannot work. A key that is not
 // set at all is a supported state, kept where internal/auth reads it: in-process
@@ -94,9 +106,17 @@ func buildMux(ctx context.Context, addr string, ui *webui.Handler) (*http.ServeM
 		log.Printf("jmap: no mail account exists yet; every JMAP request answers 401 until one is created")
 	}
 
+	// The delivery pass for UnifiedPush (#217). It hangs off the same hub the
+	// EventSource stream does: a change calls Notify, the hub wakes the open
+	// streams, and the dispatcher wakes whatever endpoints the frozen
+	// jmap_push_subscription table holds. One pass per change, and a buffered
+	// channel of one turns a batch of writes into a single wake-up.
+	pushes := push.NewDispatcher(st, &push.Guard{})
+	go pushes.Run(ctx)
+
 	// The mail and calendar handlers answer for the accounts one request proved
 	// it owns, so they are built per request rather than once at boot.
-	mail := &mailSurface{Store: st, Blobs: blobs, Notify: hub.Notify}
+	mail := &mailSurface{Store: st, Blobs: blobs, Notify: pushNotifier(hub, pushes)}
 	calendars := calendar.NewReader(st)
 	surface := &jmapSurface{
 		st:        st,
@@ -104,6 +124,7 @@ func buildMux(ctx context.Context, addr string, ui *webui.Handler) (*http.ServeM
 		mail:      mail,
 		calendars: calendars,
 		hub:       hub,
+		pushes:    pushes,
 		addr:      addr,
 	}
 
