@@ -238,7 +238,7 @@ fi
 # The account and the session cookie are the auth slice's; the calendar and the
 # search box are the only routes that would otherwise answer without one.
 for path in "/api/calendar/events" "/api/mail/search?q=invoice" "/api/mail/folders" "/api/accounts" \
-            "/api/mail/writeback"; do
+            "/api/mail/sidebar/accounts" "/api/mail/writeback"; do
   code="$(curl -s -o /tmp/check_view.$$ -w '%{http_code}' "${BASE}${path}" || true)"
   body="$(cat /tmp/check_view.$$ 2>/dev/null || true)"
   rm -f /tmp/check_view.$$
@@ -256,7 +256,8 @@ done
 for pair in "POST /api/calendar/events" "PUT /api/calendar/events/1" "DELETE /api/calendar/events/1" \
               "POST /api/mail/folders" "PUT /api/mail/folders/1" "DELETE /api/mail/folders/1" \
               "POST /api/accounts" "PUT /api/accounts/1" "DELETE /api/accounts/1" \
-              "POST /api/accounts/check" "POST /api/mail/writeback"; do
+              "POST /api/accounts/check" "POST /api/mail/sidebar/account-expanded" \
+              "POST /api/mail/writeback"; do
   method="${pair%% *}"
   path="${pair#* }"
   code="$(curl -s -o /tmp/check_folders.$$ -w '%{http_code}' -X "$method" "${BASE}${path}" \
