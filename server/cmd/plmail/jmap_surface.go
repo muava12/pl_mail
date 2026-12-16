@@ -107,7 +107,6 @@ func (j *jmapSurface) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	primary := jmap.ID(strconv.Itoa(int(accounts[0].ID)))
 	cfg := jmapserver.Config{
 		ListenAddr: j.addr,
 		// The session document's URLs are absolute, so they have to name the
@@ -121,7 +120,12 @@ func (j *jmapSurface) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if gotUsername != username || gotPassword != password {
 				return "", false
 			}
-			return primary, true
+			// No account id on purpose. The library narrows the session document
+			// to the id this answers, and a person with two mailboxes would read
+			// only the first one's account there (#218). Empty means every
+			// account the credential proved, which is the list ownedUser read for
+			// this same request; the first of them stays the primary.
+			return "", true
 		},
 	}
 	jmapserver.NewMux(cfg, router, j.hub).ServeHTTP(w, r)

@@ -417,3 +417,134 @@ func TestSessionDocumentCarriesAbsoluteURLs(t *testing.T) {
 		})
 	}
 }
+
+// addSecondAccount gives the same person a second mailbox, and answers its id.
+func (u *scopeUser) addSecondAccount(t *testing.T, st *store.Store, primary bool) int32 {
+	t.Helper()
+	var id int32
+	if err := st.DB().QueryRow(context.Background(), `
+		INSERT INTO account (username, email, auth_type, created_at, updated_at, usr_id,
+		                     is_primary, graph_delta_links, incoming_protocol)
+		VALUES ($1, $1, 'password', now(), now(), $2, $3, '{}', 'imap')
+		RETURNING id`, "second-"+u.email, u.userID, primary).Scan(&id); err != nil {
+		t.Fatalf("insert second account: %v", err)
+	}
+	return id
+}
+
+// TestTwoAccountsOfOnePersonAndAnAccountNotFoundForAStranger is the ticket's third
+// criterion on the wiring main builds (#218).
+//
+// An app password is the person's, not the account's — one row in api_token names
+// a user — so the boundary it enforces is the person: her two accounts answer her
+// token, and a stranger's account answers accountNotFound and nothing else. A
+// browser session naming a stranger's account is refused the same way.
+func TestTwoAccountsOfOnePersonAndAnAccountNotFoundForAStranger(t *testing.T) {
+	t.Setenv("DATABASE_URL", testdb.DSN(t))
+
+	st := openScopeStore(t)
+	defer st.Close()
+
+	alice := newScopeUser(t, st, "t218-alice", true)
+	aliceSecond := alice.addSecondAccount(t, st, false)
+	bob := newScopeUser(t, st, "t218-bob", true)
+
+	srv := newScopeServer(t)
+
+	// Her own two accounts answer her token; the boundary is not the account.
+	for _, account := range []int32{alice.accountID, aliceSecond} {
+		status, answer := callJMAP(t, srv, alice, account, "Email/query")
+		if status != http.StatusOK {
+			t.Fatalf("account %d with her token -> %d, want 200", account, status)
+		}
+		if _, refused := answer.value["type"]; refused {
+			t.Fatalf("account %d answered an error: %v", account, answer.value)
+		}
+		if _, ok := answer.value["ids"]; !ok {
+			t.Fatalf("account %d answered %v, want an Email/query result", account, answer.value)
+		}
+	}
+
+	// Her second account, with his token: accountNotFound, and no ids.
+	status, foreign := callJMAP(t, srv, bob, aliceSecond, "Email/query")
+	if status != http.StatusOK {
+		t.Fatalf("her account with his token -> %d, want 200 with a method error", status)
+	}
+	if foreign.value["type"] != "accountNotFound" {
+		t.Fatalf("her account with his token answered %v, want type accountNotFound", foreign.value)
+	}
+	if _, leaked := foreign.value["ids"]; leaked {
+		t.Fatalf("her account answered ids to his token: %v", foreign.value)
+	}
+
+	// The session document advertises both of hers and neither of his.
+	req, err := http.NewRequest(http.MethodGet, srv.URL+"/.well-known/jmap", nil)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(alice.email+":"+alice.secret)))
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("session: %v", err)
+	}
+	defer res.Body.Close()
+	var session struct {
+		Accounts map[string]struct {
+			Name string `json:"name"`
+		} `json:"accounts"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&session); err != nil {
+		t.Fatalf("session: decode: %v", err)
+	}
+	if len(session.Accounts) != 2 {
+		t.Fatalf("session advertised %d accounts, want her two: %v", len(session.Accounts), session.Accounts)
+	}
+	for _, account := range []int32{alice.accountID, aliceSecond} {
+		if _, hers := session.Accounts[fmt.Sprint(account)]; !hers {
+			t.Fatalf("session did not advertise her account %d: %v", account, session.Accounts)
+		}
+	}
+	if _, his := session.Accounts[fmt.Sprint(bob.accountID)]; his {
+		t.Fatalf("session advertised another person's account: %v", session.Accounts)
+	}
+
+	// The browser's list route names an account too: hers answers, his is 404
+	// with no rows.
+	key, _, err := auth.KeyFromEnv()
+	if err != nil {
+		t.Fatalf("KeyFromEnv: %v", err)
+	}
+	sessions := auth.NewSessions(key)
+	sealed, err := sessions.Seal(sessions.New(alice.userID, alice.email, alice.passwordHash))
+	if err != nil {
+		t.Fatalf("seal: %v", err)
+	}
+	cookie := &http.Cookie{Name: auth.CookieName, Value: sealed}
+
+	list := func(account int32) (int, string) {
+		path := fmt.Sprintf("%s/api/mail/list?account=%d", srv.URL, account)
+		req, err := http.NewRequest(http.MethodGet, path, nil)
+		if err != nil {
+			t.Fatalf("new request: %v", err)
+		}
+		req.AddCookie(cookie)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		defer res.Body.Close()
+		body, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(body)
+	}
+
+	if status, body := list(aliceSecond); status != http.StatusOK {
+		t.Fatalf("her second account -> %d %s, want 200", status, body)
+	}
+	status, body := list(bob.accountID)
+	if status != http.StatusNotFound {
+		t.Fatalf("his account as her session -> %d %s, want 404", status, body)
+	}
+	if strings.Contains(body, "ids") {
+		t.Fatalf("his account answered rows to her session: %s", body)
+	}
+}
